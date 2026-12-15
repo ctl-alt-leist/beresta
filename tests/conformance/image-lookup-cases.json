@@ -1,0 +1,57 @@
+[
+    {
+        "name": "a bare file name is found in the note's +figures",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/+figures/a.svg"],
+        "name_given": "a.svg", "expected": "/p/ch/+figures/a.svg"
+    },
+    {
+        "name": "+figures is preferred to +images at the same level",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/+figures/a.svg", "/p/ch/+images/a.svg"],
+        "name_given": "a.svg", "expected": "/p/ch/+figures/a.svg"
+    },
+    {
+        "name": "+images is searched too",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/+images/photo.jpg"],
+        "name_given": "photo.jpg", "expected": "/p/ch/+images/photo.jpg"
+    },
+    {
+        "name": "the nearest asset directory wins, walking up to the project root",
+        "note_dir": "/p/ch/sub", "root": "/p", "files": ["/p/+figures/a.svg", "/p/ch/+figures/a.svg"],
+        "name_given": "a.svg", "expected": "/p/ch/+figures/a.svg"
+    },
+    {
+        "name": "the walk stops at the project root",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/+figures/a.svg"],
+        "name_given": "a.svg", "expected": null
+    },
+    {
+        "name": "a relative path inside an asset directory",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/+figures/gauge/loop.svg"],
+        "name_given": "gauge/loop.svg", "expected": "/p/+figures/gauge/loop.svg"
+    },
+    {
+        "name": "a path already naming +figures is not prefixed again",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/+figures/a.svg", "/p/ch/+figures/+figures/a.svg"],
+        "name_given": "+figures/a.svg", "expected": "/p/ch/+figures/a.svg"
+    },
+    {
+        "name": "a path naming +images walks up like any other",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/+images/a.png"],
+        "name_given": "+images/a.png", "expected": "/p/+images/a.png"
+    },
+    {
+        "name": "otherwise the path is relative to the note",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/plots/a.png"],
+        "name_given": "plots/a.png", "expected": "/p/ch/plots/a.png"
+    },
+    {
+        "name": "relative paths may climb",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/shared/a.png"],
+        "name_given": "../shared/a.png", "expected": "/p/shared/a.png"
+    },
+    {
+        "name": "asset directories come before the note's own directory",
+        "note_dir": "/p/ch", "root": "/p", "files": ["/p/ch/a.svg", "/p/ch/+figures/a.svg"],
+        "name_given": "a.svg", "expected": "/p/ch/+figures/a.svg"
+    }
+]

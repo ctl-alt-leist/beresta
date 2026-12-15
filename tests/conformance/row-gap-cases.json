@@ -1,0 +1,9 @@
+[
+    { "name": "empty gap leaves the TeX as written", "gap": "", "tex": "a \\\\ \\\\ b", "expected": "a \\\\ \\\\ b" },
+    { "name": "a doubled break becomes one break and the gap", "gap": "3pt", "tex": "a &= b \\\\ \\\\ &= c", "expected": "a &= b \\\\[3pt]&= c" },
+    { "name": "breaks without a space between count too", "gap": "3pt", "tex": "x \\\\\\\\ y", "expected": "x \\\\[3pt]y" },
+    { "name": "a tripled break makes twice the gap", "gap": "3pt", "tex": "x \\\\ \\\\ \\\\ y", "expected": "x \\\\[6pt]y" },
+    { "name": "a single break is untouched", "gap": "3pt", "tex": "1 & 0 \\\\ 0 & 1", "expected": "1 & 0 \\\\ 0 & 1" },
+    { "name": "an explicit gap is untouched", "gap": "3pt", "tex": "x \\\\[2pt] \\\\[2pt] y", "expected": "x \\\\[2pt] \\\\[2pt] y" },
+    { "name": "fractional gaps scale", "gap": "0.5em", "tex": "x \\\\ \\\\ \\\\ y", "expected": "x \\\\[1em]y" }
+]

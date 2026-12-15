@@ -1,0 +1,274 @@
+[
+    {
+        "name": "a display equation with settings on its closing line",
+        "text": "$$\nE = mc^2\n$${#energy}",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "E = mc^2"
+                ],
+                "handle": "energy",
+                "settings": {},
+                "reference": "eq:energy"
+            }
+        ]
+    },
+    {
+        "name": "settings after a space on the closing line",
+        "text": "$$\nE = mc^2\n$$ {numbered = false}",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "E = mc^2"
+                ],
+                "handle": null,
+                "settings": {
+                    "numbered": false
+                },
+                "reference": null
+            }
+        ]
+    },
+    {
+        "name": "settings opening the next line",
+        "text": "$$\nE = mc^2\n$$\n{#energy}\n\nText.",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "E = mc^2"
+                ],
+                "handle": "energy",
+                "settings": {},
+                "reference": "eq:energy"
+            }
+        ]
+    },
+    {
+        "name": "settings over several lines",
+        "text": "$$\nE = mc^2\n$${\n#energy\nnumbered = true\n}",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "E = mc^2"
+                ],
+                "handle": "energy",
+                "settings": {
+                    "numbered": true
+                },
+                "reference": "eq:energy"
+            }
+        ]
+    },
+    {
+        "name": "a one-line display with settings",
+        "text": "$$E = mc^2$$ {#energy}",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "E = mc^2"
+                ],
+                "handle": "energy",
+                "settings": {},
+                "reference": "eq:energy"
+            }
+        ]
+    },
+    {
+        "name": "a display without settings",
+        "text": "$$\na = b\n$$\n\nText.",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "a = b"
+                ],
+                "handle": null,
+                "settings": {},
+                "reference": null
+            }
+        ]
+    },
+    {
+        "name": "a blank line ends what settings may follow",
+        "text": "$$\na = b\n$$\n\n{not settings}",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "a = b"
+                ],
+                "handle": null,
+                "settings": {},
+                "reference": null
+            }
+        ]
+    },
+    {
+        "name": "unclosed settings stop at a blank line and are an error",
+        "text": "$$\na = b\n$$ {numbered = false\n\nText.",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "a = b"
+                ],
+                "handle": null,
+                "settings": {},
+                "error": true,
+                "reference": null
+            }
+        ]
+    },
+    {
+        "name": "display math in a paragraph is not a display block",
+        "text": "$$a$$ is inline.",
+        "expected": []
+    },
+    {
+        "name": "a display not at the start of a line is not a display block",
+        "text": "> $$\n> a = b\n> $$",
+        "expected": []
+    },
+    {
+        "name": "TeX braces inside the equation are TeX",
+        "text": "$$\n\\frac{a}{b} = c\n$$",
+        "expected": [
+            {
+                "construct": "equation",
+                "equations": [
+                    "\\frac{a}{b} = c"
+                ],
+                "handle": null,
+                "settings": {},
+                "reference": null
+            }
+        ]
+    },
+    {
+        "name": "a figure with settings on its opening line",
+        "text": "::: figure loop.svg  {#loop  width = 0.6}\nThe loop.\n:::",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": "loop",
+                "settings": {
+                    "width": 0.6
+                },
+                "body": "The loop.",
+                "reference": "fig:loop"
+            }
+        ]
+    },
+    {
+        "name": "a figure with settings on its closing line and blank lines around its caption",
+        "text": "::: figure loop.svg\n\nThe loop.\n\n:::{#loop  width = 0.6}",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": "loop",
+                "settings": {
+                    "width": 0.6
+                },
+                "body": "\nThe loop.\n",
+                "reference": "fig:loop"
+            }
+        ]
+    },
+    {
+        "name": "closing settings over several lines, laid over the opening line's",
+        "text": "::: figure loop.svg  {width = 0.5, caption = { width = 0.9 }}\nThe loop.\n::: {\n#loop\nwidth = 0.6\n}",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": "loop",
+                "settings": {
+                    "width": 0.6,
+                    "caption": {
+                        "width": 0.9
+                    }
+                },
+                "body": "The loop.",
+                "reference": "fig:loop"
+            }
+        ]
+    },
+    {
+        "name": "math in a caption is part of the figure",
+        "text": "::: figure loop.svg\n$$\na = b\n$$\n:::",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": null,
+                "settings": {},
+                "body": "$$\na = b\n$$",
+                "reference": "fig:loop"
+            }
+        ]
+    },
+    {
+        "name": "blocks in fenced code are text",
+        "text": "```\n$$\na\n$$\n::: figure loop.svg\n:::\n```",
+        "expected": []
+    },
+    {
+        "name": "a figure, then an equation",
+        "text": "::: figure loop.svg\nThe loop.\n:::\n\n$$\na = b\n$$ {#ab}",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": null,
+                "settings": {},
+                "body": "The loop.",
+                "reference": "fig:loop"
+            },
+            {
+                "construct": "equation",
+                "equations": [
+                    "a = b"
+                ],
+                "handle": "ab",
+                "settings": {},
+                "reference": "eq:ab"
+            }
+        ]
+    },
+    {
+        "name": "a figure goes by its image's file name unless given a handle",
+        "text": "::: figure +figures/ray-fiber.png\nThe ray.\n:::\n\n::: figure loop.svg\nThe loop.\n:::{#holonomy}",
+        "expected": [
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "+figures/ray-fiber.png",
+                "handle": null,
+                "settings": {},
+                "body": "The ray.",
+                "reference": "fig:ray-fiber"
+            },
+            {
+                "construct": "directive",
+                "kind": "figure",
+                "argument": "loop.svg",
+                "handle": "holonomy",
+                "settings": {},
+                "body": "The loop.",
+                "reference": "fig:holonomy"
+            }
+        ]
+    }
+]

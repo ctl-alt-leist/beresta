@@ -1,0 +1,119 @@
+# Physical Review: the house style of PRL, PRD, and their siblings.
+#
+# Values are REVTeX 4.2 (4.2f) with the aps, 10pt, and twocolumn options,
+# read from aps10pt4-2.rtx, aps4-2.rtx, and revtex4-2.cls; see
+# docs/journal-typography.md. Use it from a second profile, so the notebook's
+# own profile is untouched:
+#
+#     # .pinax/journal.toml
+#     extends = ["book.toml", "pinax:physical-review"]
+#
+# and compile with `pinax build <project> --as journal`.
+#
+# Two things differ from the printed journal and cannot be closed with
+# controls: the math is KaTeX's Computer Modern beside a Times-like text
+# (Physical Review sets a matching Times math), and lines are broken by the
+# browser, not by TeX's paragraph optimizer.
+
+[typography]
+base_size = "10pt"                  # \normalsize 10pt
+line_height = 1.15                  # on 11.5pt
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt
+paragraph_indent = "10pt"           # \parindent 10pt
+indent_after_heading = false
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+serif = ["STIX Two Text", "Times New Roman", "Times", "serif"]
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.15
+title_size = "12pt"                 # \large\bfseries, centered
+chapter_size = "12pt"
+section_size = "9pt"                # \small\bfseries, centered, uppercase, "I."
+subsection_size = "9pt"             # \small\bfseries, centered, "A."
+subsubsection_size = "9pt"          # \small\itshape, centered, "1."
+minor_size = "10pt"
+chapter_align = "center"
+section_align = "center"
+subsubsection_weight = "400"
+subsubsection_style = "italic"
+section_case = "uppercase"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "upper-roman"
+subsection_number_style = "upper-alpha"
+subsubsection_number_style = "decimal"
+number_suffix_text = ". "      # the number, a period, and \quad
+number_nested = false
+space_after = "0.5cm"               # \@startsection after-skip 0.5cm
+
+[math]
+inline_scale = 1.0                  # TeX sets math at the size of the text
+display_scale = 1.0
+row_gap = "3pt"                     # \jot
+
+[equations]
+numbered = true
+
+[layout]
+paper_size = "letter"
+columns = 2                         # twocolumn
+column_gap = "1.5pc"                # \columnsep 1.5pc
+
+[layout.margins]
+# \textwidth 42.5pc on letter paper (51pc): 4.25pc each side.
+# \textheight 56pc of the page's 66pc: 10pc above and below together.
+left = "4.25pc"
+right = "4.25pc"
+top = "4.5pc"
+bottom = "5.5pc"
+
+[layout.spacing]
+section_spacing = "0.8cm"           # \@startsection before-skip 0.8cm
+equation_spacing = "10pt"           # \abovedisplayskip 10pt plus 2pt minus 5pt
+
+[layout.design]
+section_rule = false
+page_numbers = "top-right"
+page_number_size = "9pt"
+title_pages = false
+
+[layout.lists]
+indent = "25pt"                     # \leftmargini 25pt
+item_spacing = "4pt"                # \itemsep 4pt plus 2pt minus 1pt
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 2pt minus 2pt
+caption_size = "9pt"                # \small
+caption_style = "normal"            # \rmfamily
+caption_line_height = 1.17          # on 10.5pt
+caption_align = "justify"
+caption_short_centered = true       # \@makecaption centers a caption that fits on a line
+caption_numbered = true
+caption_label_text = "FIG."         # \figurename
+caption_separator_text = ". "       # \@caption@fignum@sep
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "9pt"                   # \table@hook \small
+rule = "0.5pt solid #000000"
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "8pt"                   # \footnotesize 8pt on 9.5pt
+line_height = 1.19
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#000000"            # print is black; links are colored only online
+caption_color = "#000000"

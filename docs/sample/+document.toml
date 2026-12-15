@@ -1,0 +1,9 @@
+# The sample document: chapter 9 of Real Gauge Geometry, the defining test
+# project for pinax and the reference for its source format.
+
+[document]
+type = "book"
+title = "The Gauge Principle"
+subtitle = "A sample of the pinax source format"
+authors = ["Brian Leist", "Claude"]
+date = "auto"

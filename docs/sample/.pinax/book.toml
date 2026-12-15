@@ -1,0 +1,106 @@
+# Compilation profile: how this manuscript compiles (the "how").
+# Self-contained — this project does not inherit any parent configuration.
+# Document information (title, authors) lives in the visible +document.toml.
+
+[document.structure]
+numbering_depth = 3
+toc_depth = 1
+include_toc = false
+include_lof = false
+include_lot = false
+
+[document.chapters]
+enabled = true
+numbering = "arabic"
+start_new_page = true
+
+[typography]
+base_size = "11pt"
+line_height = 1.55
+paragraph_spacing = "0.6rem"
+
+[typography.fonts]
+serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
+mono = ["Consolas", "Monaco", "Menlo", "Courier New", "monospace"]
+
+[typography.headings]
+chapter_size = "2rem"
+section_size = "1.5rem"
+subsection_size = "1.2rem"
+subsubsection_size = "1.05rem"
+heading_color = "#1a3a5c"
+heading_weight = "600"
+heading_font = "sans"
+
+[layout]
+paper_size = "a4"
+orientation = "portrait"
+
+[layout.margins]
+top = "2.8cm"
+bottom = "2.8cm"
+left = "2.2cm"
+right = "2.2cm"
+inner = "3cm"
+outer = "2.4cm"
+
+[layout.spacing]
+section_spacing = "1.8rem"
+paragraph_spacing = "0.6rem"
+equation_spacing = "1rem"
+
+[layout.design]
+section_rule = true
+section_rule_width = "0.4pt"
+section_rule_color = "#c5d1dc"
+page_numbers = "bottom-center"
+running_headers = true
+
+[styling]
+primary_color = "#1a3a5c"
+secondary_color = "#2c5282"
+accent_color = "#4a7298"
+text_color = "#1a1a1a"
+code_background = "#f6f8fa"
+code_border = "#e1e6eb"
+caption_color = "#4a5568"
+
+[equations]
+numbered = true
+by_section = true
+
+[math]
+center_equations = true
+equation_vertical_space = "1rem"
+
+[math.latex_packages]
+amsmath = true
+amssymb = true
+physics = true
+braket = true
+siunitx = true
+mathtools = true
+
+[output.pdf]
+engine = "weasyprint"
+format = "a4"
+embed_fonts = true
+compress = true
+quality = "high"
+
+cite_style = "numeric"
+brackets = "square"
+compress_citations = true
+citation_color = "#4a7298"
+
+style = "numeric"
+title = "References"
+hanging_indent = "1.5em"
+entry_spacing = "0.35rem"
+
+[layout.figures]
+caption_numbered = true             # "Figure 1. ...", and [@fig:...] prints "Fig. 1"
+caption_label_text = "Figure"
+caption_label_weight = "bold"
+caption_style = "italic"

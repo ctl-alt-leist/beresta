@@ -1,0 +1,6 @@
+[
+    { "name": "align is set without its own row numbers", "tex": "\\begin{align}\na &= b \\\\ \\\\\nc &= d\n\\end{align}", "expected": "\\begin{align*}\na &= b \\\\ \\\\\nc &= d\n\\end{align*}" },
+    { "name": "equation, gather, and alignat likewise", "tex": "\\begin{equation}x\\end{equation} \\begin{gather}y\\end{gather} \\begin{alignat}{2}z\\end{alignat}", "expected": "\\begin{equation*}x\\end{equation*} \\begin{gather*}y\\end{gather*} \\begin{alignat*}{2}z\\end{alignat*}" },
+    { "name": "starred environments are untouched", "tex": "\\begin{align*}a\\end{align*}", "expected": "\\begin{align*}a\\end{align*}" },
+    { "name": "aligned and other inner environments are untouched", "tex": "\\begin{aligned}a\\end{aligned} \\begin{equationx}", "expected": "\\begin{aligned}a\\end{aligned} \\begin{equationx}" }
+]

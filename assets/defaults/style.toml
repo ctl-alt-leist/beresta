@@ -1,0 +1,219 @@
+# Presentation of the document: every visual value the page uses.
+#
+# Each key is named by its path (`typography.headings.section_size`) and is
+# read by the one layout engine that draws both the editor and the PDF.
+# Nothing visual is hardcoded anywhere in pinax: every value comes from
+# here, merged with the project's profile, which overrides any of them.
+#
+# Lengths may use pt, px, cm, mm, in, em, or rem. A rem is 16px, as in print.
+# Font roles (`body_font`, `heading_font`, `code_font`) name a stack from
+# [typography.fonts]. Keys ending in `_text` are text placed on the page.
+
+[typography]
+base_size = "11pt"                  # body text size
+line_height = 1.55                  # body line height, as a multiple of the size
+text_align = "justify"              # "justify" or "left"
+hyphens = "auto"                    # "auto" or "manual"
+body_font = "serif"                 # stack for body text
+paragraph_spacing = "0.6rem"        # space between paragraphs
+paragraph_indent = "0"              # first-line indent of a paragraph that follows a paragraph, as "1.5em"
+indent_after_heading = false        # indent the first paragraph after a heading too
+text_wrap = "wrap"                  # "wrap" (greedy line breaking) or "pretty" (balances the last lines)
+ligatures = "normal"                # "normal", "common-ligatures", or "none"
+orphans = 2                         # in print, the fewest lines of a paragraph left at a page's foot
+widows = 2                          # in print, the fewest lines carried to the next page
+
+[typography.fonts]
+serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
+mono = ["Menlo", "Consolas", "Monaco", "Courier New", "monospace"]
+
+[typography.headings]
+heading_font = "sans"               # stack for headings
+heading_weight = "600"
+heading_color = "#1a3a5c"
+heading_line_height = 1.3
+title_size = "2.5rem"               # the document title on the title page
+part_size = "2.8rem"                # Part divider pages
+chapter_size = "2rem"               # level 1: chapter titles
+section_size = "1.5rem"             # level 2: sections (a note's # inside a chapter)
+subsection_size = "1.2rem"          # level 3
+subsubsection_size = "1.05rem"      # level 4
+minor_size = "1rem"                 # levels 5 and 6
+chapter_align = "left"              # "left" or "center"
+section_align = "left"              # alignment of levels 2 to 6
+subsection_align = ""               # "" follows section_align
+subsubsection_align = ""            # "" follows section_align
+section_weight = ""                 # per-level weight; "" follows heading_weight
+subsection_weight = ""
+subsubsection_weight = ""
+section_style = "normal"            # "normal" or "italic", per level
+subsection_style = "normal"
+subsubsection_style = "normal"
+section_case = "none"               # "none" or "uppercase", per level
+subsection_case = "none"
+subsubsection_case = "none"
+# Numbering: off by default. A numbered level shows its counter in the
+# given style (decimal, upper-roman, lower-roman, upper-alpha, lower-alpha),
+# followed by number_suffix_text; number_nested writes 2.1 rather than 1.
+section_numbered = false
+subsection_numbered = false
+subsubsection_numbered = false
+section_number_style = "decimal"
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = ". "
+number_nested = false
+space_after = "0.5rem"              # space below a heading (space above is layout.spacing.section_spacing)
+
+[typography.code]
+code_font = "mono"
+inline_size = "0.86em"              # inline code, relative to the text
+block_size = "0.84em"               # code blocks
+block_line_height = 1.5
+
+[math]
+inline_scale = 1.1                  # inline math size relative to the text
+display_scale = 1.1                 # display math size relative to the text, as inline math by default
+display_align = "center"            # "center" or "left" (space around is layout.spacing.equation_spacing)
+row_gap = ""                        # the gap a doubled row break (\\ \\) makes; "" sets it as written
+
+[equations]
+numbered = false                    # number display equations, (1), (2), ...; one equation overrides with {numbered = ...}
+by_section = false                  # (2.1), (2.2), ... restarting with each section
+reference_text = "Eq."              # [@eq:...] prints this and the label: "Eq. (3)"
+number_inset = "2em"                # how far an equation's number sits in from the right edge of the text
+
+[layout]
+paper_size = "a4"                   # a3, a4, a5, a6, b5, letter, legal, tabloid
+orientation = "portrait"            # "portrait" or "landscape"
+columns = 1                         # text columns in print (the editor shows one column at the column width)
+column_gap = "1.5pc"
+
+[layout.spacing]
+section_spacing = "1.8rem"          # space above a heading
+equation_spacing = "1rem"           # space above and below a display equation
+
+[layout.design]
+section_rule = true                 # rule beneath level-1 and level-2 headings
+section_rule_width = "0.4pt"
+section_rule_color = "#c5d1dc"
+page_numbers = "bottom-center"      # none, or top-/bottom- with -left, -center, -right
+title_pages = true                  # full-page dividers for Parts and chapters
+page_number_size = "9pt"
+
+[layout.margins]
+top = "2.8cm"
+bottom = "2.8cm"
+left = "2.2cm"
+right = "2.2cm"
+
+[layout.lists]
+indent = "1.6em"                    # indent of list items
+item_spacing = "0.2em"              # space between list items
+
+[layout.figures]
+width = 0.8                         # a figure's width, as a fraction of the text width
+caption_width = 0.9                 # its caption's width, as a fraction of the text width
+reference_text = "Fig."             # how [@fig:...] prints, before the number
+spacing = "1.5rem"                  # space above and below a figure
+caption_size = "0.92em"
+caption_style = "italic"            # "italic" or "normal"
+caption_line_height = 1.4
+caption_align = "justify"           # "justify", "left", or "center"
+caption_short_centered = false      # center a caption that fits on one line, as journals do
+caption_numbered = false            # label and number each caption: "FIG. 1. ..."
+caption_label_text = "Figure"       # the label before the number
+caption_separator_text = ". "       # between the number and the caption
+caption_label_weight = "normal"     # "normal" or "bold"
+
+[layout.tables]
+spacing = "1.2rem"                  # space above and below a table
+font_size = "0.95em"
+cell_padding = "0.35em 0.8em"
+rule = "1.5px solid #1a3a5c"        # rules above and below, and under the header
+row_rule = "1px solid #e1e6eb"      # rule between body rows
+
+[layout.footnotes]
+font_size = "0.86em"
+line_height = 1.4
+
+[layout.quotes]
+rule = "3px solid #e1e6eb"          # rule beside a quotation
+indent = "1em"
+
+[styling]
+text_color = "#1a1a1a"
+primary_color = "#1a3a5c"
+secondary_color = "#2c5282"
+accent_color = "#4a7298"            # links, citations, footnote markers
+code_background = "#f6f8fa"
+code_border = "#e1e6eb"
+caption_color = "#4a5568"
+
+[editor]
+# Read only by the editor; the compiler ignores this table.
+theme = "paper"                     # "paper" or "dark" (dark applies [editor.dark] on top)
+zoom = 1.2                          # base zoom; Cmd+= and Cmd+- scale it
+text_width = ""                     # override the column width ("" means paper minus margins)
+collapse_blank_lines = true         # blank lines render at typography.paragraph_spacing
+page_background = "#ffffff"
+source_color = "#8a6d3b"            # TeX and other source revealed for editing
+source_background = "#fbfaf6"       # behind display math being edited
+source_border = "#e6e2d6"
+markup_color = "#a3a19a"            # Markdown marks, list bullets, code fences
+selection_color = "#c9dcf2"
+error_color = "#b42318"             # math that fails to typeset, unknown citations
+error_background = "#fdecea"
+
+[editor.syntax]
+# Colors of code inside fenced blocks.
+keyword = "#8839ef"
+string = "#40a02b"
+number = "#fe640b"
+comment = "#8c8fa1"
+function = "#1e66f5"
+type = "#df8e1d"
+operator = "#04a5e5"
+
+# The dark theme: any key here overrides the same key above when
+# editor.theme = "dark". Every table of this file may be overlaid.
+[editor.dark.styling]
+text_color = "#cdd6f4"
+accent_color = "#f5c2e7"
+secondary_color = "#b4befe"
+code_background = "#181825"
+code_border = "#45475a"
+caption_color = "#a6adc8"
+
+[editor.dark.typography.headings]
+heading_color = "#89b4fa"
+
+[editor.dark.layout.design]
+section_rule_color = "#45475a"
+
+[editor.dark.layout.tables]
+rule = "1.5px solid #89b4fa"
+row_rule = "1px solid #45475a"
+
+[editor.dark.layout.quotes]
+rule = "3px solid #45475a"
+
+[editor.dark.editor]
+page_background = "#1e1e2e"
+error_color = "#f38ba8"
+error_background = "#302030"
+source_color = "#f9e2af"
+source_background = "#181825"
+source_border = "#313244"
+markup_color = "#6c7086"
+selection_color = "#45475a"
+
+[editor.dark.editor.syntax]
+keyword = "#cba6f7"
+string = "#a6e3a1"
+number = "#fab387"
+comment = "#7f849c"
+function = "#89b4fa"
+type = "#f9e2af"
+operator = "#89dceb"

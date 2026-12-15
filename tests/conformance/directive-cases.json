@@ -1,0 +1,57 @@
+[
+    {
+        "name": "a figure with a file, a handle, and settings",
+        "line": "::: figure three-curves-loop.svg  {#three-curves-loop  width = 0.6, alt = \"Three curves\"}",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "three-curves-loop.svg", "handle": "three-curves-loop", "settings": { "width": 0.6, "alt": "Three curves" } }
+    },
+    {
+        "name": "settings are optional",
+        "line": "::: figure loop.svg",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "loop.svg", "handle": null, "settings": {} }
+    },
+    {
+        "name": "a handle alone",
+        "line": "::: figure loop.svg {#loop}",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "loop.svg", "handle": "loop", "settings": {} }
+    },
+    {
+        "name": "nested settings are TOML inline tables",
+        "line": "::: figure loop.svg {caption = { width = 0.95, align = \"left\" }}",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "loop.svg", "handle": null, "settings": { "caption": { "width": 0.95, "align": "left" } } }
+    },
+    {
+        "name": "a title as the argument",
+        "line": "::: example  The Complex Scalar on a Plane {#scalar}",
+        "expected": { "fence": ":::", "kind": "example", "argument": "The Complex Scalar on a Plane", "handle": "scalar", "settings": {} }
+    },
+    {
+        "name": "a one-line instruction",
+        "line": ":: columns 2",
+        "expected": { "fence": "::", "kind": "columns", "argument": "2", "handle": null, "settings": {} }
+    },
+    {
+        "name": "an instruction with no argument",
+        "line": ":: page-break",
+        "expected": { "fence": "::", "kind": "page-break", "argument": "", "handle": null, "settings": {} }
+    },
+    {
+        "name": "file names with spaces",
+        "line": "::: figure my figure.png  {width = 1}",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "my figure.png", "handle": null, "settings": { "width": 1 } }
+    },
+    {
+        "name": "malformed settings are reported, the directive still recognized",
+        "line": "::: figure loop.svg {width = }",
+        "expected": { "fence": ":::", "kind": "figure", "argument": "loop.svg", "handle": null, "settings": {}, "error": true }
+    },
+    {
+        "name": "a bare closing fence is not a header",
+        "line": ":::",
+        "expected": null
+    },
+    {
+        "name": "prose with colons is not a directive",
+        "line": "Ratio 3::1 holds",
+        "expected": null
+    }
+]

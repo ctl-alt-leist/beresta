@@ -1,0 +1,94 @@
+[
+    {
+        "name": "a handle and pairs",
+        "group": "{#gauss  numbered = false}",
+        "expected": {
+            "handle": "gauss",
+            "settings": {
+                "numbered": false
+            }
+        }
+    },
+    {
+        "name": "a handle alone",
+        "group": "{#loop}",
+        "expected": {
+            "handle": "loop",
+            "settings": {}
+        }
+    },
+    {
+        "name": "a handle is a name alone: the construct gives the kind",
+        "group": "{#fig:loop  width = 0.6}",
+        "expected": {
+            "handle": null,
+            "settings": {},
+            "error": true
+        }
+    },
+    {
+        "name": "pairs alone, separated by commas",
+        "group": "{width = 0.6, caption = { width = 0.95 }}",
+        "expected": {
+            "handle": null,
+            "settings": {
+                "width": 0.6,
+                "caption": {
+                    "width": 0.95
+                }
+            }
+        }
+    },
+    {
+        "name": "pairs on their own lines",
+        "group": "{\n#loop\nwidth = 0.6\ncaption = { width = 0.95, align = \"left\" }\n}",
+        "expected": {
+            "handle": "loop",
+            "settings": {
+                "width": 0.6,
+                "caption": {
+                    "width": 0.95,
+                    "align": "left"
+                }
+            }
+        }
+    },
+    {
+        "name": "commas and line breaks mixed",
+        "group": "{ width = 0.6,\n  numbered = true }",
+        "expected": {
+            "handle": null,
+            "settings": {
+                "width": 0.6,
+                "numbered": true
+            }
+        }
+    },
+    {
+        "name": "a comma or brace inside a string is text",
+        "group": "{label = \"a, {b}\"}",
+        "expected": {
+            "handle": null,
+            "settings": {
+                "label": "a, {b}"
+            }
+        }
+    },
+    {
+        "name": "empty braces",
+        "group": "{}",
+        "expected": {
+            "handle": null,
+            "settings": {}
+        }
+    },
+    {
+        "name": "a malformed value is an error",
+        "group": "{width = }",
+        "expected": {
+            "handle": null,
+            "settings": {},
+            "error": true
+        }
+    }
+]
