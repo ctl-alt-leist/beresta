@@ -1,0 +1,162 @@
+# Projects
+
+A pinax project is an ordinary folder of Markdown notes, images, scripts, and data. The folder is the
+truth: Helix, a figure script, `cp` and `mv`, and Finder work on it directly, and pinax is one way of
+editing among several. Nothing about a project lives only inside the app. This document describes how
+pinax reads a folder as a project: which directory is its root, which files are content, in what order
+and with what roles they compile, which profile governs them, and where images and the bibliography
+are found. The rules live in `engine/project`, in one place, shared by compilation, the editor, the
+history, and the sync.
+
+## The project root
+
+**A project is a directory that contains a `.pinax/` directory.** Any file or directory inside it
+belongs to the nearest `.pinax/` above it, so the command and the app can start from anywhere within a
+project and find its root by walking up.
+
+```
+My Project/
+  .pinax/
+    book.toml          a compilation profile (how the document is set)
+    journal.toml       another profile; may extend book.toml
+    build/             build scratch, regenerated, never versioned
+  +document.toml       document information (what the document is)
+  +figures/            images the document uses
+  i. Preface.md        front matter
+  I. Foundations/      a Part
+    1. Introduction/   a chapter
+      1. First Section.md
+  a. Notation/         an appendix
+```
+
+Two files do the work. **Profiles carry the how**: style, layout, typography, numbering, bibliography,
+and output, in `.pinax/<name>.toml`. A project may hold several, and one is chosen at build time with
+`--as <name>`. **`+document.toml` carries the what**: the `[document]` table with `title`, `subtitle`,
+`authors`, `date`, `keywords`, and `type`. `type` names the default profile (`book`, `article`, or any
+name the project defines) and falls back to `book`.
+
+A sub-document, such as an audio version in `+audio/` or a paper in `+papers/`, that should build on
+its own gets its own `.pinax/` and `+document.toml`, which stops the walk up at the sub-document.
+
+## The path rule
+
+Two prefixes govern an open, writer-chosen set of files and directories, and one further set of names
+is never content:
+
+- **`+name` is auxiliary.** It is not part of the main document's content, but the build may use it
+  (`+figures/`), it may build on its own (`+audio/`, `+papers/`), and it is versioned and synced.
+- **`_name` is scratch.** It is ignored entirely: not compiled, not resolved as an image, not versioned,
+  and not synced. It suits drafts, archives, and reference copies of old work.
+- **`README.md`, `CLAUDE.md`** (in any case), **`*.audio.md`** variants, and **every hidden path**
+  (`.git`, `.obsidian`, `.claude`) are never content. `.pinax/` itself holds profiles, which are
+  versioned, and `build/`, which is not.
+
+| Path | Compiled | Versioned and synced |
+| --- | --- | --- |
+| Content: notes and the directories that hold them | yes | yes |
+| `+` files and directories | no, used by the build or built alone | yes |
+| `+document.toml`, `.pinax/*.toml` | configuration | yes |
+| `_` files and directories | no | no, they stay on the device |
+| `.pinax/build/` | no | no, it is regenerated |
+| other hidden paths | no | no |
+
+The rule has one definition, so the compiler, the history, and the sync cannot disagree, and changing
+a prefix (`_` to `-`, under consideration) is a change in one place.
+
+## Structure from the file tree
+
+The document's outline comes from the names of its directories. Nothing structural is declared in a
+profile: the profile styles the tiers, and the tree defines them. A note is written with plain `#` and
+`##` headings, and they are set at the depth its place in the tree implies.
+
+| Name | Role | Heading levels added |
+| --- | --- | --- |
+| `I.`, `II.` (uppercase Roman) | Part, set on a divider page | none |
+| `1.`, `2.` (Arabic) | chapter, set with a title page | one |
+| `1.`, `2.` inside a chapter | sub-chapter, with an inline heading | one |
+| `i.`, `ii.` (lowercase Roman) | front matter | one |
+| `a.`, `b.` (a single letter) | appendix, lettered | one |
+| anything else | a plain directory | none |
+
+Single letters overlap with Roman numerals, and the rules settle the overlap the same way everywhere:
+
+- A single lowercase `i.`, `v.`, or `x.` is front matter, the numerals a preface realistically reaches;
+  every other single lowercase letter is an appendix.
+- A single uppercase Roman letter (`I.`, `V.`, `X.`) is a Part when a sibling is a multi-letter Roman
+  Part (`II.`), and otherwise an appendix.
+- A name opening with `0.` or containing "front matter" is front matter; a name containing "appendi" is
+  an appendix.
+- Appendices use lowercase letters by the writer's convention.
+
+An appendix note's equations are labeled by its letter, so `a. Notation.md` numbers them (a.1), (a.2).
+
+## Order
+
+**Document order** is the order the notes compile in. Within a directory: front matter, then Parts and
+chapters, then appendices, then unnumbered names, then `+` and `_` names last. Names compare naturally:
+a run of digits is read as its number, so 7 precedes 10, and a chain of Roman numerals opening a name
+and marked by a period, as in `X.IV` or `IV.`, is read by value, so `X.IV` precedes `X.V`. A word that
+happens to be Roman letters, such as `MIX`, is left alone.
+
+**File-tree order** is the order the app's file tree shows: directories before files, names opening
+with a symbol (`+figures`, `_archive`) before names opening with a letter or digit, and then document
+order.
+
+## Profiles
+
+A profile is found from the project root: `+document.toml` names it through `type`, and
+`.pinax/<name>.toml` is loaded. A profile may extend others, `extends = "base.toml"` or a list, each
+resolved relative to the profile's own file and merged beneath it, table by table, so that the
+extending profile wins. A built-in preset is named `pinax:<name>` (`pinax:physical-review`,
+`pinax:jhep`); presets ship in `assets/defaults/profiles/` and may be overridden by copies in
+`~/.config/pinax/profiles/`. Every key a profile leaves unset comes from `assets/defaults/style.toml`.
+How the keys shape the page is in [presentation.md](presentation.md).
+
+The app can view a note through any profile in its project without changing `+document.toml`, the way
+`--as` builds through one.
+
+## The bibliography
+
+A profile names its bibliography in `[bibliography] references_file`, a path resolved against the
+**project root**, not against `.pinax/`. The file is often a symlink into the writer's reading library,
+outside the project. It holds a `[[papers]]` array whose entries carry at least `handle`, `authors`,
+`year`, and `title`; a citation `[@handle]` resolves against it. Because it may live outside the
+project, it is watched where it really is (see below).
+
+## Images
+
+A figure's image is found by walking up from the note's directory to the project root, trying each
+level's `+figures/` and then `+images/`, nearest first, and failing those, the path relative to the
+note (the full rule is in [source-format.md](source-format.md)). An image pasted or dropped into a
+note is saved to the nearest `+figures/` that exists, or a new one beside the note, under a lowercase,
+hyphenated name: the file's own name, or a dated name for an anonymous paste, with `-2`, `-3` added to
+keep it unique.
+
+## Watching
+
+A change made by any other program shows in pinax within about 50 ms. The project is watched
+recursively, with changes debounced for 40 ms and taken in one batch at a time, so a burst (a checkout,
+a sync) is handled once rather than once per file. Changes under hidden directories other than `.pinax`
+are dropped. A project opened through a symlink reports its paths under the name it was opened by.
+Files read from outside the project, the bibliography above all, are watched in their real directories
+and reported under the names pinax knows them by. Images are fetched again when they change, so a
+figure regenerated by a script never shows stale.
+
+## Writing files
+
+Every write is atomic: the content goes to a temporary file in the same directory, which is then renamed
+over the target, so an editor or script reading the file never sees part of a write.
+
+## The command
+
+`pinax` works on a target path, a file or a directory, and finds its project by walking up. These are
+the commands planned for the first steps; each is documented here as it is built.
+
+| Command | What it does |
+| --- | --- |
+| `pinax toc [target]` | print the project as a table of contents, in document order with roles |
+| `pinax files [target]` | list exactly the notes that compile, in order |
+| `pinax profiles [target]` | show the profile in force, its `extends` chain, and `+document.toml` |
+| `pinax check [target]` | report structural problems, unknown references, and missing images |
+| `pinax build [target] [--as profile] [--output path]` | build the PDF |
+| `pinax history`, `pinax sync` | the revision history and syncing (see [sync.md](sync.md)) |

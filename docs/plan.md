@@ -1,0 +1,121 @@
+# The Plan
+
+pinax is one program that organizes, edits, compiles, versions, and syncs a writer's notes, on macOS
+and Linux first and on the iPad after. Everything that does work is Rust, in one engine; a thin Swift
+layer supplies what iPadOS insists on, and a thin Python layer lets figure scripts and tooling call the
+engine. This file is the order of work and the record of where it stands. The design behind it is in
+[architecture.md](architecture.md), and each part has its own document listed in the
+[index](README.md).
+
+## Where pinax comes from
+
+pinax replaces two earlier programs. The first was a Python compiler that turned a directory of
+Markdown notes into a PDF through HTML, KaTeX, and Chromium; it set the source format and the project
+conventions, and its output is the reference that pinax's PDFs are compared with until pinax replaces
+it. The second was a live-preview editor built with Tauri, TypeScript, CodeMirror, and KaTeX. It is
+the last and best statement of everything: the source format as it now stands, the document model, the
+numbering, the project as one document, the live preview, the editing aids, the watcher, and the design
+for history and sync. Where the two disagree, the editor is right.
+
+The editor's TypeScript is the specification pinax ports from, module by module, and its roughly 360
+behavior tests name what pinax must reproduce. Its Rust (the watcher, atomic writes, search, finding a
+file's project) is copied and adapted directly. Nothing from either is kept running inside pinax:
+there is one parser, one model, and one typesetter.
+
+## Decisions
+
+- **Rust does the work.** Swift only where iPadOS requires native code; Python as a scripting surface
+  over the engine. No TypeScript or JavaScript, so no CodeMirror and no KaTeX: the editor and the math
+  typesetting are ours.
+
+- **One source of truth for the document.** One engine parses, models, numbers, lays out, and draws,
+  on screen and to PDF. The editor's live preview is that engine drawing, so the screen and the PDF
+  cannot disagree.
+
+- **Platforms.** winit and wgpu for windows and the GPU, Vello for drawing, krilla for PDF. On the
+  iPad the engine is a library behind UniFFI, drawing into a Metal surface that Swift hosts; Swift
+  supplies text input (`UITextInput`, so the keyboard, dictation, and autocorrect work), the folder
+  picker with lasting access, the share sheet, and the Pencil.
+
+- **Python** through PyO3, built by maturin and managed by uv: `import pinax`.
+
+- **The name is pinax everywhere.** The project anchor is `.pinax/`, the command is `pinax`, the
+  built-in presets are `pinax:<name>`, and the user configuration lives in `~/.config/pinax/`. Existing
+  projects are converted when the writer decides to convert them, not before.
+
+- **The hard parts are named and not avoided.** TeX math layout from OpenType math fonts, following
+  TeX's rules, with Typst's math layout as a working reference; and a text editor with cursor,
+  selection, undo, input methods, and live preview.
+
+## Constraints
+
+- Never open, compile, or edit `~/Notebook/` with pinax until the writer says to convert it. It is a
+  live vault. Work against `docs/sample/` or a scratch project.
+- Work on a branch, never on `main`; reader-sized commits in the imperative mood whose body says why;
+  no pull request without showing it first; no push unless asked; no attribution to an assistant
+  anywhere.
+- No new constructs in the source format without the writer's direction.
+- Nothing is done until it is exercised: a test for each behavior, run, and for the shell or the
+  rendering a check in the real app. A test is confirmed to fail without its fix.
+
+## Order of work
+
+Each step leaves the workspace building, linted, and tested.
+
+0. **Scaffold.** The workspace and the tree, the Python package through maturin, the sample, the
+   conformance cases, the style defaults and presets, and these documents. *Done.*
+
+1. **Projects** (`engine/project`). The path rule in one definition; roles from the file tree; the
+   document order and the file-tree order; profile discovery with `extends` and the built-in presets;
+   the bibliography; atomic writes; the watcher; search. Tests come from the editor's ordering and
+   role rules and from `image-lookup-cases.json`. The command gains `pinax toc`, `pinax files`,
+   `pinax profiles`, and `pinax check`.
+
+2. **The source format** (`engine/document/format`). A lossless parser of the dialect that keeps every
+   mark and its span, with the pandoc rules for `$`, settings groups, and directives, passing the
+   settings, block, directive, environment, and row-gap cases.
+
+3. **The model** (`engine/document/model`). Lowering to typed blocks and inlines, numbering by section
+   and by letter in appendices, reference resolution, citations against the bibliography, and the
+   project as one document. The command can print the resolved model of the sample.
+
+4. **Compilation** (`math`, `layout`, `render`). Fonts and shaping, paragraphs broken into lines,
+   headings, figures at their printed width, tables, footnotes, the paginator, and PDF through krilla;
+   TeX math layout from an OpenType math font. `pinax build` on the sample is compared with the earlier
+   compiler's output page by page (`tests/fidelity/`). The two typesetters will not agree pixel for
+   pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
+   side-by-side review of the pages.
+
+5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place
+   of saved versions; then merging, tested on constructed histories; then the synced-folder and S3
+   adapters and `pinax sync`. This is independent of typesetting and can proceed beside step 4.
+
+6. **The editor and the app** (`engine/editor`, `programs/app`). The editor core is a state machine
+   (buffer, selection, undo, commands, the live-preview reveal rules) that runs and is tested without a
+   window, so the prototype's behavior tests become ordinary Rust tests. The winit shell, the file
+   tree, the reader, and a native self test go on top, on macOS and Linux.
+
+7. **Bindings and the iPad.** The Python bindings beyond the version (`pinax.build`, `pinax.read`);
+   then `bindings/swift`, `PinaxKit`, and `platforms/apple`. The iPad needs a full Xcode installation,
+   which this machine does not yet have.
+
+8. **Retire the predecessors** once pinax compiles and edits the writer's projects.
+
+## The first milestone
+
+The goal of the first session (2026-12-15) is the document's organization and its compilation working again in
+pinax: steps 1 to 3 complete, and step 4 far enough that `pinax build docs/sample` writes a PDF with
+the chapter in order, its headings at their levels, its figures, its numbering, and its references.
+Math is the long pole of that step. Text, structure, and figures come first, so the PDF exists and is
+checked early, and the math typesetter is built against the sample's equations after that.
+
+## Open decisions
+
+- Which OpenType math font is the default (STIX Two Math beside Times-like text, or New Computer
+  Modern Math beside Computer Modern text), and which text faces ship with pinax.
+- What becomes of the earlier compiler's other outputs: HTML, DOCX, slides, and audiobook variants.
+- The reading library (the catalog of papers that citations resolve against) and whether pinax
+  organizes it, beyond reading it as a bibliography.
+- From [sync.md](sync.md): how long a writing session lasts, whether text merges by line or by
+  paragraph, how devices are added and keys shared, and whether every device keeps all blobs.
+- Whether the scratch prefix `_` becomes `-`.
