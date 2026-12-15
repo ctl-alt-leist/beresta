@@ -1,0 +1,14 @@
+[package]
+name = "pinax"
+description = "The pinax engine: the source format, the document model, typesetting, projects, history, and the editor"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[lints]
+workspace = true

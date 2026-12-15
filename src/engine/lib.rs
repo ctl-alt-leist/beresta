@@ -1,0 +1,17 @@
+//! The pinax engine: everything the programs and bindings share.
+//!
+//! One engine parses the source format, builds and numbers the document
+//! model, lays it out, and draws it, both on screen and to PDF, so that the
+//! editor and the printed document cannot disagree. The same engine keeps a
+//! project's history and syncs it between devices.
+//!
+//! The architecture and the order of work are in `docs/architecture.md` and
+//! `docs/plan.md`.
+
+pub mod document;
+pub mod editor;
+pub mod history;
+pub mod project;
+
+/// The engine's version, as the workspace declares it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

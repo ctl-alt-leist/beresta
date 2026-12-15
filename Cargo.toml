@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "src/engine",
+    "src/programs/cli",
+    "src/bindings/python/native",
+]
+# The Python extension module links against the interpreter that loads it, so
+# maturin builds it; plain cargo commands build the engine and the programs.
+default-members = [
+    "src/engine",
+    "src/programs/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Brian Leist"]
+license = "MIT"
+repository = "https://github.com/ctl-alt-leist/pinax"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"

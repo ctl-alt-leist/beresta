@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Python
+__pycache__/
+*.py[oc]
+*.so
+.venv/
+dist/
+wheels/
+*.egg-info
+
+# Build scratch inside projects (the sample, scratch projects)
+.pinax/build/
+
+# macOS
+.DS_Store

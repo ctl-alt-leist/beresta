@@ -1,0 +1,19 @@
+[package]
+name = "pinax-cli"
+description = "The pinax command"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pinax"
+path = "main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+pinax = { path = "../../engine" }
+
+[lints]
+workspace = true
