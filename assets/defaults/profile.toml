@@ -77,8 +77,8 @@ block_line_height = 1.5
 
 [math]
 math_font = "math"                  # stack for math, from [typography.fonts]; it must be an OpenType math font
-inline_scale = 1.1                  # inline math size relative to the text
-display_scale = 1.1                 # display math size relative to the text, as inline math by default
+inline_scale = 1.0                  # inline math size relative to the text
+display_scale = 1.0                 # display math size relative to the text
 display_align = "center"            # "center" or "left" (space around is layout.spacing.equation_spacing)
 row_gap = ""                        # the gap a doubled row break (\\ \\) makes; "" sets it as written
 

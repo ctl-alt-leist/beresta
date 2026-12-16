@@ -37,6 +37,8 @@ pub enum TableKind {
 pub enum Node {
     /// One character, already in its alphabet, and its class.
     Atom(char, Class),
+    /// A script letter in its round-hand form, as `\mathscr` sets it.
+    RoundHand(char),
     /// Upright text in the text font: `\text{…}`.
     Text(String),
     /// An operator name set upright, and whether it takes limits in display style.
@@ -416,7 +418,12 @@ impl Parser {
                     '*' => '∗',
                     other => other,
                 };
-                Node::Atom(styled(character, self.alphabet), class_of(character))
+                let shown = styled(character, self.alphabet);
+                if self.alphabet == Alphabet::RoundHand && shown != character {
+                    Node::RoundHand(shown)
+                } else {
+                    Node::Atom(shown, class_of(character))
+                }
             }
             Token::Open => {
                 let nodes = self.list(&[Stop::Close]);
@@ -453,7 +460,8 @@ impl Parser {
             "boldsymbol" | "bm" => Some(Alphabet::BoldSymbol),
             "mathrm" | "rm" | "mathup" => Some(Alphabet::Roman),
             "mathit" | "it" => Some(Alphabet::Italic),
-            "mathcal" | "mathscr" | "cal" => Some(Alphabet::Script),
+            "mathcal" | "cal" => Some(Alphabet::Script),
+            "mathscr" => Some(Alphabet::RoundHand),
             "mathbb" => Some(Alphabet::DoubleStruck),
             "mathfrak" => Some(Alphabet::Fraktur),
             "mathsf" => Some(Alphabet::Sans),
@@ -822,6 +830,18 @@ mod tests {
         assert_eq!(
             parse("\\frobnicate"),
             vec![Node::Error("\\frobnicate".to_owned())]
+        );
+    }
+
+    #[test]
+    fn mathcal_is_chancery_and_mathscr_is_round_hand() {
+        assert_eq!(
+            parse("\\mathcal{C}"),
+            vec![Node::Group(vec![Node::Atom('𝒞', Class::Ordinary)])]
+        );
+        assert_eq!(
+            parse("\\mathscr{C}"),
+            vec![Node::Group(vec![Node::RoundHand('𝒞')])]
         );
     }
 

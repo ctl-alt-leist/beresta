@@ -976,9 +976,7 @@ impl<'a> Flow<'a> {
         let count = lines.len();
         let (orphans, widows) = (self.style.text.orphans, self.style.text.widows);
         for (position, line) in lines.into_iter().enumerate() {
-            let size = line.ascent + line.descent;
-            let height = (line_height * size / 1.15).max(size);
-            let baseline = 0.5 * (height + line.ascent - line.descent);
+            let (height, baseline) = line_box(&line, line_height);
             let items = line_items(line, frame.left, baseline);
             let keeps = keeps_lines(position, count, orphans, widows);
             self.push(height, items, keep_with_next || keeps);
@@ -994,7 +992,15 @@ impl<'a> Flow<'a> {
         if let (Some(line), Some(Slice::Content { items, height, .. })) =
             (lines.into_iter().next(), self.slices.get_mut(at))
         {
-            let baseline = 0.5 * (*height + line.ascent - line.descent);
+            // The marker sits on the baseline of the item's first line.
+            let centered = 0.5 * (*height + line.ascent - line.descent);
+            let baseline = items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text { origin, .. } => Some(origin.1),
+                    _ => None,
+                })
+                .unwrap_or(centered);
             items.extend(line_items(line, left, baseline));
         }
     }
@@ -1135,6 +1141,34 @@ fn words(text: &str, look: &TextLook) -> Vec<Piece> {
     pieces
 }
 
+/// A line's height and its baseline from the top. Lines are spaced by
+/// their text, so baselines fall on an even grid; math or a raised mark
+/// that would reach past the line's share of the leading opens the line
+/// by only as much as it reaches, as TeX opens a line at its line-skip limit.
+fn line_box(line: &SetLine, line_height: f32) -> (f32, f32) {
+    // A line with no plain text, such as one of math alone, is spaced by what it holds.
+    let (text_ascent, text_descent) = if line.text_ascent + line.text_descent > 0.0 {
+        (line.text_ascent, line.text_descent)
+    } else {
+        (line.ascent, line.descent)
+    };
+    let text = text_ascent + text_descent;
+    let natural = (line_height * text / 1.15).max(text);
+    let room_above = 0.5 * (natural + text_ascent - text_descent);
+    let room_below = natural - room_above;
+    // Beyond the line's own share, ink may reach into the empty half of the
+    // leading its neighbor keeps beside its own text, short of a clearance.
+    let half_leading = 0.5 * (natural - text);
+    let reach = half_leading - 0.05 * text;
+    let extra_above = (line.ascent - room_above - reach).max(0.0);
+    let extra_below = (line.descent - room_below - reach).max(0.0);
+
+    (
+        natural + extra_above + extra_below,
+        room_above + extra_above,
+    )
+}
+
 /// Whether line `position` of `count` keeps with the next: the first
 /// `orphans` lines stay together, and so do the last `widows`, so a page
 /// break leaves neither alone.
@@ -1213,6 +1247,34 @@ mod tests {
             items: Vec::new(),
             keep_with_next,
         }
+    }
+
+    fn line(text: (f32, f32), ink: (f32, f32)) -> SetLine {
+        SetLine {
+            text_ascent: text.0,
+            text_descent: text.1,
+            ascent: ink.0,
+            descent: ink.1,
+            ..SetLine::default()
+        }
+    }
+
+    #[test]
+    fn a_small_superscript_keeps_the_line_on_the_grid() {
+        let plain = line_box(&line((9.0, 2.0), (9.0, 2.0)), 1.4);
+        let raised = line_box(&line((9.0, 2.0), (10.0, 2.0)), 1.4);
+
+        assert_eq!(plain, raised);
+    }
+
+    #[test]
+    fn tall_math_opens_the_line_by_its_excess() {
+        let (plain, plain_baseline) = line_box(&line((9.0, 2.0), (9.0, 2.0)), 1.4);
+        let (tall, tall_baseline) = line_box(&line((9.0, 2.0), (16.0, 2.0)), 1.4);
+        let excess = tall_baseline - plain_baseline;
+
+        assert!(excess > 0.0);
+        assert!((tall - plain - excess).abs() < 1.0e-4, "only the top opens");
     }
 
     #[test]

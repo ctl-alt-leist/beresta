@@ -8,7 +8,7 @@ use rustybuzz::ttf_parser::{Face, GlyphId, math};
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Glyph, GlyphRun, Item};
-use crate::document::layout::style::FontChoice;
+use crate::document::layout::style::{FontChoice, RuleStyle};
 use crate::document::layout::text::{Setter, TextLook};
 use crate::document::layout::units::{Color, Length};
 use crate::document::math::parse::{Node, StyleChoice, TableKind};
@@ -47,6 +47,64 @@ pub enum MathItem {
         /// Its color.
         color: Color,
     },
+    /// The outline of a box, drawn only when outlines are asked for, to
+    /// show where the typesetter put things: its left end on the baseline
+    /// at `(x, y)`.
+    Outline {
+        /// Across.
+        x: f32,
+        /// Up.
+        y: f32,
+        /// Its width.
+        width: f32,
+        /// How far it rises above its baseline.
+        ascent: f32,
+        /// How far it falls below.
+        descent: f32,
+        /// Its color.
+        color: Color,
+    },
+}
+
+impl MathItem {
+    /// The item moved right by `dx` and up by `dy`.
+    fn moved(self, dx: f32, dy: f32) -> Self {
+        match self {
+            Self::Run { x, y, run } => Self::Run {
+                x: x + dx,
+                y: y + dy,
+                run,
+            },
+            Self::Rule {
+                x,
+                y,
+                width,
+                height,
+                color,
+            } => Self::Rule {
+                x: x + dx,
+                y: y + dy,
+                width,
+                height,
+                color,
+            },
+            Self::Outline {
+                x,
+                y,
+                width,
+                ascent,
+                descent,
+                color,
+            } => Self::Outline {
+                x: x + dx,
+                y: y + dy,
+                width,
+                ascent,
+                descent,
+                color,
+            },
+        }
+    }
 }
 
 /// Set math: its extent around its baseline and what it draws.
@@ -69,26 +127,51 @@ impl MathBox {
     /// in page coordinates, y down.
     #[must_use]
     pub fn page_items(self, x: f32, baseline: f32) -> Vec<Item> {
-        self.items
-            .into_iter()
-            .map(|item| match item {
-                MathItem::Run { x: run_x, y, run } => Item::Text {
+        let mut items = Vec::with_capacity(self.items.len());
+
+        for item in self.items {
+            match item {
+                MathItem::Run { x: run_x, y, run } => items.push(Item::Text {
                     origin: (x + run_x, baseline - y),
                     run,
-                },
+                }),
                 MathItem::Rule {
                     x: rule_x,
                     y,
                     width,
                     height,
                     color,
-                } => Item::Fill {
+                } => items.push(Item::Fill {
                     origin: (x + rule_x, baseline - y - height),
                     size: (width, height),
                     color,
-                },
-            })
-            .collect()
+                }),
+                MathItem::Outline {
+                    x: box_x,
+                    y,
+                    width,
+                    ascent,
+                    descent,
+                    color,
+                } => {
+                    let style = RuleStyle { width: 0.2, color };
+                    let (left, right) = (x + box_x, x + box_x + width);
+                    let (top, base, bottom) =
+                        (baseline - y - ascent, baseline - y, baseline - y + descent);
+                    for (from, to) in [
+                        ((left, top), (right, top)),
+                        ((left, bottom), (right, bottom)),
+                        ((left, top), (left, bottom)),
+                        ((right, top), (right, bottom)),
+                        ((left, base), (right, base)),
+                    ] {
+                        items.push(Item::Rule { from, to, style });
+                    }
+                }
+            }
+        }
+
+        items
     }
 
     /// Puts `other` in this box with its origin at `(x, y)`.
@@ -97,30 +180,7 @@ impl MathBox {
         self.descent = self.descent.max(other.descent - y);
         self.width = self.width.max(x + other.width);
         self.items
-            .extend(other.items.into_iter().map(|item| match item {
-                MathItem::Run {
-                    x: run_x,
-                    y: run_y,
-                    run,
-                } => MathItem::Run {
-                    x: run_x + x,
-                    y: run_y + y,
-                    run,
-                },
-                MathItem::Rule {
-                    x: rule_x,
-                    y: rule_y,
-                    width,
-                    height,
-                    color,
-                } => MathItem::Rule {
-                    x: rule_x + x,
-                    y: rule_y + y,
-                    width,
-                    height,
-                    color,
-                },
-            }));
+            .extend(other.items.into_iter().map(|item| item.moved(x, y)));
     }
 
     /// Appends `other` after this box's width, on the same baseline.
@@ -233,7 +293,24 @@ pub struct Typesetter<'a> {
     /// What went wrong while setting, each a sentence, such as a command
     /// that is not known.
     pub errors: Vec<String>,
+    /// Whether to outline every atom's box and every glyph's ink, to see
+    /// where things were put.
+    pub outlines: bool,
 }
+
+/// The color of an atom's outline.
+const ATOM_OUTLINE: Color = Color {
+    red: 0x20,
+    green: 0x60,
+    blue: 0xd0,
+};
+
+/// The color of a glyph's ink outline.
+const INK_OUTLINE: Color = Color {
+    red: 0xe0,
+    green: 0x40,
+    blue: 0x40,
+};
 
 /// The font's face and math table, read from its data for one equation.
 struct MathFace<'f> {
@@ -256,7 +333,25 @@ impl<'a> Typesetter<'a> {
             data,
             index,
             errors: Vec::new(),
+            outlines: false,
         }
+    }
+
+    /// The height of the math axis above the baseline, in points, at the
+    /// settings' size: where fraction rules and centered symbols sit.
+    #[must_use]
+    pub fn axis(&self) -> f32 {
+        let axis = Face::parse(&self.data, self.index)
+            .ok()
+            .and_then(|face| face.tables().math)
+            .and_then(|math| math.constants)
+            .map_or(0.0, |constants| {
+                let units = Face::parse(&self.data, self.index)
+                    .map_or(1000.0, |face| f32::from(face.units_per_em()));
+                f32::from(constants.axis_height().value) / units * self.settings.size
+            });
+
+        axis
     }
 
     /// `nodes` set in display style when `is_display`, else in text style.
@@ -370,17 +465,31 @@ impl Setting<'_, '_, '_> {
             .and_then(|corrections| corrections.get(id))
             .map_or(0.0, |correction| self.points(correction.value, mode));
         let run = self.glyph_run(id, text, mode, advance);
+        let mut items = vec![MathItem::Run {
+            x: 0.0,
+            y: 0.0,
+            run,
+        }];
+        if self.typesetter.outlines
+            && let Some(bounds) = face.glyph_bounding_box(id)
+        {
+            let left = self.points(bounds.x_min, mode);
+            items.push(MathItem::Outline {
+                x: left,
+                y: 0.0,
+                width: self.points(bounds.x_max, mode) - left,
+                ascent,
+                descent,
+                color: INK_OUTLINE,
+            });
+        }
 
         MathBox {
             width: advance,
             ascent,
             descent,
             italic,
-            items: vec![MathItem::Run {
-                x: 0.0,
-                y: 0.0,
-                run,
-            }],
+            items,
         }
     }
 
@@ -390,6 +499,31 @@ impl Setting<'_, '_, '_> {
         match self.font.face.glyph_index(character) {
             Some(id) => self.glyph_box(id, character.to_string(), mode),
             None => self.text(&character.to_string(), mode, self.typesetter.settings.color),
+        }
+    }
+
+    /// A script letter in its round-hand form: the font's first stylistic
+    /// set, where STIX Two Math and fonts like it keep those forms, or the
+    /// script letter itself when the font has no such alternate.
+    fn round_hand(&mut self, character: char, mode: Mode) -> MathBox {
+        let alternate = rustybuzz::Face::from_slice(&self.typesetter.data, self.typesetter.index)
+            .and_then(|face| {
+                let mut buffer = rustybuzz::UnicodeBuffer::new();
+                buffer.push_str(&character.to_string());
+                let feature =
+                    rustybuzz::Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"ss01"), 1, ..);
+                let shaped = rustybuzz::shape(&face, &[feature], buffer);
+                let id = shaped.glyph_infos().first().map(|info| info.glyph_id)?;
+                let plain = self.font.face.glyph_index(character)?;
+                u16::try_from(id)
+                    .ok()
+                    .map(GlyphId)
+                    .filter(|id| *id != plain)
+            });
+
+        match alternate {
+            Some(id) => self.glyph_box(id, character.to_string(), mode),
+            None => self.character(character, mode),
         }
     }
 
@@ -483,39 +617,52 @@ impl Setting<'_, '_, '_> {
         mode: Mode,
     ) -> MathBox {
         let parts: Vec<math::GlyphPart> = assembly.parts.into_iter().collect();
-        let overlap = self.points(overlap, mode);
-        let length_with = |repeats: usize| -> f32 {
-            let count: usize = parts
-                .iter()
-                .map(|part| {
-                    if part.part_flags.extender() {
-                        repeats
-                    } else {
-                        1
-                    }
-                })
-                .sum();
-            let advances: f32 = parts
-                .iter()
-                .map(|part| {
-                    let times = if part.part_flags.extender() {
-                        repeats
-                    } else {
-                        1
-                    };
-                    #[allow(clippy::cast_precision_loss, reason = "few repeats")]
-                    let times = times as f32;
-                    times * self.points(part.full_advance, mode)
-                })
-                .sum();
-            #[allow(clippy::cast_precision_loss, reason = "few parts")]
-            let joins = count.saturating_sub(1) as f32;
-            advances - joins * overlap
+        let least_overlap = self.points(overlap, mode);
+        // Neighboring parts may overlap by as much as the shorter of the two
+        // connectors that meet, so the joins can absorb the excess length.
+        let most_overlap = parts
+            .windows(2)
+            .map(|pair| {
+                self.points(
+                    pair[0]
+                        .end_connector_length
+                        .min(pair[1].start_connector_length),
+                    mode,
+                )
+            })
+            .fold(f32::MAX, f32::min);
+        let measure = |repeats: usize| -> (f32, f32) {
+            let mut advances = 0.0;
+            let mut count = 0_u16;
+            for part in &parts {
+                let times = if part.part_flags.extender() {
+                    repeats
+                } else {
+                    1
+                };
+                for _ in 0..times {
+                    advances += self.points(part.full_advance, mode);
+                    count += 1;
+                }
+            }
+            (advances, f32::from(count.saturating_sub(1)))
         };
-        let mut repeats = 1;
-        while length_with(repeats) < target && repeats < 64 {
+        // The fewest extenders that reach the target with the joins as tight
+        // as they may be.
+        let mut repeats = 0;
+        while repeats < 64 && {
+            let (advances, joins) = measure(repeats);
+            advances - joins * least_overlap < target
+        } {
             repeats += 1;
         }
+        // Then the overlap that makes the assembly exactly as long as the target.
+        let (advances, joins) = measure(repeats);
+        let overlap = if joins > 0.0 {
+            ((advances - target) / joins).clamp(least_overlap, most_overlap.max(least_overlap))
+        } else {
+            0.0
+        };
         let mut set = MathBox::default();
         let mut position = 0.0;
         let mut first = true;
@@ -605,7 +752,17 @@ impl Setting<'_, '_, '_> {
                     None,
                 )),
                 _ => {
-                    let set = self.node(node, mode);
+                    let mut set = self.node(node, mode);
+                    if self.typesetter.outlines {
+                        set.items.push(MathItem::Outline {
+                            x: 0.0,
+                            y: 0.0,
+                            width: set.width,
+                            ascent: set.ascent,
+                            descent: set.descent,
+                            color: ATOM_OUTLINE,
+                        });
+                    }
                     atoms.push((set, Some(class_of_node(node))));
                 }
             }
@@ -638,6 +795,7 @@ impl Setting<'_, '_, '_> {
                     self.character(*character, mode)
                 }
             }
+            Node::RoundHand(character) => self.round_hand(*character, mode),
             Node::Text(text) => self.text(text, mode, self.typesetter.settings.color),
             Node::Operator(name, _) => {
                 let mut set = MathBox::default();
@@ -788,7 +946,9 @@ impl Setting<'_, '_, '_> {
                 base_box,
                 subscript,
                 superscript,
-                is_single_glyph(base),
+                // An operator is a box to TeX, enlarged or named, so its
+                // scripts follow its top and bottom, not a letter's shifts.
+                is_single_glyph(base) && !is_operator,
                 is_operator,
                 mode,
             )
@@ -1351,7 +1511,7 @@ fn class_of_node(node: &Node) -> Class {
 /// Whether a node is one character, whose scripts TeX places by fixed shifts.
 fn is_single_glyph(node: &Node) -> bool {
     match node {
-        Node::Atom(..) => true,
+        Node::Atom(..) | Node::RoundHand(_) => true,
         Node::Group(nodes) => nodes.len() == 1 && is_single_glyph(&nodes[0]),
         _ => false,
     }
@@ -1416,6 +1576,141 @@ fn spacing(left: Class, right: Class, is_large: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::math::parse::parse;
+
+    const BLACK: Color = Color {
+        red: 0,
+        green: 0,
+        blue: 0,
+    };
+
+    /// `test` run on a setting in STIX Two Math, the default math font, at 10 points.
+    fn with_setting<T>(test: impl FnOnce(&mut Setting) -> T) -> T {
+        let mut book = FontBook::new();
+        let math_font = book
+            .resolve(&FontChoice {
+                families: vec!["STIX Two Math".to_owned()],
+                weight: 400,
+                italic: false,
+            })
+            .expect("STIX Two Math, the default math font, is installed");
+        let settings = MathSettings {
+            math_font,
+            text_font: FontChoice {
+                families: vec!["serif".to_owned()],
+                weight: 400,
+                italic: false,
+            },
+            size: 10.0,
+            color: BLACK,
+        };
+        let mut typesetter = Typesetter::new(&mut book, &settings);
+        let data = Arc::clone(&typesetter.data);
+        let face = Face::parse(&data, typesetter.index).expect("the font parses");
+        let units = f32::from(face.units_per_em());
+        let math = face.tables().math.expect("a MATH table");
+        let font = MathFace {
+            face,
+            math,
+            constants: math.constants.expect("MATH constants"),
+            units,
+        };
+
+        test(&mut Setting {
+            typesetter: &mut typesetter,
+            font: &font,
+        })
+    }
+
+    /// Where the glyph for `character` was put: its origin's `(x, y)`.
+    fn origin_of(set: &MathBox, character: char) -> (f32, f32) {
+        set.items
+            .iter()
+            .find_map(|item| match item {
+                MathItem::Run { x, y, run } if run.text == character.to_string() => Some((*x, *y)),
+                _ => None,
+            })
+            .expect("the character was set")
+    }
+
+    #[test]
+    fn a_large_operators_subscript_hangs_below_it() {
+        with_setting(|setting| {
+            let operator = setting.list(&parse("\\oint"), Mode::DISPLAY);
+            let attached = setting.list(&parse("\\oint_C"), Mode::DISPLAY);
+            let (_, y) = origin_of(&attached, '𝐶');
+
+            // TeX hangs it from the operator's bottom, not at a letter's shift.
+            assert!(
+                -y > operator.descent,
+                "subscript baseline {y} against depth {}",
+                operator.descent
+            );
+        });
+    }
+
+    #[test]
+    fn a_large_operators_superscript_rides_at_its_top() {
+        with_setting(|setting| {
+            let operator = setting.list(&parse("\\int"), Mode::DISPLAY);
+            let attached = setting.list(&parse("\\int^1"), Mode::DISPLAY);
+            let (_, y) = origin_of(&attached, '1');
+
+            assert!(
+                y > 0.6 * operator.ascent,
+                "superscript at {y} on height {}",
+                operator.ascent
+            );
+        });
+    }
+
+    #[test]
+    fn an_assembly_is_as_long_as_its_target() {
+        with_setting(|setting| {
+            for target in [12.0, 15.0, 30.0] {
+                let bar = setting.stretched('|', target, false, Mode::TEXT);
+                let length = bar.ascent + bar.descent;
+
+                assert!(
+                    (length - target).abs() < 0.05 * target,
+                    "{length} for {target}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn mathcal_and_mathscr_draw_different_glyphs() {
+        with_setting(|setting| {
+            let glyph_of = |set: &MathBox| {
+                set.items.iter().find_map(|item| match item {
+                    MathItem::Run { run, .. } => run.glyphs.first().map(|glyph| glyph.id),
+                    _ => None,
+                })
+            };
+            let chancery = setting.list(&parse("\\mathcal{C}"), Mode::TEXT);
+            let script = setting.list(&parse("\\mathscr{C}"), Mode::TEXT);
+
+            assert_ne!(glyph_of(&chancery), glyph_of(&script));
+        });
+    }
+
+    #[test]
+    fn a_fraction_rule_is_centered_on_the_axis() {
+        with_setting(|setting| {
+            let fraction = setting.list(&parse("\\frac{a}{b}"), Mode::DISPLAY);
+            let axis = setting.axis(Mode::DISPLAY);
+            let rule = fraction.items.iter().find_map(|item| match item {
+                MathItem::Rule { y, height, .. } => Some(y + 0.5 * height),
+                _ => None,
+            });
+
+            assert!(
+                rule.is_some_and(|middle| (middle - axis).abs() < 0.01),
+                "{rule:?} against {axis}"
+            );
+        });
+    }
 
     #[test]
     fn spaces_follow_the_tex_table() {

@@ -335,8 +335,12 @@ pub enum Alphabet {
     BoldSymbol,
     /// `\mathit`.
     Italic,
-    /// `\mathcal`, `\mathscr`.
+    /// `\mathcal`: the script letters in their plain chancery forms, which
+    /// are the ones a font like STIX Two Math gives the script code points.
     Script,
+    /// `\mathscr`: the script letters in their flourished round-hand forms,
+    /// which such a font keeps as a stylistic alternate.
+    RoundHand,
     /// `\mathbb`.
     DoubleStruck,
     /// `\mathfrak`.
@@ -376,8 +380,8 @@ pub fn styled(character: char, alphabet: Alphabet) -> char {
         Alphabet::BoldSymbol if latin_lower => offset(0x1D482, 'a'),
         Alphabet::BoldSymbol if greek_upper => offset(0x1D6A8, 'Α'),
         Alphabet::BoldSymbol if greek_lower => offset(0x1D736, 'α'),
-        Alphabet::Script if latin_upper => script_upper(character),
-        Alphabet::Script if latin_lower => offset(0x1D4B6, 'a'),
+        Alphabet::Script | Alphabet::RoundHand if latin_upper => script_upper(character),
+        Alphabet::Script | Alphabet::RoundHand if latin_lower => offset(0x1D4B6, 'a'),
         Alphabet::DoubleStruck if latin_upper => double_struck_upper(character),
         Alphabet::DoubleStruck if latin_lower => offset(0x1D552, 'a'),
         Alphabet::DoubleStruck if digit => offset(0x1D7D8, '0'),

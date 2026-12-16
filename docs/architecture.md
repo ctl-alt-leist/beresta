@@ -101,7 +101,11 @@ files ──► project ──► format ──► model ──► resolution �
   and environments; `symbols` names the commands, the classes TeX spaces by, and the math
   alphabets; `layout` sets the tree as a box, every distance read from the font's MATH table, with
   delimiters and large operators grown from the font's variants and assemblies; `passes` rewrites a
-  display's TeX before it is read, as the profile's row gap does.
+  display's TeX before it is read, as the profile's row gap does. To see where things go, the
+  specimen sheet sets the formulas of `tests/specimens/math.txt` large, with every atom's box, every
+  glyph's ink, the baselines, and the math axis drawn over them, beside the same formulas clean
+  between words of body text: `cargo run --example specimen -- tests/specimens/math.txt out.pdf`.
+  Each geometric rule found wanting there becomes a test in `math/layout.rs` that measures the boxes.
 
 - **Layout** (`engine/document/layout`) sets the resolved document at the profile's geometry and
   typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages,

@@ -65,10 +65,15 @@ pub struct SetLine {
     pub boxes: Vec<(f32, MathBox)>,
     /// Its width.
     pub width: f32,
-    /// How far its tallest text rises above the baseline.
+    /// How far its tallest text or math rises above the baseline.
     pub ascent: f32,
-    /// How far its deepest text falls below.
+    /// How far its deepest text or math falls below.
     pub descent: f32,
+    /// The ascent of its text alone, by its fonts' metrics: what sets the
+    /// spacing of lines, which math changes only where it would collide.
+    pub text_ascent: f32,
+    /// The descent of its text alone.
+    pub text_descent: f32,
 }
 
 /// A part of a word: a raised glyph run, or set math.
@@ -343,6 +348,10 @@ impl Setter<'_> {
                         let loaded = self.book.get(run.font);
                         line.ascent = line.ascent.max(loaded.ascent * run.size + rise);
                         line.descent = line.descent.max(loaded.descent * run.size - rise);
+                        if rise == 0.0 {
+                            line.text_ascent = line.text_ascent.max(loaded.ascent * run.size);
+                            line.text_descent = line.text_descent.max(loaded.descent * run.size);
+                        }
                         let run_width = run.width();
                         line.runs.push(Placed { x, rise, run });
                         x += run_width;
