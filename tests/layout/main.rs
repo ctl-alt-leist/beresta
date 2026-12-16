@@ -296,3 +296,50 @@ fn a_footnote_is_set_at_the_foot_of_the_page_that_cites_it() {
     assert!(noted.1 > lowest(page_of("noted")), "it is below the text");
     assert!(runs(&set).iter().all(|run| run.2 != "Notes"));
 }
+
+/// Each page's running head, as its text.
+fn heads_of(pages: &[Page]) -> Vec<String> {
+    pages
+        .iter()
+        .map(|page| {
+            page.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { origin, run } if origin.1 < 50.0 => Some(run.text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+#[test]
+fn running_heads_name_the_chapter_and_the_section_of_each_page() {
+    let note = format!(
+        "# Chapter One\n\n## First\n\n{}\n\n## Second\n\n{}\n",
+        "word ".repeat(3000),
+        "word ".repeat(3000)
+    );
+    let both = heads_of(&pages(
+        &format!("{MARGIN}[layout.design]\nrunning_heads = \"both\"\n"),
+        &note,
+    ));
+    let unset = heads_of(&pages(MARGIN, &note));
+    let second = both
+        .iter()
+        .position(|head| head.ends_with("Second"))
+        .expect("a page shows the second section");
+
+    // After the document's title page, the page the chapter's heading
+    // opens shows none.
+    assert_eq!(both[1], "");
+    assert_eq!(both[2], "Chapter One First");
+    assert!(second > 2);
+    assert!(
+        both[second..]
+            .iter()
+            .all(|head| head == "Chapter One Second")
+    );
+    assert!(unset.iter().all(String::is_empty));
+}

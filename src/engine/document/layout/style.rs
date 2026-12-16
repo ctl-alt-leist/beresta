@@ -101,10 +101,25 @@ pub struct PageStyle {
     pub number_size: f32,
     /// Whether Parts and chapters open on a page of their own.
     pub title_pages: bool,
+    /// What the running heads at the top of a page show.
+    pub running_heads: RunningHeads,
     /// The number of text columns, at least one.
     pub columns: usize,
     /// The gap between columns.
     pub column_gap: f32,
+}
+
+/// What the running heads at the top of a numbered page show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunningHeads {
+    /// None.
+    None,
+    /// The chapter's title, centered.
+    Chapter,
+    /// The section's title, centered.
+    Section,
+    /// The chapter's title at the left and the section's at the right.
+    Both,
 }
 
 /// Body text.
@@ -393,6 +408,22 @@ impl Reader<'_> {
         color.unwrap_or(Color::BLACK)
     }
 
+    fn running_heads(&mut self) -> RunningHeads {
+        let key = "layout.design.running_heads";
+        let heads = match self.text(key).as_str() {
+            "none" => Some(RunningHeads::None),
+            "chapter" => Some(RunningHeads::Chapter),
+            "section" => Some(RunningHeads::Section),
+            "both" => Some(RunningHeads::Both),
+            _ => None,
+        };
+        if heads.is_none() {
+            self.report(key, "none, chapter, section, or both");
+        }
+
+        heads.unwrap_or(RunningHeads::None)
+    }
+
     /// "normal" and "common-ligatures" both set the standard ligatures.
     fn ligatures(&mut self) -> bool {
         let key = "typography.ligatures";
@@ -541,6 +572,7 @@ impl Reader<'_> {
             numbers,
             number_size: self.length("layout.design.page_number_size", 12.0, 9.0),
             title_pages: self.flag("layout.design.title_pages"),
+            running_heads: self.running_heads(),
             columns: self.count("layout.columns", 1),
             column_gap: self.length("layout.column_gap", 12.0, 18.0),
         }

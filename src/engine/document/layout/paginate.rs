@@ -66,11 +66,25 @@ pub enum Slice {
         level: usize,
         /// How many slices after this one set its heading.
         heading: usize,
+        /// Its title, for running heads.
+        title: String,
     },
     /// A page of its own, with no page number: a title page or a divider.
     TitlePage(Vec<Item>),
     /// The next slice starts a page.
     PageBreak,
+}
+
+/// What a numbered page's running heads may show: the chapter and section
+/// begun first on the page, or else those carried onto it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heads {
+    /// The chapter's title.
+    pub chapter: Option<String>,
+    /// The section's title.
+    pub section: Option<String>,
+    /// Whether a chapter's heading opens the page, which then shows no head.
+    pub opens_chapter: bool,
 }
 
 /// A footnote, set at a column's width.
@@ -115,11 +129,11 @@ pub struct Area {
     pub footnotes: FootnoteRule,
 }
 
-/// The pages `slices` fill within `area`, each with whether it takes a page
-/// number. Slices are set for the first column; the others are reached by
+/// The pages `slices` fill within `area`, each with its running heads when
+/// it takes a page number, and none when it is a title page. Slices are set for the first column; the others are reached by
 /// moving them right.
 #[must_use]
-pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, bool)> {
+pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, Option<Heads>)> {
     let kept = kept_heights(&slices);
     let mut queue: VecDeque<(Slice, f32)> = slices.into_iter().zip(kept).collect();
     let mut pager = Pager {
@@ -132,6 +146,8 @@ pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, bool)> {
         gap: 0.0,
         level: 0,
         waiting: VecDeque::new(),
+        carried: Heads::default(),
+        heads: Heads::default(),
     };
 
     // The end of the document ends every section, as a page break does.
@@ -181,7 +197,7 @@ struct Waiting {
 /// The state of filling pages.
 struct Pager {
     area: Area,
-    pages: Vec<(Page, bool)>,
+    pages: Vec<(Page, Option<Heads>)>,
     current: Page,
     /// The column being filled, from zero at the left.
     column: usize,
@@ -195,6 +211,10 @@ struct Pager {
     level: usize,
     /// Figures that did not fit where they were written, in order.
     waiting: VecDeque<Waiting>,
+    /// The chapter and section in force where the open column ends.
+    carried: Heads,
+    /// The heads of the current page, as its closed columns name them.
+    heads: Heads,
 }
 
 impl Pager {
@@ -211,7 +231,7 @@ impl Pager {
             Slice::TitlePage(items) => {
                 self.send_waiting();
                 self.finish_page();
-                self.pages.push((Page { items }, false));
+                self.pages.push((Page { items }, None));
             }
             Slice::PageBreak => {
                 self.send_waiting();
@@ -380,6 +400,7 @@ impl Pager {
                 Slice::Section {
                     level: start,
                     heading,
+                    ..
                 } if start <= level => Some(marker + 1 + heading),
                 _ => None,
             })
@@ -478,6 +499,7 @@ impl Pager {
     fn close_column(&mut self) {
         #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
         let x = self.column as f32 * self.area.column_step;
+        self.note_heads();
         self.draw_footnotes(x);
         let mut y = self.area.top;
         let mut gap = 0.0;
@@ -540,11 +562,65 @@ impl Pager {
             .extend(items.into_iter().map(|item| item.moved(x, 0.0)));
     }
 
+    /// Notes the sections the open column begins for the page's heads.
+    fn note_heads(&mut self) {
+        let first_content = self
+            .placed
+            .iter()
+            .position(|placed| !matches!(placed.slice, Slice::Section { .. }));
+        for (position, placed) in self.placed.iter().enumerate() {
+            if let Slice::Section {
+                level,
+                heading,
+                title,
+            } = &placed.slice
+            {
+                let is_page_top = self.column == 0
+                    && self.current.items.is_empty()
+                    && first_content.is_none_or(|first| position < first);
+                match level {
+                    1 => {
+                        if self.heads.chapter.is_none() {
+                            self.heads.chapter = Some(title.clone());
+                            self.heads.opens_chapter = *heading > 0 && is_page_top;
+                        }
+                        self.carried.chapter = Some(title.clone());
+                        self.carried.section = None;
+                    }
+                    2 => {
+                        if self.heads.section.is_none() {
+                            self.heads.section = Some(title.clone());
+                        }
+                        self.carried.section = Some(title.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// Ends the current page, if anything is on it.
     fn finish_page(&mut self) {
+        let before = self.carried.clone();
         self.close_column();
+        let begun = std::mem::take(&mut self.heads);
         if !self.current.items.is_empty() {
-            self.pages.push((std::mem::take(&mut self.current), true));
+            // A section begun on the page names it; otherwise the one in
+            // force when the page began, unless a new chapter began here.
+            let section = begun.section.or_else(|| {
+                if begun.chapter.is_some() {
+                    None
+                } else {
+                    before.section.clone()
+                }
+            });
+            let heads = Heads {
+                chapter: begun.chapter.or(before.chapter),
+                section,
+                opens_chapter: begun.opens_chapter,
+            };
+            self.pages
+                .push((std::mem::take(&mut self.current), Some(heads)));
         }
         self.column = 0;
     }
@@ -682,7 +758,7 @@ mod tests {
     }
 
     /// Each page's slices, by height, top to bottom.
-    fn heights(pages: &[(Page, bool)]) -> Vec<Vec<f32>> {
+    fn heights(pages: &[(Page, Option<Heads>)]) -> Vec<Vec<f32>> {
         pages
             .iter()
             .map(|(page, _)| {
@@ -851,7 +927,11 @@ mod tests {
     }
 
     fn section(level: usize) -> Slice {
-        Slice::Section { level, heading: 1 }
+        Slice::Section {
+            level,
+            heading: 1,
+            title: String::new(),
+        }
     }
 
     #[test]
@@ -1019,6 +1099,7 @@ mod tests {
                     0 => Slice::Section {
                         level: 1 + usize::try_from(next(3)).unwrap_or(0),
                         heading: 0,
+                        title: String::new(),
                     },
                     1 | 2 => {
                         figures.push(id);
@@ -1074,7 +1155,7 @@ mod tests {
     }
 
     /// Each page's markers as their top and height.
-    fn tops(pages: &[(Page, bool)]) -> Vec<Vec<(f32, f32)>> {
+    fn tops(pages: &[(Page, Option<Heads>)]) -> Vec<Vec<(f32, f32)>> {
         pages
             .iter()
             .map(|(page, _)| {

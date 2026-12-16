@@ -10,8 +10,10 @@ use std::path::Path;
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
-use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Slice, paginate};
-use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
+use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
+use crate::document::layout::style::{
+    Align, FontChoice, PageNumbers, RuleStyle, RunningHeads, Style,
+};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
@@ -239,8 +241,17 @@ impl<'a> Flow<'a> {
                         Some((label, size)) if self.style.page.title_pages => {
                             let font = self.style.headings.font.clone();
                             let rule = self.style.headings.rule;
-                            let page = self.centered_page(&[(label, size, font)], 0.4, rule);
+                            let page =
+                                self.centered_page(&[(label.clone(), size, font)], 0.4, rule);
                             self.slices.push(Slice::TitlePage(page));
+                            // The chapter begins for the running heads.
+                            if entry.division.role != Role::Part {
+                                self.slices.push(Slice::Section {
+                                    level: 1,
+                                    heading: 0,
+                                    title: label,
+                                });
+                            }
                         }
                         Some((label, _)) => self.heading_text(&label, 1),
                         None if entry.division.role == Role::Chapter => self.heading_text(title, 2),
@@ -563,7 +574,19 @@ impl<'a> Flow<'a> {
         self.space(headings.space_before);
         // The section's start lets the paginator keep its figures within it.
         let marker = self.slices.len();
-        self.slices.push(Slice::Section { level, heading: 0 });
+        let title = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Text(text, _) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.slices.push(Slice::Section {
+            level,
+            heading: 0,
+            title,
+        });
         let align = headings.levels[level - 1].align;
         self.lines(pieces, frame, 0.0, align, headings.line_height, true);
         if let Some(rule) = headings.rule.filter(|_| level <= 2) {
@@ -1269,7 +1292,48 @@ impl<'a> Flow<'a> {
         self.number_pages(pages)
     }
 
-    fn number_pages(&mut self, pages: Vec<(Page, bool)>) -> Vec<Page> {
+    /// A page's running heads, in italic at the page numbers' size, halfway
+    /// up the top margin; none on a page a chapter's heading opens.
+    fn running_heads(&mut self, heads: &Heads) -> Vec<Item> {
+        let page_style = &self.style.page;
+        let look = TextLook {
+            size: page_style.number_size,
+            ..self.body_look()
+        };
+        let look = TextLook {
+            font: look.font.italic(),
+            ..look
+        };
+        let frame = self.body();
+        let baseline = 0.5 * page_style.margins[0];
+        let chapter = heads.chapter.clone();
+        let section = heads.section.clone().or_else(|| chapter.clone());
+        let shown: Vec<(Option<String>, Align)> = match page_style.running_heads {
+            _ if heads.opens_chapter => Vec::new(),
+            RunningHeads::None => Vec::new(),
+            RunningHeads::Chapter => vec![(chapter, Align::Center)],
+            RunningHeads::Section => vec![(section, Align::Center)],
+            RunningHeads::Both => vec![
+                (chapter, Align::Left),
+                (heads.section.clone(), Align::Right),
+            ],
+        };
+        let mut items = Vec::new();
+        for (text, align) in shown {
+            if let Some(text) = text {
+                let lines = self
+                    .setter
+                    .set(&words(&text, &look), frame.width, 0.0, align);
+                if let Some(line) = lines.into_iter().next() {
+                    items.extend(line_items(line, frame.left, baseline));
+                }
+            }
+        }
+
+        items
+    }
+
+    fn number_pages(&mut self, pages: Vec<(Page, Option<Heads>)>) -> Vec<Page> {
         let page_style = &self.style.page;
         let look = TextLook {
             size: page_style.number_size,
@@ -1280,7 +1344,11 @@ impl<'a> Flow<'a> {
         pages
             .into_iter()
             .enumerate()
-            .map(|(position, (mut page, is_numbered))| {
+            .map(|(position, (mut page, heads))| {
+                let is_numbered = heads.is_some();
+                if let Some(heads) = heads {
+                    page.items.extend(self.running_heads(&heads));
+                }
                 if let (true, PageNumbers::At { is_top, align }) = (is_numbered, page_style.numbers)
                 {
                     let lines = self.setter.set(

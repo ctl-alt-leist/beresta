@@ -106,6 +106,7 @@ section_rule_width = "0.4pt"
 section_rule_color = "#c5d1dc"
 page_numbers = "bottom-center"      # none, or top-/bottom- with -left, -center, -right
 title_pages = true                  # full-page dividers for Parts and chapters
+running_heads = "none"              # atop numbered pages: none, chapter, section, or both (chapter left, section right)
 page_number_size = "9pt"
 
 [layout.margins]
