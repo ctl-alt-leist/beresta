@@ -89,20 +89,26 @@ impl Item {
     /// The item moved down by `amount`.
     #[must_use]
     pub fn moved_down(self, amount: f32) -> Self {
-        let down = |point: (f32, f32)| (point.0, point.1 + amount);
+        self.moved(0.0, amount)
+    }
+
+    /// The item moved `right` and `down`.
+    #[must_use]
+    pub fn moved(self, right: f32, down: f32) -> Self {
+        let shift = |point: (f32, f32)| (point.0 + right, point.1 + down);
         match self {
             Self::Text { origin, run } => Self::Text {
-                origin: down(origin),
+                origin: shift(origin),
                 run,
             },
             Self::Image { path, origin, size } => Self::Image {
                 path,
-                origin: down(origin),
+                origin: shift(origin),
                 size,
             },
             Self::Rule { from, to, style } => Self::Rule {
-                from: down(from),
-                to: down(to),
+                from: shift(from),
+                to: shift(to),
                 style,
             },
             Self::Fill {
@@ -110,7 +116,7 @@ impl Item {
                 size,
                 color,
             } => Self::Fill {
-                origin: down(origin),
+                origin: shift(origin),
                 size,
                 color,
             },

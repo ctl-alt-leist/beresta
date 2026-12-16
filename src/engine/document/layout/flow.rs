@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
-use crate::document::layout::paginate::{Slice, paginate};
+use crate::document::layout::paginate::{Area, Slice, paginate};
 use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
@@ -97,6 +97,19 @@ impl<'a> Flow<'a> {
         Frame {
             left,
             width: self.style.page.size.0 - left - right,
+        }
+    }
+
+    /// The first text column; the paginator moves slices into the others.
+    fn column(&self) -> Frame {
+        let page = &self.style.page;
+        let body = self.body();
+        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
+        let count = page.columns as f32;
+
+        Frame {
+            left: body.left,
+            width: (body.width - (count - 1.0) * page.column_gap) / count,
         }
     }
 
@@ -247,7 +260,7 @@ impl<'a> Flow<'a> {
         self.origin = note.place.relative.display().to_string();
         let directory = note.place.relative.parent().unwrap_or(Path::new(""));
         let note_directory = self.project.root.join(directory);
-        let frame = self.body();
+        let frame = self.column();
         let indents_after_heading = self.style.text.indent_after_heading;
         let mut indents_next = false;
 
@@ -513,7 +526,7 @@ impl<'a> Flow<'a> {
 
     fn heading_text(&mut self, text: &str, level: usize) {
         let look = self.heading_look(level);
-        let frame = self.body();
+        let frame = self.column();
         self.heading(&words(text, &look), level, frame);
     }
 
@@ -891,7 +904,9 @@ impl<'a> Flow<'a> {
             }
             let is_last = position + 1 == count;
             let under = if is_header || is_last { rule } else { row_rule };
-            items.push(horizontal(left, table_width, under).moved_down(height));
+            if under.width > 0.0 {
+                items.push(horizontal(left, table_width, under).moved_down(height));
+            }
             self.push(height, items, is_header);
         }
         self.space(style.spacing);
@@ -905,7 +920,7 @@ impl<'a> Flow<'a> {
                 size: self.style.footnote_size,
                 ..self.body_look()
             };
-            let frame = self.body();
+            let frame = self.column();
             for (label, content) in &footnotes {
                 let number = self.footnote_number(label);
                 let mut pieces = words(&format!("{number}."), &look);
@@ -1059,7 +1074,12 @@ impl<'a> Flow<'a> {
     /// space between slices stays unruled, so a rule never reaches above
     /// the top of a page.
     fn rule_beside(&mut self, first: usize, x: f32, rule: RuleStyle) {
-        for slice in &mut self.slices[first..] {
+        let start = if rule.width > 0.0 {
+            first
+        } else {
+            self.slices.len()
+        };
+        for slice in &mut self.slices[start..] {
             if let Slice::Content { height, items, .. } = slice {
                 items.push(Item::Rule {
                     from: (x, 0.0),
@@ -1119,9 +1139,13 @@ impl<'a> Flow<'a> {
 
     fn paginate(&mut self) -> Vec<Page> {
         let page = &self.style.page;
-        let top = page.margins[0];
-        let bottom = page.size.1 - page.margins[1];
-        let pages = paginate(std::mem::take(&mut self.slices), top, bottom);
+        let area = Area {
+            top: page.margins[0],
+            bottom: page.size.1 - page.margins[1],
+            columns: page.columns,
+            column_step: self.column().width + page.column_gap,
+        };
+        let pages = paginate(std::mem::take(&mut self.slices), area);
 
         self.number_pages(pages)
     }

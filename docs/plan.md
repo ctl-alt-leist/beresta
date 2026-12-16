@@ -113,7 +113,8 @@ Each step leaves the workspace building, linted, and tested.
    same widths, within one percent. The two typesetters will not agree pixel for pixel, so beyond
    those numbers fidelity is a side-by-side review of the pages.
    Every print setting of the default profile is read, each level of heading with its own size,
-   alignment, weight, slant, and case, except `columns`: text is set in one column.
+   alignment, weight, slant, and case, and `columns`: text fills a page's columns left to right, as
+   `pinax:physical-review` sets it in two.
 
 5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place
    of saved versions; then merging, tested on constructed histories; then the synced-folder and S3

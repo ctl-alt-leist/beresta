@@ -205,3 +205,32 @@ fn ligatures_are_set_unless_turned_off() {
     assert_eq!(glyphs("normal"), 2, "fi is one glyph");
     assert_eq!(glyphs("none"), 3);
 }
+
+#[test]
+fn two_columns_set_text_at_the_column_width_side_by_side() {
+    let profile = format!("{MARGIN}[layout]\ncolumns = 2\ncolumn_gap = \"20pt\"\n");
+    let note = "word ".repeat(1500);
+    let set = runs(&pages(&profile, &note));
+    let words: Vec<&(f32, f32, String, Color)> = set.iter().filter(|run| run.2 == "word").collect();
+    // A4 is 595.28pt wide: 451.28 between the margins, columns of 215.64.
+    let second = 72.0 + 215.64 + 20.0;
+    let rightmost = words.iter().map(|run| run.0).fold(0.0, f32::max);
+
+    assert!(words.iter().any(|run| (run.0 - second).abs() < 0.5));
+    assert!(rightmost < second + 215.64);
+    assert!(
+        words
+            .iter()
+            .all(|run| run.0 < 72.0 + 215.64 - 10.0 || run.0 >= second - 0.5)
+    );
+}
+
+#[test]
+fn a_rule_of_none_is_not_drawn() {
+    let profile = format!("{MARGIN}[layout.quotes]\nrule = \"none\"\n");
+
+    assert_eq!(
+        vertical_rules(&pages(&profile, "> Quoted.\n")),
+        Vec::<f32>::new()
+    );
+}

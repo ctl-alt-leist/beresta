@@ -101,6 +101,10 @@ pub struct PageStyle {
     pub number_size: f32,
     /// Whether Parts and chapters open on a page of their own.
     pub title_pages: bool,
+    /// The number of text columns, at least one.
+    pub columns: usize,
+    /// The gap between columns.
+    pub column_gap: f32,
 }
 
 /// Body text.
@@ -435,14 +439,21 @@ impl Reader<'_> {
     }
 
     /// A rule written `"1.5px solid #1a3a5c"`.
+    /// A rule written as CSS writes a border; "none" is a rule of no width,
+    /// which is not drawn.
     fn rule(&mut self, key: &str) -> RuleStyle {
         let text = self.text(key);
         let mut parts = text.split_whitespace();
+        let is_none = text.trim() == "none";
         let width = parts
             .next()
             .and_then(Length::parse)
-            .map(|length| length.points(0.0));
-        let color = parts.last().and_then(Color::parse);
+            .map(|length| length.points(0.0))
+            .or(is_none.then_some(0.0));
+        let color = parts
+            .last()
+            .and_then(Color::parse)
+            .or(is_none.then_some(Color::BLACK));
         if width.is_none() || color.is_none() {
             self.report(key, "a rule such as \"1px solid #1a3a5c\"");
         }
@@ -530,6 +541,8 @@ impl Reader<'_> {
             numbers,
             number_size: self.length("layout.design.page_number_size", 12.0, 9.0),
             title_pages: self.flag("layout.design.title_pages"),
+            columns: self.count("layout.columns", 1),
+            column_gap: self.length("layout.column_gap", 12.0, 18.0),
         }
     }
 

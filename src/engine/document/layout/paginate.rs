@@ -12,6 +12,10 @@
 //! order they were written. A hard break, a title page or the start of a
 //! chapter, and the end of the document send out every figure still
 //! waiting first, so no figure crosses into another chapter.
+//!
+//! With several columns, slices fill the first column of a page, then the
+//! next beside it, and the page turns after the last. A float that waits
+//! opens the next column.
 
 use std::collections::VecDeque;
 
@@ -46,16 +50,33 @@ pub enum Slice {
     PageBreak,
 }
 
-/// The pages `slices` fill between the heights `top` and `bottom`, each
-/// with whether it takes a page number.
+/// Where text goes on a page: its columns, and the heights between which
+/// they are filled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    /// The top of the text.
+    pub top: f32,
+    /// The bottom of the text.
+    pub bottom: f32,
+    /// The number of columns, at least one.
+    pub columns: usize,
+    /// From one column's left edge to the next's: a column's width and the
+    /// gap between columns.
+    pub column_step: f32,
+}
+
+/// The pages `slices` fill within `area`, each with whether it takes a page
+/// number. Slices are set for the first column; the others are reached by
+/// moving them right.
 #[must_use]
-pub fn paginate(slices: Vec<Slice>, top: f32, bottom: f32) -> Vec<(Page, bool)> {
+pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, bool)> {
     let kept = kept_heights(&slices);
+    let (top, bottom) = (area.top, area.bottom);
     let mut pager = Pager {
-        top,
-        bottom,
+        area,
         pages: Vec::new(),
         current: Page::default(),
+        column: 0,
         y: top,
         is_empty: true,
         gap: 0.0,
@@ -87,7 +108,7 @@ pub fn paginate(slices: Vec<Slice>, top: f32, bottom: f32) -> Vec<(Page, bool)> 
                 // Floats that open a page may leave too little room, so
                 // turn pages until the slice fits or stands alone.
                 while !pager.is_empty && !pager.fits(space_before, height + run) {
-                    pager.next_page();
+                    pager.next_column();
                 }
                 pager.place(space_before, height, items);
             }
@@ -113,12 +134,14 @@ pub fn paginate(slices: Vec<Slice>, top: f32, bottom: f32) -> Vec<(Page, bool)> 
 
 /// The state of filling pages.
 struct Pager {
-    top: f32,
-    bottom: f32,
+    area: Area,
     pages: Vec<(Page, bool)>,
     current: Page,
-    /// How far down the current page is filled.
+    /// The column being filled, from zero at the left.
+    column: usize,
+    /// How far down the current column is filled.
     y: f32,
+    /// Whether the current column is empty.
     is_empty: bool,
     /// Space owed below the last float placed.
     gap: f32,
@@ -127,7 +150,7 @@ struct Pager {
 }
 
 impl Pager {
-    /// The space above a slice wanting `space`: none at the top of a page.
+    /// The space above a slice wanting `space`: none at the top of a column.
     fn space_above(&self, space: f32) -> f32 {
         if self.is_empty {
             0.0
@@ -137,15 +160,17 @@ impl Pager {
     }
 
     fn fits(&self, space: f32, height: f32) -> bool {
-        self.y + self.space_above(space) + height <= self.bottom
+        self.y + self.space_above(space) + height <= self.area.bottom
     }
 
     fn place(&mut self, space: f32, height: f32, items: Vec<Item>) {
         self.y += self.space_above(space);
         let y = self.y;
+        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
+        let x = self.column as f32 * self.area.column_step;
         self.current
             .items
-            .extend(items.into_iter().map(|item| item.moved_down(y)));
+            .extend(items.into_iter().map(|item| item.moved(x, y)));
         self.y += height;
         self.is_empty = false;
         self.gap = 0.0;
@@ -158,19 +183,29 @@ impl Pager {
 
     /// Ends the current page, if anything is on it.
     fn finish_page(&mut self) {
-        if !self.is_empty {
+        if !self.current.items.is_empty() {
             self.pages.push((std::mem::take(&mut self.current), true));
         }
-        self.y = self.top;
+        self.column = 0;
+        self.start_column();
+    }
+
+    fn start_column(&mut self) {
+        self.y = self.area.top;
         self.is_empty = true;
         self.gap = 0.0;
     }
 
-    /// Ends the current page and opens the next with the floats waiting,
-    /// as many as fit; the first always goes, so a float taller than the
-    /// page still finds one.
-    fn next_page(&mut self) {
-        self.finish_page();
+    /// Ends the current column, and the page after its last, and opens the
+    /// next with the floats waiting, as many as fit; the first always goes,
+    /// so a float taller than the column still finds one.
+    fn next_column(&mut self) {
+        if self.column + 1 < self.area.columns {
+            self.column += 1;
+            self.start_column();
+        } else {
+            self.finish_page();
+        }
         while let Some((space, height, _)) = self.waiting.front() {
             if !(self.is_empty || self.fits(*space, *height)) {
                 break;
@@ -181,10 +216,10 @@ impl Pager {
         }
     }
 
-    /// Sets every waiting float, on pages of their own after this one.
+    /// Sets every waiting float, in columns of their own after this one.
     fn send_waiting(&mut self) {
         while !self.waiting.is_empty() {
-            self.next_page();
+            self.next_column();
         }
     }
 }
@@ -257,6 +292,16 @@ mod tests {
         }
     }
 
+    /// One column from the top of the page down to `bottom`.
+    fn area(bottom: f32) -> Area {
+        Area {
+            top: 0.0,
+            bottom,
+            columns: 1,
+            column_step: 0.0,
+        }
+    }
+
     /// Each page's slices, by height, top to bottom.
     fn heights(pages: &[(Page, bool)]) -> Vec<Vec<f32>> {
         pages
@@ -296,8 +341,7 @@ mod tests {
     fn a_float_that_fits_stays_where_it_was_written() {
         let pages = paginate(
             vec![content(10.0, false), float(30.0), content(10.0, false)],
-            0.0,
-            100.0,
+            area(100.0),
         );
 
         assert_eq!(heights(&pages), [vec![10.0, 30.0, 10.0]]);
@@ -312,8 +356,7 @@ mod tests {
                 content(20.0, false),
                 content(20.0, false),
             ],
-            0.0,
-            100.0,
+            area(100.0),
         );
 
         // The text after the figure fills the first page; the figure opens the next.
@@ -329,8 +372,7 @@ mod tests {
                 float(10.0),
                 content(20.0, false),
             ],
-            0.0,
-            100.0,
+            area(100.0),
         );
 
         // The small figure fits, but does not jump the one written before it.
@@ -346,8 +388,7 @@ mod tests {
                 Slice::PageBreak,
                 content(20.0, false),
             ],
-            0.0,
-            100.0,
+            area(100.0),
         );
 
         assert_eq!(heights(&pages), [vec![60.0], vec![50.0], vec![20.0]]);
@@ -357,8 +398,7 @@ mod tests {
     fn a_float_taller_than_the_page_still_gets_one() {
         let pages = paginate(
             vec![content(60.0, false), float(150.0), content(20.0, false)],
-            0.0,
-            100.0,
+            area(100.0),
         );
 
         assert_eq!(heights(&pages), [vec![60.0, 20.0], vec![150.0]]);
@@ -368,8 +408,7 @@ mod tests {
     fn space_below_a_float_is_kept_before_the_text() {
         let pages = paginate(
             vec![content(60.0, false), float(30.0), content(10.0, false)],
-            0.0,
-            110.0,
+            area(110.0),
         );
         let tops: Vec<f32> = pages[0]
             .0
@@ -382,5 +421,50 @@ mod tests {
             .collect();
 
         assert_eq!(tops, [0.0, 62.0, 94.0]);
+    }
+
+    #[test]
+    fn two_columns_fill_left_then_right_then_turn_the_page() {
+        let two = Area {
+            columns: 2,
+            column_step: 50.0,
+            ..area(100.0)
+        };
+        let slices = (0..5).map(|_| content(40.0, false)).collect();
+        let pages = paginate(slices, two);
+        let lefts: Vec<Vec<f32>> = pages
+            .iter()
+            .map(|(page, _)| {
+                page.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Fill { origin, .. } => Some(origin.0),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+
+        assert_eq!(lefts, [vec![0.0, 0.0, 50.0, 50.0], vec![0.0]]);
+    }
+
+    #[test]
+    fn a_waiting_float_opens_the_next_column() {
+        let two = Area {
+            columns: 2,
+            column_step: 50.0,
+            ..area(100.0)
+        };
+        let pages = paginate(
+            vec![
+                content(60.0, false),
+                float(50.0),
+                content(20.0, false),
+                content(20.0, false),
+            ],
+            two,
+        );
+
+        assert_eq!(heights(&pages), [vec![60.0, 20.0, 50.0, 20.0]]);
     }
 }
