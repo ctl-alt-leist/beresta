@@ -155,3 +155,34 @@ fn the_bibliography_is_read_from_the_project_root() {
         Some(Some("1975"))
     );
 }
+
+#[test]
+fn every_sample_note_reads_whole() {
+    use pinax::document::model::{BlockKind, read_note};
+
+    let project = Project::open(&sample(), None).unwrap();
+    let mut headings = [0; 6];
+    let (mut equations, mut figures, mut tables, mut rules) = (0, 0, 0, 0);
+
+    for place in &project.notes {
+        let source = std::fs::read_to_string(project.root.join(&place.relative)).unwrap();
+        for block in read_note(&source).each_block() {
+            match &block.kind {
+                BlockKind::Heading { level, .. } => headings[usize::from(*level) - 1] += 1,
+                BlockKind::Equation { .. } => equations += 1,
+                BlockKind::Figure { .. } => figures += 1,
+                BlockKind::Table { .. } => tables += 1,
+                BlockKind::Rule => rules += 1,
+                BlockKind::Unclosed { text } => {
+                    panic!("{}: unclosed block: {text}", place.relative.display())
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Counted from the sources: one `###` heading is indented a space, which
+    // still makes it a heading.
+    assert_eq!(headings, [11, 51, 10, 0, 0, 0]);
+    assert_eq!((equations, figures, tables, rules), (156, 30, 6, 9));
+}

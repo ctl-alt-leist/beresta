@@ -1,6 +1,7 @@
 //! The source format's shared cases, run against the engine. Each JSON file
 //! here pins one rule of `docs/source-format.md`.
 
+mod format;
 mod image_lookup;
 
 use std::path::PathBuf;

@@ -76,16 +76,22 @@ Each step leaves the workspace building, linted, and tested.
 
 2. **The source format** (`engine/document/format`). A lossless parser of the dialect that keeps every
    mark and its span, with the pandoc rules for `$`, settings groups, and directives, passing the
-   settings, block, directive, environment, and row-gap cases.
+   settings, block, directive, environment, and row-gap cases. *Done for the dialect:* blocks
+   (CommonMark's, GitHub tables, display math with attached settings, directives, footnote
+   definitions) and inlines (pandoc math, emphasis by CommonMark's delimiter rules, links, and the
+   bracketed references), passing the settings, directive, and block cases and reading every note of
+   the sample whole. The environment and row-gap cases are TeX passes and come with the math in step 4.
 
 3. **The model** (`engine/document/model`). Lowering to typed blocks and inlines, numbering by section
    and by letter in appendices, reference resolution, citations against the bibliography, and the
-   project as one document. The command can print the resolved model of the sample.
+   project as one document. The command can print the resolved model of the sample. *Begun:* the
+   block and inline types and the lowering from the syntax tree.
 
 4. **Compilation** (`math`, `layout`, `render`). Fonts and shaping, paragraphs broken into lines,
    headings, figures at their printed width, tables, footnotes, the paginator, and PDF through krilla;
    TeX math layout from an OpenType math font. `pinax build` on the sample is compared with the earlier
-   compiler's output page by page (`tests/fidelity/`). The two typesetters will not agree pixel for
+   compiler's output page by page (`tests/fidelity/`). The PDF is written beside what was compiled:
+   `pinax build docs/sample` writes `docs/sample.pdf`, and a single note `x.md` writes `x.pdf`. The two typesetters will not agree pixel for
    pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
    side-by-side review of the pages.
 
