@@ -47,6 +47,11 @@ there is one parser, one model, and one typesetter.
   TeX's rules, with Typst's math layout as a working reference; and a text editor with cursor,
   selection, undo, input methods, and live preview.
 
+- **LaTeX is read, not grown.** Math layout works from a math tree that knows no syntax; LaTeX is one
+  reader of that tree, kept so the notes already written build, and it gains commands only as those
+  notes need them. A math syntax of pinax's own, to replace LaTeX in new writing, comes after the
+  document pipeline works, as a second reader of the same tree.
+
 ## Constraints
 
 - Never open, compile, or edit `~/Notebook/` with pinax until the writer says to convert it. It is a
@@ -120,6 +125,16 @@ Each step leaves the workspace building, linted, and tested.
    which this machine does not yet have.
 
 8. **Retire the predecessors** once pinax compiles and edits the writer's projects.
+
+9. **Lighter LaTeX** (`engine/document/tex`). Still LaTeX, but the reader does what the writer now
+   does by hand: a display with several relations is aligned without `\begin{aligned}`, a line break
+   in the display source breaks the row without `\\ \\`, and the thin spaces now written as `\,` (after
+   a differential, between distinct objects, around multi-index clusters) are set by rule. What is
+   written today keeps working; each lighter form is a rewrite before parsing or a rule in the reader,
+   chosen with the writer, since it changes what notes are written in.
+
+10. **A math syntax of pinax's own**, a second reader of the math tree, once the lighter LaTeX has
+    shown what the writing wants.
 
 ## The first milestone
 

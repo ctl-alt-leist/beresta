@@ -11,8 +11,8 @@ use crate::document::layout::pages::{Glyph, GlyphRun, Item};
 use crate::document::layout::style::{FontChoice, RuleStyle};
 use crate::document::layout::text::{Setter, TextLook};
 use crate::document::layout::units::{Color, Length};
-use crate::document::math::parse::{Node, StyleChoice, TableKind};
 use crate::document::math::symbols::{Class, takes_limits};
+use crate::document::math::tree::{Node, StyleChoice, TableKind};
 
 /// The space between a large operator's ink and a script beside it, in
 /// ems of the operator's size.
@@ -1867,7 +1867,7 @@ fn spacing(left: Class, right: Class, is_large: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::math::parse::parse;
+    use crate::document::tex::parse::parse;
 
     const BLACK: Color = Color {
         red: 0,

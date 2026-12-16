@@ -17,9 +17,9 @@ use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, 
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
-use crate::document::math::parse::parse;
-use crate::document::math::passes::apply_row_gap;
 use crate::document::model::{Block, BlockKind, Document, DocumentNote, Inline, InlineKind};
+use crate::document::tex::parse::parse;
+use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
 use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};

@@ -23,7 +23,8 @@ pinax/
 │   │   ├── document/
 │   │   │   ├── format/            parsing, settings groups, directives
 │   │   │   ├── model/             blocks, inlines, numbering, references, citations
-│   │   │   ├── math/              TeX math layout
+│   │   │   ├── tex/               the LaTeX reader: LaTeX math into the math tree
+│   │   │   ├── math/              math layout from the tree, by TeX's rules
 │   │   │   ├── layout/            lines, figures, tables, pages
 │   │   │   └── render/            the screen and PDF
 │   │   ├── project/               files, the path rule, roles and order, profiles, watch, search
@@ -96,20 +97,26 @@ files ──► project ──► format ──► model ──► resolution �
   note by note, so an edit recounts only from the edited note on. See
   [document-model.md](document-model.md).
 
-- **Math** (`engine/document/math`) lays out TeX math from an OpenType math font by TeX's rules.
-  `parse` reads TeX into a tree of atoms, scripts, fractions, radicals, delimited groups, accents,
-  and environments; `symbols` names the commands, the classes TeX spaces by, and the math
-  alphabets; `layout` sets the tree as a box, every distance read from the font's MATH table, with
-  delimiters and large operators grown from the font's variants and assemblies. A large operator
-  keeps its glyph's outline, and its scripts stand just clear of the strokes at the heights they
-  span, so a slanted integral's subscript tucks in by its tail. Display integrals may come from a
-  separate integral font (STIX Integrals D by default, slimmer than STIX Two Math's own), which has
-  no MATH table and so relies on that outline for its scripts. `passes` rewrites a
-  display's TeX before it is read, as the profile's row gap does. To see where things go, the
-  specimen sheet sets the formulas of `tests/specimens/math.txt` large, with every atom's box, every
-  glyph's ink, the baselines, and the math axis drawn over them, beside the same formulas clean
-  between words of body text: `cargo run --example specimen -- tests/specimens/math.txt out.pdf`.
-  Each geometric rule found wanting there becomes a test in `math/layout.rs` that measures the boxes.
+- **TeX** (`engine/document/tex`) reads LaTeX math, as the notes write it between dollar signs, into
+  the math tree. `passes` rewrites a display's LaTeX before it is read, as the profile's row gap
+  does; `commands` names what LaTeX's commands mean; `parse` builds the tree. It is the only part of
+  pinax that knows LaTeX, and it is kept for the notes already written: it grows only as they need,
+  and a syntax of pinax's own would be a second reader of the same tree.
+
+- **Math** (`engine/document/math`) sets a math tree as a box from an OpenType math font by TeX's
+  rules, knowing nothing of the syntax it was written in. `tree` is what a formula is: atoms,
+  scripts, fractions, radicals, delimited groups, accents, and tables; `symbols` gives characters
+  the classes TeX spaces them by and the Unicode math alphabets; `layout` reads every distance from
+  the font's MATH table, with delimiters and large operators grown from the font's variants and
+  assemblies. A large operator keeps its glyph's outline, and its scripts stand just clear of the
+  strokes at the heights they span, so a slanted integral's subscript tucks in by its tail. Display
+  integrals may come from a separate integral font (STIX Integrals D by default, slimmer than STIX
+  Two Math's own), which has no MATH table and so relies on that outline for its scripts. To see
+  where things go, the specimen sheet sets the formulas of `tests/specimens/math.txt` large, with
+  every atom's box, every glyph's ink, the baselines, and the math axis drawn over them, beside the
+  same formulas clean between words of body text:
+  `cargo run --example specimen -- tests/specimens/math.txt out.pdf`. Each geometric rule found
+  wanting there becomes a test in `math/layout.rs` that measures the boxes.
 
 - **Layout** (`engine/document/layout`) sets the resolved document at the profile's geometry and
   typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages,
@@ -124,6 +131,70 @@ files ──► project ──► format ──► model ──► resolution �
 - **Editor** (`engine/editor`) is the text editor as state: the buffer, the selection, undo, input,
   the editing aids, and the rules of the live preview. It draws through the same layout and render as
   the PDF. See [editor.md](editor.md).
+
+### From a note to the PDF
+
+`pinax build` follows one path through the engine, with no browser or outside tool between the notes
+and the PDF. Math rides through the markdown as raw text and is read only when layout reaches it; the
+LaTeX reader turns it into a math tree, and math layout returns a box that the text flow places like
+a word, or centers as a display.
+
+```
+ project folder                                  .pinax/ profile + defaults
+ (notes as .md, +document.toml, +figures/)       (fonts, sizes, spacing)
+        │                                                  │
+        ▼                                                  │
+┌─ pinax engine ───────────────────────────────────────────┼────────────┐
+│                                                          │            │
+│  project/          find the project, its notes in order  │            │
+│     │              (parts, chapters, sections)           │            │
+│     ▼                                                    │            │
+│  format/           read each note's markdown: headings,  │            │
+│     │              paragraphs, lists, figures, [@cite],  │            │
+│     │              [[links]]; $…$ and $$…$$ are kept     │            │
+│     │              as raw LaTeX strings, not read yet    │            │
+│     ▼                                                    │            │
+│  model/            one document tree: numbering,         │            │
+│     │              references, footnotes, equations      │            │
+│     ▼                                                    ▼            │
+│  layout/flow       walk the tree, set text into lines and pages       │
+│     │                                                                 │
+│     │  paragraph text ─────► layout/text: shape with the text font,   │
+│     │                        break lines (total fit, hyphenation)     │
+│     │                                                                 │
+│     │  math string ──┐                                                │
+│     │                ▼                                                │
+│     │        ┌─ tex/ (LaTeX reader, kept for the notes) ─┐            │
+│     │        │ passes: \\ \\ row gaps, align → align*    │            │
+│     │        │ commands + parse: LaTeX → math tree       │            │
+│     │        └──────────────────┬────────────────────────┘            │
+│     │                           │   math/tree: atoms, scripts,        │
+│     │                           │   fractions, radicals, delimiters,  │
+│     │                           │   accents, tables                   │
+│     │        ┌─ a later reader ─┤   (the same tree from a syntax      │
+│     │        └──────────────────┤    of pinax's own)                  │
+│     │                           ▼                                     │
+│     │        ┌─ math/layout (independent of syntax) ────────────┐     │
+│     │        │ the math font's MATH table: sizes, shifts, gaps  │     │
+│     │        │ TeX spacing between classes; grown delimiters;   │     │
+│     │        │ display integrals; scripts placed by the ink     │     │
+│     │        └──────────────────┬───────────────────────────────┘     │
+│     │                           │   math box: width, height, depth,   │
+│     │                           │   placed glyphs and rules           │
+│     │  ◄────────────────────────┘                                     │
+│     │  inline: the box sits in a line like a word                     │
+│     │  display: the box is centered, its number at the right          │
+│     ▼                                                                 │
+│  layout/pages      pages of placed items: glyph runs, rules, images   │
+│     │              (captions kept with figures, widows and orphans)   │
+│     ▼                                                                 │
+│  render/pdf        write the PDF: embedded font subsets, images       │
+│                                                                       │
+└───────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+ the PDF, written beside what was built
+```
 
 ## Seams
 

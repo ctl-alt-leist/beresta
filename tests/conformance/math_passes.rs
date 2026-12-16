@@ -1,7 +1,7 @@
 //! `environment-cases.json` and `row-gap-cases.json`: how a display's TeX is
 //! rewritten before it is set.
 
-use pinax::document::math::passes::{apply_row_gap, star_environments};
+use pinax::document::tex::passes::{apply_row_gap, star_environments};
 use serde::Deserialize;
 
 use crate::read_cases;

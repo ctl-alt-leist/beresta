@@ -19,8 +19,8 @@ use pinax::document::layout::style::{Align, FontChoice, RuleStyle};
 use pinax::document::layout::text::{Piece, Setter, TextLook};
 use pinax::document::layout::units::Color;
 use pinax::document::math::layout::{MathSettings, Typesetter};
-use pinax::document::math::parse::parse;
 use pinax::document::render::pdf::{PdfInfo, write_pdf};
+use pinax::document::tex::parse::parse;
 
 const PAGE: (f32, f32) = (842.0, 595.0);
 const MARGIN: f32 = 36.0;

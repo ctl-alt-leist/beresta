@@ -1,10 +1,10 @@
-//! TeX math layout from OpenType math fonts, following TeX's rules.
+//! Math layout from OpenType math fonts, following TeX's rules, apart
+//! from any syntax.
 //!
-//! `parse` reads TeX into a tree, `symbols` names the characters and their
-//! classes, `layout` sets the tree as boxes from the font's MATH table, and
-//! `passes` rewrites a display's TeX before it is read.
+//! `tree` is what a formula is, `symbols` gives the characters their
+//! classes and alphabets, and `layout` sets the tree as boxes from the
+//! font's MATH table. The LaTeX reader that builds trees is `tex`.
 
 pub mod layout;
-pub mod parse;
-pub mod passes;
 pub mod symbols;
+pub mod tree;
