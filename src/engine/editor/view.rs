@@ -347,6 +347,17 @@ impl Builder<'_> {
         }
     }
 
+    /// What the citation at `span` prints, when the note is set among its
+    /// document.
+    fn citation(&self, span: Span) -> Option<String> {
+        self.setting.and_then(|setting| {
+            setting
+                .document
+                .citation_at(setting.index, span.start)
+                .map(|keys| setting.document.citation_text(&keys))
+        })
+    }
+
     /// The pieces of an inline container: the source between its children,
     /// and each child as what it is.
     fn inline(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
@@ -405,6 +416,17 @@ impl Builder<'_> {
                 );
                 out.list.push(Piece::Math(set, look.clone()));
                 out.maths.push(span);
+            }
+            SyntaxKind::Citation
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered)
+                    && self.citation(span).is_some() =>
+            {
+                let accent = TextLook {
+                    color: self.style.text.accent,
+                    ..look.clone()
+                };
+                let text = self.citation(span).unwrap_or_default();
+                out.text(&text, &accent, Origin::Atom(span));
             }
             SyntaxKind::Strikethrough | SyntaxKind::Escape => self.inline(node, look, out),
             SyntaxKind::HardBreak => out.list.push(Piece::Break),
@@ -1091,6 +1113,22 @@ mod tests {
         assert_eq!(offsets(&view), [0, 11, 12]);
         let alone = self::view("$$\nx = 1\n$$\n", 20);
         assert!(!texts(&alone).contains("(1)"));
+    }
+
+    #[test]
+    fn a_reference_prints_what_it_names_until_the_cursor_enters_it() {
+        let text = "$$\nx = 1\n$$\n{#one}\n\nSee [@eq:one] here.\n";
+        let cited = text.find("[@").expect("the citation");
+        let drawn = view_among(text, None);
+        assert!(!texts(&drawn).contains("@eq"), "{}", texts(&drawn));
+        assert_eq!(texts(&drawn).matches("(1)").count(), 2, "{}", texts(&drawn));
+        let stops = offsets(&drawn);
+        assert!(stops.contains(&cited) && stops.contains(&(cited + "[@eq:one]".len())));
+        assert!(!stops.contains(&(cited + 3)));
+        let editing = view_among(text, Some(cited + 3));
+        assert!(texts(&editing).contains("@eq:one"));
+        let opening = view_among("$$\nx = 1\n$$\n{#one}\n\n[@eq:one] opens it.\n", Some(38));
+        assert!(!texts(&opening).contains("@eq"), "{}", texts(&opening));
     }
 
     #[test]

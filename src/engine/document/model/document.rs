@@ -111,6 +111,50 @@ impl Document {
         self.references = gather_references(&self.notes);
     }
 
+    /// What a citation of `keys` prints: references into the document by
+    /// what their target prints, "Fig. 3", then bibliography keys in
+    /// brackets, as written.
+    #[must_use]
+    pub fn citation_text(&self, keys: &[String]) -> String {
+        let references: Vec<String> = keys
+            .iter()
+            .filter(|key| key.contains(':'))
+            .map(|key| self.reference_text(key).unwrap_or(key).to_owned())
+            .collect();
+        let citations: Vec<&str> = keys
+            .iter()
+            .filter(|key| !key.contains(':'))
+            .map(String::as_str)
+            .collect();
+        let mut text = references.join(", ");
+        if !citations.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push('[');
+            text.push_str(&citations.join("; "));
+            text.push(']');
+        }
+
+        text
+    }
+
+    /// The keys of the citation that begins at `start` in the note in place
+    /// `index`, if one begins there.
+    #[must_use]
+    pub fn citation_at(&self, index: usize, start: usize) -> Option<Vec<String>> {
+        let keys: Vec<String> = self
+            .notes
+            .get(index)
+            .map_or_else(Vec::new, |entry| cited_keys(&entry.note))
+            .into_iter()
+            .filter(|(span, _)| span.start == start)
+            .map(|(_, key)| key)
+            .collect();
+
+        Some(keys).filter(|keys| !keys.is_empty())
+    }
+
     /// What a reference into the document prints, if anything has its name.
     /// A key with a file extension also finds the figure named without it,
     /// so `[@fig:ray-fiber.png]` finds `[@fig:ray-fiber]`.

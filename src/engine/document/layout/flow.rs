@@ -1091,7 +1091,7 @@ impl<'a> Flow<'a> {
                 }
                 InlineKind::Cite(keys) => {
                     let accent = self.accent_look(look);
-                    pieces.extend(words(&self.citation_text(keys), &accent));
+                    pieces.extend(words(&self.document.citation_text(keys), &accent));
                 }
                 InlineKind::FootnoteReference(label) => {
                     let number = self.footnote_number(label);
@@ -1110,32 +1110,6 @@ impl<'a> Flow<'a> {
         }
 
         pieces
-    }
-
-    /// References print what their target prints, "Fig. 3"; bibliography
-    /// keys print bracketed, as written.
-    fn citation_text(&self, keys: &[String]) -> String {
-        let references: Vec<String> = keys
-            .iter()
-            .filter(|key| key.contains(':'))
-            .map(|key| self.document.reference_text(key).unwrap_or(key).to_owned())
-            .collect();
-        let citations: Vec<&str> = keys
-            .iter()
-            .filter(|key| !key.contains(':'))
-            .map(String::as_str)
-            .collect();
-        let mut text = references.join(", ");
-        if !citations.is_empty() {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push('[');
-            text.push_str(&citations.join("; "));
-            text.push(']');
-        }
-
-        text
     }
 
     // ========================================================================

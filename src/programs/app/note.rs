@@ -133,7 +133,9 @@ fn style_for(path: &Path) -> (Style, String, Option<Among>) {
     let (style, name) = (Style::from_profile(profile).0, profile.name.clone());
     let among = project.and_then(|project| {
         let document = Document::read(&project).ok()?;
-        let relative = path.strip_prefix(&project.root).ok()?;
+        // A note named from the command line may come with a relative path.
+        let absolute = std::path::absolute(path).ok()?;
+        let relative = absolute.strip_prefix(&project.root).ok()?;
         let index = document.index_of(relative)?;
         Some(Among {
             project,
