@@ -1,12 +1,7 @@
-# Compilation profile: how an article compiles.
-# Inherits the book profile and overrides a few presentation choices, to exercise
-# the extends mechanism and `pinax build <target> --as article`.
+# Compilation profile: how an article is set. It extends the book profile
+# and overrides a presentation choice, to exercise `extends` and `--as`.
 
 extends = "book.toml"
-
-[document.structure]
-toc_depth = 2      # a shallower contents for a shorter document
-include_toc = true
 
 [typography]
 base_size = "11px"

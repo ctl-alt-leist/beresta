@@ -69,8 +69,23 @@ fn files_lists_the_notes_from_any_path_inside_the_project() {
 }
 
 #[test]
+fn check_passes_on_a_clean_project() {
+    let output = pinax(&["check", "docs/sample"]);
+
+    assert!(output.status.success());
+}
+
+#[test]
 fn check_fails_when_the_configuration_has_problems() {
-    let output = pinax(&["check", "tests/projects/structure"]);
+    let project = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::write(
+        project.path().join(".pinax/book.toml"),
+        "[output.pdf]\nengine = \"weasyprint\"\n",
+    )
+    .expect("the profile");
+    let path = project.path().to_string_lossy().into_owned();
+    let output = pinax(&["check", &path]);
 
     assert!(!output.status.success());
     assert!(stdout(&output).contains(".pinax/book.toml: output is not read by pinax"));
