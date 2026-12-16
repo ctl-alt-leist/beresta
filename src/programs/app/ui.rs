@@ -7,7 +7,9 @@ use pinax::document::layout::style::FontChoice;
 use pinax::document::layout::text::{Setter, TextLook};
 use pinax::document::layout::units::Color;
 
-const fn color(red: u8, green: u8, blue: u8) -> Color {
+/// A color from its red, green, and blue.
+#[must_use]
+pub const fn color(red: u8, green: u8, blue: u8) -> Color {
     Color { red, green, blue }
 }
 

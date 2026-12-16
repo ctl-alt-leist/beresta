@@ -4,14 +4,18 @@
 //! note on the desk, and a status bar along the bottom. Everything here is in points from the window's top-left
 //! corner, so it is tested without a window.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use pinax::document::layout::pages::Item;
 
+use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane};
-use crate::quick_open::{Hit, QuickOpen};
+use crate::quick_open::{self, QuickOpen};
+use crate::search::Hit;
 use crate::sidebar::Sidebar;
+use crate::sidebar::{HEADER, WIDTH};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
 use pinax::document::render::screen::PAPER;
@@ -34,6 +38,61 @@ pub const DEFAULT_ZOOM: usize = 4;
 
 /// The narrowest the note is set, in points, however narrow the window.
 const NARROWEST: f32 = 120.0;
+
+/// What has the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    /// The note.
+    #[default]
+    Note,
+    /// The find bar.
+    Find,
+    /// The vault search.
+    Search,
+}
+
+/// What a press lands on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    /// A button of the chrome.
+    Control(Control),
+    /// The find bar.
+    FindBar,
+    /// The vault search's field and summary.
+    SearchField,
+    /// A hit of the vault search.
+    SearchHit(Hit),
+    /// The vault search's empty space.
+    SearchSpace,
+    /// The file tree.
+    Tree,
+    /// The note.
+    Note,
+    /// Nothing that answers a press.
+    Nothing,
+}
+
+/// A change to a field: text typed at its end, or its last character
+/// taken away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldChange {
+    /// Text typed.
+    Type(String),
+    /// Backspace.
+    Backspace,
+}
+
+impl FieldChange {
+    /// Changes `field`.
+    pub fn apply(&self, field: &mut String) {
+        match self {
+            Self::Type(text) => field.push_str(text),
+            Self::Backspace => {
+                field.pop();
+            }
+        }
+    }
+}
 
 /// A button of the chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +141,12 @@ pub struct Workspace {
     hovered: Option<Control>,
     /// Whether a press asked for another vault, which the app chooses.
     pub wants_vault: bool,
+    /// The find bar, while it is open.
+    pub find: Option<FindBar>,
+    /// The vault search, while it is open in the sidebar.
+    pub search: Option<SearchPanel>,
+    /// What has the keyboard.
+    pub focus: Focus,
 }
 
 impl Workspace {
@@ -100,6 +165,9 @@ impl Workspace {
             zoom_step: DEFAULT_ZOOM,
             hovered: None,
             wants_vault: false,
+            find: None,
+            search: None,
+            focus: Focus::Note,
         }
     }
 
@@ -281,44 +349,194 @@ impl Workspace {
             .as_ref()
             .map(|panel| panel.hit(point, self.size));
         match panel {
-            Some(Hit::Row(n)) => self.choose_quick_open(n),
-            Some(Hit::Outside) => self.quick_open = None,
-            Some(Hit::Panel) | None => {}
+            Some(quick_open::Hit::Row(n)) => self.choose_quick_open(n),
+            Some(quick_open::Hit::Outside) => self.quick_open = None,
+            Some(quick_open::Hit::Panel) | None => {}
         }
 
         panel.is_some() || self.press_beneath(point, extend)
     }
 
-    fn press_beneath(&mut self, point: (f32, f32), extend: bool) -> bool {
+    /// What a press at `point` lands on.
+    fn target_at(&self, point: (f32, f32)) -> Target {
         let region = self.region_at(point);
-        self.pressed = Some(region);
-        let column = self.in_column(point);
+        let (left, top, width, _) = self.desk();
+        let on_find_bar = self.find.is_some()
+            && self.note.is_some()
+            && FindBar::contains(FindBar::origin(left + width, top), point);
+        let search = self.search.as_ref().filter(|_| region == Region::Sidebar);
+        let in_results = search.is_some() && point.1 >= SearchPanel::results_top();
+        let in_field = search.is_some() && point.1 >= HEADER && !in_results;
 
         match (region, self.control_at(point)) {
-            (_, Some(Control::Vault)) => {
+            (_, Some(control)) => Target::Control(control),
+            _ if on_find_bar => Target::FindBar,
+            _ if in_field => Target::SearchField,
+            _ if in_results => search
+                .and_then(|panel| panel.hit_at(point.1))
+                .cloned()
+                .map_or(Target::SearchSpace, Target::SearchHit),
+            (Region::Sidebar, None) => Target::Tree,
+            (Region::Desk, None) => Target::Note,
+            (Region::Title | Region::Status, None) => Target::Nothing,
+        }
+    }
+
+    fn press_beneath(&mut self, point: (f32, f32), extend: bool) -> bool {
+        self.pressed = Some(self.region_at(point));
+        let column = self.in_column(point);
+
+        match self.target_at(point) {
+            Target::Control(Control::Vault) => {
                 self.wants_vault = true;
                 true
             }
-            (_, Some(Control::Sidebar)) => {
+            Target::Control(Control::Sidebar) => {
                 self.toggle_sidebar();
                 true
             }
-            (Region::Sidebar, None) => {
+            Target::FindBar => {
+                self.focus = Focus::Find;
+                true
+            }
+            Target::SearchField | Target::SearchSpace => {
+                self.focus = Focus::Search;
+                true
+            }
+            Target::SearchHit(hit) => {
+                self.open_hit(&hit);
+                true
+            }
+            Target::Tree => {
                 let file = self.sidebar.click(&self.vault, point.1);
                 if let Some(path) = file {
                     self.open(&path);
                 }
                 true
             }
-            (Region::Desk, None) => self.note.as_mut().is_some_and(|pane| {
-                pane.click(column.0, column.1, extend);
-                // While the button is held the preview stays as it was, so
-                // nothing moves under the pointer.
-                pane.editor.set_pointer_down(true);
-                true
-            }),
-            (Region::Title | Region::Status, None) => false,
+            Target::Note => {
+                self.focus = Focus::Note;
+                self.note.as_mut().is_some_and(|pane| {
+                    pane.click(column.0, column.1, extend);
+                    // While the button is held the preview stays as it
+                    // was, so nothing moves under the pointer.
+                    pane.editor.set_pointer_down(true);
+                    true
+                })
+            }
+            Target::Nothing => false,
         }
+    }
+
+    /// Opens the find bar, or gives it the keyboard, its query the
+    /// selection when that is a few words on one line.
+    pub fn show_find(&mut self) {
+        let selected = self.note.as_ref().map(|pane| {
+            let range = pane.editor.selection().main();
+            pane.editor.text()[range.from()..range.to()].to_owned()
+        });
+        let seed = selected.filter(|text| !text.is_empty() && !text.contains('\n'));
+        let bar = self.find.get_or_insert_with(FindBar::default);
+        if let Some(seed) = seed {
+            bar.query = seed;
+        }
+        self.focus = Focus::Find;
+    }
+
+    /// Closes the find bar.
+    pub fn close_find(&mut self) {
+        self.find = None;
+        self.focus = Focus::Note;
+    }
+
+    /// Changes the find bar's query by `change`, selecting the match it
+    /// now begins.
+    pub fn edit_find(&mut self, change: &FieldChange) {
+        if let Some(bar) = self.find.as_mut() {
+            change.apply(&mut bar.query);
+        }
+        self.select_match(true, true);
+    }
+
+    /// Selects the next match, or the one before when not `forward`.
+    pub fn step_find(&mut self, forward: bool) {
+        self.select_match(forward, false);
+    }
+
+    fn select_match(&mut self, forward: bool, is_typing: bool) {
+        let height = self.visible_height();
+        if let (Some(bar), Some(pane)) = (self.find.as_ref(), self.note.as_mut()) {
+            let range = pane.editor.selection().main();
+            let chosen = bar.next(
+                pane.editor.text(),
+                (range.from(), range.to()),
+                forward,
+                is_typing,
+            );
+            if let Some(found) = chosen {
+                pane.select(found.start, found.end, height);
+            }
+        }
+    }
+
+    /// The matches of the find bar's query in the note.
+    #[must_use]
+    pub fn find_marks(&self) -> Vec<Range<usize>> {
+        match (self.find.as_ref(), self.note.as_ref()) {
+            (Some(bar), Some(pane)) => bar.matches(pane.editor.text()),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The selected match's place among the matches, counted from one, and
+    /// how many there are.
+    fn find_tally(&self) -> (Option<usize>, usize) {
+        let marks = self.find_marks();
+        let selected = self.note.as_ref().map(|pane| {
+            let range = pane.editor.selection().main();
+            range.from()..range.to()
+        });
+        let place = marks
+            .iter()
+            .position(|mark| Some(mark) == selected.as_ref())
+            .map(|n| n + 1);
+
+        (place, marks.len())
+    }
+
+    /// Opens the vault search in the sidebar, or gives it the keyboard.
+    pub fn show_search(&mut self) {
+        self.search.get_or_insert_with(SearchPanel::default);
+        self.focus = Focus::Search;
+        if self.sidebar.is_hidden {
+            self.toggle_sidebar();
+        }
+    }
+
+    /// Closes the vault search, the file tree shown again.
+    pub fn close_search(&mut self) {
+        self.search = None;
+        self.focus = Focus::Note;
+    }
+
+    /// Changes the vault search's query by `change`, and searches again.
+    pub fn edit_search(&mut self, change: &FieldChange) {
+        if let Some(panel) = self.search.as_mut() {
+            change.apply(&mut panel.query);
+            panel.run(&self.vault);
+        }
+    }
+
+    /// Opens the note of `hit` with its match selected.
+    pub fn open_hit(&mut self, hit: &Hit) {
+        if self.note_path().as_deref() != Some(hit.path.as_path()) {
+            self.open(&hit.path);
+        }
+        let height = self.visible_height();
+        if let Some(pane) = self.note.as_mut() {
+            pane.select(hit.range.start, hit.range.end, height);
+        }
+        self.focus = Focus::Note;
     }
 
     /// The pointer moved to `point` with the button held. True when
@@ -343,8 +561,14 @@ impl Workspace {
         let row_changed = self
             .sidebar
             .hover(&self.vault, over_sidebar.then_some(point.1));
+        let result_changed = self.search.as_mut().is_some_and(|panel| {
+            let row = panel.row_at(point.1).filter(|_| over_sidebar);
+            let changed = row != panel.hovered;
+            panel.hovered = row;
+            changed
+        });
 
-        control_changed || row_changed
+        control_changed || row_changed || result_changed
     }
 
     /// The button was let go.
@@ -361,7 +585,10 @@ impl Workspace {
         let height = self.visible_height();
         let zoom = self.zoom();
         match self.region_at(point) {
-            Region::Sidebar => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
+            Region::Sidebar => match self.search.as_mut() {
+                Some(panel) => panel.scroll_by(amount, self.size.1),
+                None => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
+            },
             Region::Desk | Region::Title => {
                 if let Some(pane) = self.note.as_mut() {
                     pane.scroll_by(f64::from(amount / zoom), height);
@@ -442,7 +669,19 @@ impl Workspace {
                     .items(&mut self.ui, &self.vault, self.size.1, is_hovered),
             );
         }
+        if let Some(panel) = self.search.as_ref().filter(|_| !self.sidebar.is_hidden) {
+            let below = (WIDTH - 1.0, self.size.1 - HEADER);
+            items.push(ui::fill((0.0, HEADER), below, ui::CHROME));
+            let is_focused = self.focus == Focus::Search;
+            items.extend(panel.items(&mut self.ui, &self.vault.root, self.size.1, is_focused));
+        }
         items.extend(self.title_bar());
+        if let Some(bar) = self.find.as_ref().filter(|_| self.note.is_some()) {
+            let origin = FindBar::origin(left + width, TITLE);
+            let tally = self.find_tally();
+            let is_focused = self.focus == Focus::Find;
+            items.extend(bar.items(&mut self.ui, origin, tally, is_focused));
+        }
         items.extend(self.status_bar());
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
@@ -771,5 +1010,84 @@ mod tests {
         assert!(!range.is_empty());
         workspace.press(row(0), false);
         assert!(!workspace.drag((start + 90.0, top)));
+    }
+
+    #[test]
+    fn find_selects_matches_as_typed_and_steps_through_them() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        std::fs::write(root.path().join("One.md"), "gauge and Gauge and gauge").expect("written");
+        workspace.open(&root.path().join("One.md"));
+        workspace.show_find();
+        assert_eq!(workspace.focus, Focus::Find);
+        workspace.edit_find(&FieldChange::Type("gau".to_owned()));
+        let selected = |workspace: &Workspace| {
+            let range = workspace
+                .note
+                .as_ref()
+                .expect("a note")
+                .editor
+                .selection()
+                .main();
+            (range.from(), range.to())
+        };
+        assert_eq!(selected(&workspace), (0, 3));
+        workspace.edit_find(&FieldChange::Type("ge".to_owned()));
+        assert_eq!(selected(&workspace), (0, 5));
+        assert_eq!(workspace.find_tally(), (Some(1), 3));
+        workspace.step_find(true);
+        assert_eq!(selected(&workspace), (10, 15));
+        workspace.step_find(false);
+        workspace.step_find(false);
+        assert_eq!(selected(&workspace), (20, 25));
+        workspace.edit_find(&FieldChange::Backspace);
+        assert_eq!(workspace.find.as_ref().expect("the bar").query, "gaug");
+        workspace.close_find();
+        assert_eq!(workspace.find_marks(), []);
+        assert_eq!(workspace.focus, Focus::Note);
+    }
+
+    #[test]
+    fn find_starts_from_a_selected_word() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        std::fs::write(root.path().join("One.md"), "one two\nthree").expect("written");
+        workspace.open(&root.path().join("One.md"));
+        workspace.note.as_mut().expect("a note").editor.select(4, 7);
+        workspace.show_find();
+        assert_eq!(workspace.find.as_ref().expect("the bar").query, "two");
+        workspace.close_find();
+        workspace
+            .note
+            .as_mut()
+            .expect("a note")
+            .editor
+            .select(4, 10);
+        workspace.show_find();
+        assert_eq!(workspace.find.as_ref().expect("the bar").query, "");
+    }
+
+    #[test]
+    fn a_search_hit_opens_its_note_with_the_match_selected() {
+        let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
+        std::fs::write(root.path().join("Two.md"), "nothing\nthe holonomy").expect("written");
+        workspace.toggle_sidebar();
+        workspace.show_search();
+        assert!(!workspace.sidebar.is_hidden);
+        workspace.edit_search(&FieldChange::Type("HOLONOMY".to_owned()));
+        let top = SearchPanel::results_top();
+        workspace.press((20.0, top + 30.0), false);
+        assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
+        let range = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main();
+        assert_eq!((range.from(), range.to()), (12, 20));
+        assert_eq!(workspace.focus, Focus::Note);
+        workspace.press((20.0, HEADER + 10.0), false);
+        assert_eq!(workspace.focus, Focus::Search);
+        workspace.close_search();
+        assert!(workspace.search.is_none());
     }
 }

@@ -2,7 +2,10 @@
 //! window looks at it. Keys and clicks go to the editor; every change lays
 //! the note out again and saves it shortly after.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+use crate::find::MARK;
 use std::time::{Duration, Instant};
 
 use pinax::document::layout::fonts::FontBook;
@@ -424,6 +427,16 @@ impl NotePane {
         self.relayout();
     }
 
+    /// Selects `from..to` and scrolls it into a window `height` of the
+    /// column's points tall.
+    pub fn select(&mut self, from: usize, to: usize, height: f64) {
+        self.editor.select(from, to);
+        self.editor.set_has_cursor(true);
+        self.goal_x = None;
+        self.relayout();
+        self.reveal_cursor(height);
+    }
+
     /// The widest the note is set: the printed column's width.
     #[must_use]
     pub fn measure(&self) -> f32 {
@@ -502,22 +515,31 @@ impl NotePane {
         )
     }
 
-    /// What is drawn: the selection behind the text, the text, and the
-    /// cursor while it is up, in the column's points.
+    /// What is drawn: `marks` and the selection behind the text, the
+    /// text, and the cursor while it is up, in the column's points.
     #[must_use]
-    pub fn items(&self) -> Vec<Item> {
+    pub fn items(&self, marks: &[Range<usize>]) -> Vec<Item> {
         let range = self.editor.selection().main();
-        let mut items: Vec<Item> = self
-            .view
-            .selection(range.from(), range.to())
-            .into_iter()
-            .filter(|_| !range.is_empty())
+        let mut items: Vec<Item> = marks
+            .iter()
+            .flat_map(|mark| self.view.selection(mark.start, mark.end))
             .map(|(x, top, width, height)| Item::Fill {
                 origin: (x, top),
                 size: (width, height),
-                color: SELECTED,
+                color: MARK,
             })
             .collect();
+        items.extend(
+            self.view
+                .selection(range.from(), range.to())
+                .into_iter()
+                .filter(|_| !range.is_empty())
+                .map(|(x, top, width, height)| Item::Fill {
+                    origin: (x, top),
+                    size: (width, height),
+                    color: SELECTED,
+                }),
+        );
         items.extend(self.view.items.iter().cloned());
         let caret = self
             .view

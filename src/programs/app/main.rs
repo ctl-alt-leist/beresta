@@ -4,9 +4,11 @@
 //! `--pages <project>` shows a document's pages as they print.
 
 mod app;
+mod find;
 mod gpu;
 mod note;
 mod quick_open;
+mod search;
 mod sidebar;
 mod state;
 mod ui;
@@ -15,6 +17,7 @@ mod view;
 mod watch;
 mod workspace;
 
+use crate::workspace::FieldChange;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -82,6 +85,10 @@ struct Request {
     snapshot: Option<PathBuf>,
     /// Where to place the cursor in the note first.
     cursor: Option<usize>,
+    /// What to find in the note first, with the find bar open.
+    find: Option<String>,
+    /// What to search the vault for first, with the search open.
+    search: Option<String>,
 }
 
 impl Request {
@@ -92,6 +99,14 @@ impl Request {
                 request.snapshot = arguments.next().map(PathBuf::from);
             } else if argument == "--pages" {
                 request.pages = arguments.next().map(PathBuf::from);
+            } else if argument == "--find" {
+                request.find = arguments
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned());
+            } else if argument == "--search" {
+                request.search = arguments
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned());
             } else if argument == "--cursor" {
                 request.cursor = arguments
                     .next()
@@ -164,6 +179,16 @@ fn main() -> ExitCode {
                 pane.reveal_cursor(height);
             }
         }
+        if let Mode::Workspace(workspace) = &mut app.mode {
+            if let Some(query) = &request.search {
+                workspace.show_search();
+                workspace.edit_search(&FieldChange::Type(query.clone()));
+            }
+            if let Some(query) = &request.find {
+                workspace.show_find();
+                workspace.edit_find(&FieldChange::Type(query.clone()));
+            }
+        }
         if let Some(path) = &request.snapshot {
             snapshot(&mut app, path)
         } else {
@@ -205,6 +230,8 @@ mod tests {
             "out.png",
             "--cursor",
             "12",
+            "--find",
+            "gauge field",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -215,6 +242,8 @@ mod tests {
                 pages: None,
                 snapshot: Some(PathBuf::from("out.png")),
                 cursor: Some(12),
+                find: Some("gauge field".to_owned()),
+                search: None,
             }
         );
         let request = Request::parse(["--pages", "Book"].iter().map(std::ffi::OsString::from));

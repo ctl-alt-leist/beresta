@@ -24,7 +24,7 @@ use crate::state::{self, Remembered};
 use crate::ui::{self, LabelLook, MUTED, Ui};
 use crate::view::{self, DESK, LINE, PageView};
 use crate::watch::{self, Watcher};
-use crate::workspace::{DEFAULT_ZOOM, Workspace};
+use crate::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
 
 /// Files changed on disk, as the watcher hands them to the event loop.
 #[derive(Debug)]
@@ -263,11 +263,12 @@ impl App {
                 self.painter
                     .draw_item(&mut self.scene, &ground, &workspace.ui.book, window);
                 if let Some(pane) = &workspace.note {
+                    let marks = workspace.find_marks();
                     let (x, y) = workspace.column_origin();
                     let column = window
                         * Affine::translate((f64::from(x), f64::from(y)))
                         * Affine::scale(f64::from(workspace.zoom()));
-                    for item in pane.items() {
+                    for item in pane.items(&marks) {
                         self.painter
                             .draw_item(&mut self.scene, &item, &pane.book, column);
                     }
@@ -351,8 +352,28 @@ impl App {
                 let is_quick_open_key = command
                     && !modifiers.shift_key()
                     && matches!(&event.logical_key, Key::Character(text) if text == "o" || text == "p");
+                let letter = match &event.logical_key {
+                    Key::Character(text) if command => text.to_lowercase(),
+                    _ => String::new(),
+                };
                 if workspace.quick_open.is_some() {
                     quick_open_key(workspace, event);
+                    true
+                } else if letter == "f" {
+                    if modifiers.shift_key() {
+                        workspace.show_search();
+                    } else {
+                        workspace.show_find();
+                    }
+                    true
+                } else if letter == "g" && workspace.find.is_some() {
+                    workspace.step_find(!modifiers.shift_key());
+                    true
+                } else if workspace.focus == Focus::Find && !command {
+                    find_key(workspace, event, modifiers.shift_key());
+                    true
+                } else if workspace.focus == Focus::Search && !command {
+                    search_key(workspace, event);
                     true
                 } else if is_open_key && modifiers.shift_key() {
                     self.choose_vault();
@@ -508,6 +529,67 @@ fn quick_open_key(workspace: &mut Workspace, event: &KeyEvent) {
             }
         }
         (_, None) => {}
+    }
+}
+
+/// The change a key makes to a field: printable text typed, or
+/// Backspace; none for any other key.
+fn field_change(event: &KeyEvent) -> Option<FieldChange> {
+    let printable = event
+        .text
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+
+    match (&event.logical_key, printable) {
+        (Key::Named(NamedKey::Backspace), _) => Some(FieldChange::Backspace),
+        (_, Some(text)) => Some(FieldChange::Type(text.to_owned())),
+        _ => None,
+    }
+}
+
+/// A key while the find bar has the keyboard: Enter steps to the next
+/// match, or the one before with Shift; Escape closes the bar.
+fn find_key(workspace: &mut Workspace, event: &KeyEvent, shift: bool) {
+    match &event.logical_key {
+        Key::Named(NamedKey::Escape) => workspace.close_find(),
+        Key::Named(NamedKey::Enter) => workspace.step_find(!shift),
+        _ => {
+            if let Some(change) = field_change(event) {
+                workspace.edit_find(&change);
+            }
+        }
+    }
+}
+
+/// A key while the vault search has the keyboard: the arrows choose a
+/// hit, Enter opens it, Escape closes the search.
+fn search_key(workspace: &mut Workspace, event: &KeyEvent) {
+    match &event.logical_key {
+        Key::Named(NamedKey::Escape) => workspace.close_search(),
+        Key::Named(NamedKey::Enter) => {
+            let chosen = workspace
+                .search
+                .as_ref()
+                .and_then(|panel| panel.chosen().cloned());
+            if let Some(hit) = chosen {
+                workspace.open_hit(&hit);
+            }
+        }
+        Key::Named(NamedKey::ArrowDown) => {
+            if let Some(panel) = workspace.search.as_mut() {
+                panel.step(1);
+            }
+        }
+        Key::Named(NamedKey::ArrowUp) => {
+            if let Some(panel) = workspace.search.as_mut() {
+                panel.step(-1);
+            }
+        }
+        _ => {
+            if let Some(change) = field_change(event) {
+                workspace.edit_search(&change);
+            }
+        }
     }
 }
 
