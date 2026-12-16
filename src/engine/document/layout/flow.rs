@@ -195,7 +195,7 @@ impl<'a> Flow<'a> {
                         // The chapter's number is its place in the whole book;
                         // its page shows the title alone, as the reference does.
                         Role::Chapter if !is_inside_chapter => {
-                            Some((title.to_owned(), self.style.headings.sizes[0]))
+                            Some((title.to_owned(), self.style.headings.levels[0].size))
                         }
                         Role::Appendix => {
                             let letter = entry
@@ -206,7 +206,7 @@ impl<'a> Flow<'a> {
                                 || title.to_owned(),
                                 |letter| format!("Appendix {letter}  {title}"),
                             );
-                            Some((label, self.style.headings.sizes[0]))
+                            Some((label, self.style.headings.levels[0].size))
                         }
                         _ => None,
                     };
@@ -248,11 +248,16 @@ impl<'a> Flow<'a> {
         let directory = note.place.relative.parent().unwrap_or(Path::new(""));
         let note_directory = self.project.root.join(directory);
         let frame = self.body();
-        let mut previous_was_paragraph = false;
+        let indents_after_heading = self.style.text.indent_after_heading;
+        let mut indents_next = false;
 
         for block in &note.note.blocks {
-            self.block(block, note, &note_directory, frame, previous_was_paragraph);
-            previous_was_paragraph = matches!(block.kind, BlockKind::Paragraph { .. });
+            self.block(block, note, &note_directory, frame, indents_next);
+            indents_next = match block.kind {
+                BlockKind::Paragraph { .. } => true,
+                BlockKind::Heading { .. } => indents_after_heading,
+                _ => false,
+            };
         }
     }
 
@@ -272,14 +277,8 @@ impl<'a> Flow<'a> {
         match &block.kind {
             BlockKind::Heading { level, content } => {
                 let level = (usize::from(*level) + note.place.heading_offset).min(6);
-                let mut pieces = Vec::new();
-                let look = self.heading_look(level);
-                if let Some(number) = note.numbers.headings.get(&block.span.start) {
-                    pieces.extend(words(number.trim_end(), &look));
-                    pieces.push(Piece::Space);
-                }
-                pieces.extend(self.pieces(content, &look));
-                self.heading(&pieces, level, frame);
+                let number = note.numbers.headings.get(&block.span.start);
+                self.note_heading(content, number.map(String::as_str), level, frame);
             }
             BlockKind::Paragraph { content } => {
                 let look = self.body_look();
@@ -331,16 +330,7 @@ impl<'a> Flow<'a> {
                 start,
                 items,
             } => self.list(*ordered, *start, items, note, directory, frame),
-            BlockKind::Quote { blocks } => {
-                let indent = style.list_indent;
-                let inner = Frame {
-                    left: frame.left + indent,
-                    width: frame.width - 2.0 * indent,
-                };
-                for inner_block in blocks {
-                    self.block(inner_block, note, directory, inner, false);
-                }
-            }
+            BlockKind::Quote { blocks } => self.quote(blocks, note, directory, frame),
             BlockKind::Code { text, .. } => self.code(text, frame),
             BlockKind::Table {
                 alignments,
@@ -364,6 +354,45 @@ impl<'a> Flow<'a> {
                 );
             }
         }
+    }
+
+    /// A heading of a note, after its number when it has one.
+    fn note_heading(
+        &mut self,
+        content: &[Inline],
+        number: Option<&str>,
+        level: usize,
+        frame: Frame,
+    ) {
+        let mut pieces = Vec::new();
+        let look = self.heading_look(level);
+        if let Some(number) = number {
+            pieces.extend(words(number.trim_end(), &look));
+            pieces.push(Piece::Space);
+        }
+        let words = self.pieces(content, &look);
+        // A level set in capitals keeps its number as numbered.
+        if self.style.headings.levels[level - 1].is_uppercase {
+            pieces.extend(words.into_iter().map(uppercase));
+        } else {
+            pieces.extend(words);
+        }
+        self.heading(&pieces, level, frame);
+    }
+
+    /// A quotation: its blocks set beyond a rule at its left.
+    fn quote(&mut self, blocks: &[Block], note: &DocumentNote, directory: &Path, frame: Frame) {
+        let quotes = self.style.quotes;
+        let inset = quotes.rule.width + quotes.indent;
+        let inner = Frame {
+            left: frame.left + inset,
+            width: frame.width - inset,
+        };
+        let first = self.slices.len();
+        for inner_block in blocks {
+            self.block(inner_block, note, directory, inner, false);
+        }
+        self.rule_beside(first, frame.left + 0.5 * quotes.rule.width, quotes.rule);
     }
 
     /// A thematic break: a short rule across the middle of the text.
@@ -455,11 +484,21 @@ impl<'a> Flow<'a> {
     fn heading_look(&self, level: usize) -> TextLook {
         let headings = &self.style.headings;
 
+        let style = &headings.levels[level - 1];
+
         TextLook {
-            font: headings.font.clone(),
-            size: headings.sizes[level - 1],
+            font: style.font.clone(),
+            size: style.size,
             color: headings.color,
             rise: 0.0,
+        }
+    }
+
+    /// `look` in the accent color, as links and references are set.
+    fn accent_look(&self, look: &TextLook) -> TextLook {
+        TextLook {
+            color: self.style.text.accent,
+            ..look.clone()
         }
     }
 
@@ -481,7 +520,8 @@ impl<'a> Flow<'a> {
     fn heading(&mut self, pieces: &[Piece], level: usize, frame: Frame) {
         let headings = &self.style.headings;
         self.space(headings.space_before);
-        self.lines(pieces, frame, 0.0, Align::Left, headings.line_height, true);
+        let align = headings.levels[level - 1].align;
+        self.lines(pieces, frame, 0.0, align, headings.line_height, true);
         if let Some(rule) = headings.rule.filter(|_| level <= 2) {
             self.space(0.3 * headings.space_after);
             self.push(
@@ -519,7 +559,10 @@ impl<'a> Flow<'a> {
             let mut height = set.ascent + set.descent;
             let ascent = set.ascent;
             let axis = 0.25 * size;
-            let x = frame.left + 0.5 * (frame.width - set.width).max(0.0);
+            let x = match style.math.display_align {
+                Align::Left => frame.left,
+                _ => frame.left + 0.5 * (frame.width - set.width).max(0.0),
+            };
             let right = x + set.width;
             let mut items = set.page_items(x, ascent);
             // The number goes beside the last equation, centered on its axis,
@@ -667,12 +710,23 @@ impl<'a> Flow<'a> {
             left: frame.left + 0.5 * (frame.width - caption_width),
             width: caption_width,
         };
+        let is_short = style.short_centered
+            && self
+                .setter
+                .set(&pieces, caption_width, 0.0, Align::Left)
+                .len()
+                == 1;
+        let caption_align = if is_short {
+            Align::Center
+        } else {
+            style.caption_align
+        };
         self.space(0.6 * look.size);
         self.lines(
             &pieces,
             caption_frame,
             0.0,
-            style.caption_align,
+            caption_align,
             style.caption_line_height,
             false,
         );
@@ -863,7 +917,7 @@ impl<'a> Flow<'a> {
                     frame,
                     0.0,
                     self.style.text.align,
-                    self.style.text.line_height,
+                    self.style.footnote_line_height,
                     false,
                 );
             }
@@ -917,10 +971,10 @@ impl<'a> Flow<'a> {
                     };
                     pieces.extend(self.pieces(content, &inner));
                 }
-                InlineKind::Strike(content)
-                | InlineKind::Link { content, .. }
-                | InlineKind::WikiLink { content, .. } => {
-                    pieces.extend(self.pieces(content, look));
+                InlineKind::Strike(content) => pieces.extend(self.pieces(content, look)),
+                InlineKind::Link { content, .. } | InlineKind::WikiLink { content, .. } => {
+                    let accent = self.accent_look(look);
+                    pieces.extend(self.pieces(content, &accent));
                 }
                 InlineKind::Code(text) => {
                     let code = TextLook {
@@ -935,13 +989,16 @@ impl<'a> Flow<'a> {
                     let set = self.math(tex, size, false);
                     pieces.push(Piece::Math(set, look.clone()));
                 }
-                InlineKind::Cite(keys) => pieces.extend(words(&self.citation_text(keys), look)),
+                InlineKind::Cite(keys) => {
+                    let accent = self.accent_look(look);
+                    pieces.extend(words(&self.citation_text(keys), &accent));
+                }
                 InlineKind::FootnoteReference(label) => {
                     let number = self.footnote_number(label);
                     let mark = TextLook {
                         size: 0.7 * look.size,
                         rise: 0.35 * look.size,
-                        ..look.clone()
+                        ..self.accent_look(look)
                     };
                     pieces.push(Piece::Text(number.to_string(), mark));
                 }
@@ -996,6 +1053,21 @@ impl<'a> Flow<'a> {
             items,
             keep_with_next,
         });
+    }
+
+    /// Rules each content slice from `first` on at `x`, top to bottom. The
+    /// space between slices stays unruled, so a rule never reaches above
+    /// the top of a page.
+    fn rule_beside(&mut self, first: usize, x: f32, rule: RuleStyle) {
+        for slice in &mut self.slices[first..] {
+            if let Slice::Content { height, items, .. } = slice {
+                items.push(Item::Rule {
+                    from: (x, 0.0),
+                    to: (x, *height),
+                    style: rule,
+                });
+            }
+        }
     }
 
     /// Sets `pieces` as lines, one slice each.
@@ -1086,6 +1158,14 @@ impl<'a> Flow<'a> {
                 page
             })
             .collect()
+    }
+}
+
+/// A piece of a heading set in capitals; math stays as written.
+fn uppercase(piece: Piece) -> Piece {
+    match piece {
+        Piece::Text(text, look) => Piece::Text(text.to_uppercase(), look),
+        other => other,
     }
 }
 

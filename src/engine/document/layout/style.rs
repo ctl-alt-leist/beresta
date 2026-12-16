@@ -120,12 +120,18 @@ pub struct TextStyle {
     pub align: Align,
     /// Whether words break at hyphenation points, or only at written hyphens.
     pub hyphenates: bool,
+    /// Whether text is set with its fonts' standard ligatures.
+    pub has_ligatures: bool,
+    /// Whether the first paragraph after a heading is indented too.
+    pub indent_after_heading: bool,
     /// The fewest lines of a paragraph left at the foot of a page.
     pub orphans: usize,
     /// The fewest lines of a paragraph carried to the top of the next.
     pub widows: usize,
     /// The color.
     pub color: Color,
+    /// The color of links, citations, references, and footnote marks.
+    pub accent: Color,
 }
 
 /// Headings.
@@ -141,14 +147,27 @@ pub struct HeadingStyle {
     pub title_size: f32,
     /// A Part's size.
     pub part_size: f32,
-    /// Sizes of compiled levels 1 to 6.
-    pub sizes: [f32; 6],
+    /// Compiled levels 1 to 6: the chapter, the section, and below.
+    pub levels: [HeadingLevel; 6],
     /// Space above a heading.
     pub space_before: f32,
     /// Space below a heading.
     pub space_after: f32,
     /// The rule beneath levels 1 and 2, if any.
     pub rule: Option<RuleStyle>,
+}
+
+/// One level of heading.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeadingLevel {
+    /// Its font, at the level's weight and slant.
+    pub font: FontChoice,
+    /// Its size.
+    pub size: f32,
+    /// How its lines are aligned.
+    pub align: Align,
+    /// Whether its words are set in capitals.
+    pub is_uppercase: bool,
 }
 
 /// Code.
@@ -184,6 +203,8 @@ pub struct MathStyle {
     pub spacing: f32,
     /// How far an equation's number sits in from the right edge.
     pub number_inset: f32,
+    /// Whether display equations are centered or set at the left.
+    pub display_align: Align,
 }
 
 /// Figures and their captions.
@@ -207,6 +228,8 @@ pub struct FigureStyle {
     pub caption_color: Color,
     /// Whether the caption's label is bold.
     pub label_bold: bool,
+    /// Whether a caption that fits on one line is centered.
+    pub short_centered: bool,
 }
 
 /// Tables.
@@ -247,6 +270,19 @@ pub struct Style {
     pub list_spacing: f32,
     /// Footnote text's size.
     pub footnote_size: f32,
+    /// Footnote text's line height, as a multiple of its size.
+    pub footnote_line_height: f32,
+    /// Quotations.
+    pub quotes: QuoteStyle,
+}
+
+/// Quotations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuoteStyle {
+    /// The rule beside a quotation.
+    pub rule: RuleStyle,
+    /// The space between the rule and the quotation's text.
+    pub indent: f32,
 }
 
 impl Style {
@@ -353,6 +389,17 @@ impl Reader<'_> {
         color.unwrap_or(Color::BLACK)
     }
 
+    /// "normal" and "common-ligatures" both set the standard ligatures.
+    fn ligatures(&mut self) -> bool {
+        let key = "typography.ligatures";
+        let text = self.text(key);
+        if !matches!(text.as_str(), "normal" | "common-ligatures" | "none") {
+            self.report(key, "normal, common-ligatures, or none");
+        }
+
+        text != "none"
+    }
+
     fn align(&mut self, key: &str, fallback: Align) -> Align {
         let align = Align::parse(&self.text(key));
         if align.is_none() {
@@ -423,6 +470,7 @@ impl Reader<'_> {
                 display_size: base * self.number("math.display_scale", 1.0),
                 spacing: self.length("layout.spacing.equation_spacing", base, base),
                 number_inset: self.length("equations.number_inset", base, 0.0),
+                display_align: self.align("math.display_align", Align::Center),
             },
             figures: self.figure_style(base, &text.font),
             tables: TableStyle {
@@ -445,6 +493,11 @@ impl Reader<'_> {
             list_indent: self.length("layout.lists.indent", base, 1.5 * base),
             list_spacing: self.length("layout.lists.item_spacing", base, 0.0),
             footnote_size: self.length("layout.footnotes.font_size", base, base),
+            footnote_line_height: self.number("layout.footnotes.line_height", 1.4),
+            quotes: QuoteStyle {
+                rule: self.rule("layout.quotes.rule"),
+                indent: self.length("layout.quotes.indent", base, base),
+            },
             text,
             headings,
         }
@@ -491,7 +544,10 @@ impl Reader<'_> {
             hyphenates: self.text("typography.hyphens") != "manual",
             orphans: self.count("typography.orphans", 2),
             widows: self.count("typography.widows", 2),
+            indent_after_heading: self.flag("typography.indent_after_heading"),
+            has_ligatures: self.ligatures(),
             color: self.color("styling.text_color"),
+            accent: self.color("styling.accent_color"),
         }
     }
 
@@ -500,32 +556,69 @@ impl Reader<'_> {
             .text("typography.headings.heading_weight")
             .parse()
             .unwrap_or(700);
+        let font = self.font("typography.headings.heading_font", weight, false);
         let size = |reader: &mut Self, name: &str| {
             reader.length(&format!("typography.headings.{name}_size"), base, base)
         };
-        let minor = size(self, "minor");
         let rule = self.flag("layout.design.section_rule").then(|| RuleStyle {
             width: self.length("layout.design.section_rule_width", base, 0.4),
             color: self.color("layout.design.section_rule_color"),
         });
+        let section_align = self.align("typography.headings.section_align", Align::Left);
+        let chapter = HeadingLevel {
+            size: size(self, "chapter"),
+            align: self.align("typography.headings.chapter_align", Align::Left),
+            font: font.clone(),
+            is_uppercase: false,
+        };
+        let level = |reader: &mut Self, name: &str| {
+            let key = |field: &str| format!("typography.headings.{name}_{field}");
+            let align_text = reader.text(&key("align"));
+            let align = if align_text.is_empty() {
+                section_align
+            } else {
+                reader.align(&key("align"), section_align)
+            };
+            let level_weight = reader.text(&key("weight")).parse().unwrap_or(weight);
+
+            HeadingLevel {
+                size: size(reader, name),
+                align,
+                font: FontChoice {
+                    weight: level_weight,
+                    italic: reader.text(&key("style")) == "italic",
+                    ..font.clone()
+                },
+                is_uppercase: reader.text(&key("case")) == "uppercase",
+            }
+        };
+        let section = level(self, "section");
+        let subsection = level(self, "subsection");
+        let subsubsection = level(self, "subsubsection");
+        let minor = HeadingLevel {
+            size: size(self, "minor"),
+            align: section_align,
+            font: font.clone(),
+            is_uppercase: false,
+        };
 
         HeadingStyle {
-            font: self.font("typography.headings.heading_font", weight, false),
             color: self.color("typography.headings.heading_color"),
             line_height: self.number("typography.headings.heading_line_height", 1.3),
             title_size: size(self, "title"),
             part_size: size(self, "part"),
-            sizes: [
-                size(self, "chapter"),
-                size(self, "section"),
-                size(self, "subsection"),
-                size(self, "subsubsection"),
-                minor,
+            levels: [
+                chapter,
+                section,
+                subsection,
+                subsubsection,
+                minor.clone(),
                 minor,
             ],
             space_before: self.length("layout.spacing.section_spacing", base, base),
             space_after: self.length("typography.headings.space_after", base, 0.5 * base),
             rule,
+            font,
         }
     }
 
@@ -555,6 +648,54 @@ impl Reader<'_> {
             caption_align: self.align("layout.figures.caption_align", Align::Justify),
             caption_color: self.color("styling.caption_color"),
             label_bold: self.text("layout.figures.caption_label_weight") == "bold",
+            short_centered: self.flag("layout.figures.caption_short_centered"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::profile::Profile;
+
+    /// The style of a project whose profile is `settings`, over the defaults.
+    fn style_with(settings: &str) -> Style {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let anchor = root.path().join(".pinax");
+        std::fs::create_dir(&anchor).expect("the anchor is made");
+        std::fs::write(anchor.join("book.toml"), settings).expect("the profile is written");
+        let mut issues = Vec::new();
+        let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");
+        let (style, style_issues) = Style::from_profile(&profile);
+        issues.extend(style_issues);
+        assert!(issues.is_empty(), "{issues:?}");
+
+        style
+    }
+
+    #[test]
+    fn heading_levels_take_their_own_look() {
+        let style = style_with(
+            "[typography.headings]\n\
+             heading_weight = \"600\"\n\
+             chapter_align = \"center\"\n\
+             section_align = \"right\"\n\
+             subsection_align = \"left\"\n\
+             section_style = \"italic\"\n\
+             subsection_weight = \"400\"\n\
+             subsubsection_case = \"uppercase\"\n",
+        );
+        let [chapter, section, subsection, subsubsection, minor, _] = &style.headings.levels;
+
+        assert_eq!(chapter.align, Align::Center);
+        assert_eq!((section.align, section.font.italic), (Align::Right, true));
+        assert_eq!(
+            (subsection.align, subsection.font.weight),
+            (Align::Left, 400)
+        );
+        // An empty alignment follows the section's.
+        assert_eq!(subsubsection.align, Align::Right);
+        assert!(subsubsection.is_uppercase);
+        assert_eq!((minor.font.weight, minor.font.italic), (600, false));
     }
 }

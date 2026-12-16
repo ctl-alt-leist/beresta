@@ -47,6 +47,7 @@ pub struct FontBook {
     // words of a document repeat, so each word is shaped once per font.
     coverage: HashMap<(FontId, char), bool>,
     shapes: HashMap<(FontId, String), Vec<Glyph>>,
+    features: Vec<rustybuzz::Feature>,
 }
 
 impl Default for FontBook {
@@ -72,7 +73,7 @@ impl FontBook {
 
         self.shapes
             .entry(key)
-            .or_insert_with(|| shape(&fonts[font.0], text))
+            .or_insert_with(|| shape(&fonts[font.0], text, &self.features))
             .clone()
     }
 
@@ -89,7 +90,30 @@ impl FontBook {
             shapes: HashMap::new(),
             by_face: HashMap::new(),
             by_choice: HashMap::new(),
+            features: Vec::new(),
         }
+    }
+
+    /// Whether text is shaped with its fonts' standard ligatures, as fi
+    /// and fl, or with each letter apart.
+    pub fn set_ligatures(&mut self, has_ligatures: bool) {
+        let features = if has_ligatures {
+            Vec::new()
+        } else {
+            ["liga", "clig"]
+                .iter()
+                .map(|tag| {
+                    rustybuzz::Feature::new(
+                        rustybuzz::ttf_parser::Tag::from_bytes_lossy(tag.as_bytes()),
+                        0,
+                        ..,
+                    )
+                })
+                .collect()
+        };
+        // Words shaped before were shaped with the other features.
+        self.shapes.clear();
+        self.features = features;
     }
 
     /// The loaded face `id` names.
@@ -174,11 +198,11 @@ fn generic(name: &str) -> Family<'_> {
 }
 
 /// `text` shaped by `loaded`, its glyphs' advances in ems.
-fn shape(loaded: &LoadedFont, text: &str) -> Vec<Glyph> {
+fn shape(loaded: &LoadedFont, text: &str, features: &[rustybuzz::Feature]) -> Vec<Glyph> {
     loaded.face().map_or_else(Vec::new, |face| {
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
-        let shaped = rustybuzz::shape(&face, &[], buffer);
+        let shaped = rustybuzz::shape(&face, features, buffer);
         let units = loaded.units_per_em;
         let clusters: Vec<usize> = shaped
             .glyph_infos()

@@ -1,0 +1,207 @@
+//! Layout of small projects made for each test: what a profile's settings
+//! change on the page.
+
+use std::path::Path;
+
+use pinax::build::lay_out;
+use pinax::document::layout::pages::{Item, Page};
+use pinax::document::layout::units::Color;
+
+/// The pages of a one-note project whose note is `note` and whose profile
+/// is `profile`.
+fn pages(profile: &str, note: &str) -> Vec<Page> {
+    pages_with(profile, note, None)
+}
+
+/// The pages of a one-note project, with the image `figure` beside its note
+/// as `figure.png`.
+fn pages_with(profile: &str, note: &str, figure: Option<&Path>) -> Vec<Page> {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    if let Some(figure) = figure {
+        std::fs::copy(figure, root.path().join("figure.png")).expect("the figure is copied");
+    }
+    let anchor = root.path().join(".pinax");
+    std::fs::create_dir(&anchor).expect("the anchor is made");
+    std::fs::write(anchor.join("book.toml"), profile).expect("the profile is written");
+    std::fs::write(root.path().join("1. Note.md"), note).expect("the note is written");
+
+    lay_out(root.path(), None).expect("it lays out").pages
+}
+
+/// Each text run on the pages: its left edge, its baseline, and its text.
+fn runs(pages: &[Page]) -> Vec<(f32, f32, String, Color)> {
+    pages
+        .iter()
+        .flat_map(|page| &page.items)
+        .filter_map(|item| match item {
+            Item::Text { origin, run } => Some((origin.0, origin.1, run.text.clone(), run.color)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The left edge of the run showing `text`.
+fn left_of(pages: &[Page], text: &str) -> f32 {
+    runs(pages)
+        .into_iter()
+        .find(|run| run.2 == text)
+        .map_or_else(|| panic!("no run shows {text}"), |run| run.0)
+}
+
+/// The vertical rules on the pages, as their x.
+fn vertical_rules(pages: &[Page]) -> Vec<f32> {
+    pages
+        .iter()
+        .flat_map(|page| &page.items)
+        .filter_map(|item| match item {
+            Item::Rule { from, to, .. } if (from.0 - to.0).abs() < 1.0e-3 => Some(from.0),
+            _ => None,
+        })
+        .collect()
+}
+
+const MARGIN: &str = "[layout.margins]\nleft = \"72pt\"\nright = \"72pt\"\n";
+
+#[test]
+fn a_heading_level_takes_its_alignment_and_case() {
+    // A top-level note's # is a chapter; ## is a section.
+    let note = "## Plain\n\nText.\n\n### Lower\n\nText.\n";
+    let left = pages(MARGIN, note);
+    let styled = pages(
+        &format!(
+            "{MARGIN}[typography.headings]\nsection_align = \"center\"\n\
+             subsection_case = \"uppercase\"\n"
+        ),
+        note,
+    );
+
+    assert!((left_of(&left, "Plain") - 72.0).abs() < 0.5);
+    assert!(left_of(&styled, "Plain") > 150.0, "the section is centered");
+    assert!(runs(&styled).iter().any(|run| run.2 == "LOWER"));
+}
+
+#[test]
+fn a_paragraph_after_a_heading_is_indented_when_asked() {
+    let note = "# Heading\n\nFirst.\n";
+    let profile = format!("{MARGIN}[typography]\nparagraph_indent = \"20pt\"\n");
+    let plain = pages(&profile, note);
+    let indented = pages(&format!("{profile}indent_after_heading = true\n"), note);
+
+    assert!((left_of(&plain, "First.") - 72.0).abs() < 0.5);
+    assert!((left_of(&indented, "First.") - 92.0).abs() < 0.5);
+}
+
+#[test]
+fn a_quotation_is_ruled_at_its_left_and_set_beyond_its_indent() {
+    let profile =
+        format!("{MARGIN}[layout.quotes]\nrule = \"4pt solid #e1e6eb\"\nindent = \"10pt\"\n");
+    let set = pages(&profile, "> Quoted.\n");
+    let rules = vertical_rules(&set);
+
+    assert!(!rules.is_empty(), "the quotation is ruled");
+    assert!(rules.iter().all(|x| (x - 74.0).abs() < 0.5), "{rules:?}");
+    assert!((left_of(&set, "Quoted.") - 86.0).abs() < 0.5);
+}
+
+#[test]
+fn a_display_equation_sits_at_the_left_when_asked() {
+    let note = "$$\nx = y\n$$\n";
+    let centered = pages(MARGIN, note);
+    let left = pages(&format!("{MARGIN}[math]\ndisplay_align = \"left\"\n"), note);
+    let leftmost = |pages: &[Page]| {
+        pages
+            .iter()
+            .flat_map(|page| &page.items)
+            .filter_map(|item| match item {
+                Item::Text { origin, .. } => Some(origin.0),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min)
+    };
+
+    assert!(leftmost(&centered) > 150.0);
+    assert!((leftmost(&left) - 72.0).abs() < 1.0);
+}
+
+#[test]
+fn links_and_footnote_marks_take_the_accent_color() {
+    let accent = Color::parse("#ff0000").expect("a color");
+    let profile = format!("{MARGIN}[styling]\naccent_color = \"#ff0000\"\n");
+    let set = runs(&pages(
+        &profile,
+        "Read [this](https://example.org) now.[^a]\n\n[^a]: A note.\n",
+    ));
+    let color_of = |text: &str| {
+        set.iter()
+            .find(|run| run.2 == text)
+            .map_or_else(|| panic!("no run shows {text}"), |run| run.3)
+    };
+
+    assert_eq!(color_of("this"), accent);
+    assert_eq!(color_of("1"), accent);
+    assert_ne!(color_of("Read"), accent);
+}
+
+#[test]
+fn a_short_caption_is_centered_when_asked() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sample/9. The Gauge Principle");
+    let image = std::fs::read_dir(root.join("+figures"))
+        .expect("the sample has figures")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "png"))
+        .expect("a raster figure");
+    let note = "::: figure figure.png\n\nShort.\n\n:::\n";
+    let profile = format!("{MARGIN}[layout.figures]\ncaption_align = \"left\"\n");
+    let left = pages_with(&profile, note, Some(&image));
+    let centered = pages_with(
+        &format!("{profile}caption_short_centered = true\n"),
+        note,
+        Some(&image),
+    );
+
+    assert!(left_of(&centered, "Short.") > left_of(&left, "Short.") + 100.0);
+}
+
+#[test]
+fn footnotes_take_their_own_line_height() {
+    let long = "word ".repeat(60);
+    let note = format!("Text.[^a]\n\n[^a]: {long}\n");
+    let gap = |line_height: f32| {
+        let profile = format!(
+            "{MARGIN}[layout.footnotes]\nfont_size = \"10pt\"\nline_height = {line_height}\n"
+        );
+        let mut baselines: Vec<f32> = runs(&pages(&profile, &note))
+            .into_iter()
+            .filter(|run| run.2 == "word")
+            .map(|run| run.1)
+            .collect();
+        baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+
+        baselines[1] - baselines[0]
+    };
+
+    // Lines are spaced in proportion to the line height.
+    assert!((gap(2.0) / gap(1.4) - 2.0 / 1.4).abs() < 1.0e-3);
+}
+
+#[test]
+fn ligatures_are_set_unless_turned_off() {
+    let glyphs = |ligatures: &str| {
+        // Helvetica Neue joins fi; Times New Roman does not.
+        let profile =
+            format!("{MARGIN}[typography]\nbody_font = \"sans\"\nligatures = \"{ligatures}\"\n");
+        pages(&profile, "fit\n")
+            .iter()
+            .flat_map(|page| &page.items)
+            .find_map(|item| match item {
+                Item::Text { run, .. } if run.text == "fit" => Some(run.glyphs.len()),
+                _ => None,
+            })
+            .expect("the word is set")
+    };
+
+    assert_eq!(glyphs("normal"), 2, "fi is one glyph");
+    assert_eq!(glyphs("none"), 3);
+}

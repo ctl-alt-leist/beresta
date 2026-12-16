@@ -42,3 +42,7 @@ path = "../../tests/projects/main.rs"
 [[test]]
 name = "fidelity"
 path = "../../tests/fidelity/main.rs"
+
+[[test]]
+name = "layout"
+path = "../../tests/layout/main.rs"

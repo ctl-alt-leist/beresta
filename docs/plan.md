@@ -112,6 +112,8 @@ Each step leaves the workspace building, linted, and tested.
    sample: the same headings in order, the same 156 equation numbers, and the same 30 figures at the
    same widths, within one percent. The two typesetters will not agree pixel for pixel, so beyond
    those numbers fidelity is a side-by-side review of the pages.
+   Every print setting of the default profile is read, each level of heading with its own size,
+   alignment, weight, slant, and case, except `columns`: text is set in one column.
 
 5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place
    of saved versions; then merging, tested on constructed histories; then the synced-folder and S3
