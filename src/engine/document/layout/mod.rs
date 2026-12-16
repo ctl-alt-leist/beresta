@@ -1,1 +1,8 @@
 //! Layout: lines, figures, tables, and pages, from the model and the profile.
+
+pub mod flow;
+pub mod fonts;
+pub mod pages;
+pub mod style;
+pub mod text;
+pub mod units;

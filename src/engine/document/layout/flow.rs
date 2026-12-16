@@ -1,0 +1,1068 @@
+//! The flow: the document's blocks set as slices, then the slices filled
+//! into pages.
+//!
+//! A slice is the smallest unit a page break may not split: a line of a
+//! paragraph, a figure's image, a table row. Space between blocks belongs
+//! to the slice after it and is dropped at the top of a page. A heading's
+//! slices keep with the slice after them, so no heading ends a page.
+//!
+//! Math is set as its TeX source in italic until the math typesetter
+//! exists; everything around it, its numbers included, is final.
+
+use std::path::Path;
+
+use crate::document::layout::fonts::FontBook;
+use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
+use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
+use crate::document::model::{Block, BlockKind, Document, DocumentNote, Inline, InlineKind};
+use crate::issues::Issue;
+use crate::project::images::find_image;
+use crate::project::roles::{Role, title_of};
+use crate::project::{Entry, EntryKind, Project};
+
+/// The smallest unit a page break may not split.
+enum Slice {
+    /// Content, its items placed from the slice's top.
+    Content {
+        space_before: f32,
+        height: f32,
+        items: Vec<Item>,
+        keep_with_next: bool,
+    },
+    /// A page of its own, with no page number: a title page or a divider.
+    TitlePage(Vec<Item>),
+    /// The next slice starts a page.
+    PageBreak,
+}
+
+/// Where a block is set: its left edge and its width.
+#[derive(Clone, Copy)]
+struct Frame {
+    left: f32,
+    width: f32,
+}
+
+/// Lays out a document as pages.
+pub struct Flow<'a> {
+    style: &'a Style,
+    setter: Setter<'a>,
+    project: &'a Project,
+    document: &'a Document,
+    slices: Vec<Slice>,
+    pending_space: f32,
+    footnotes: Vec<(String, Vec<Inline>)>,
+    footnote_marks: Vec<String>,
+    /// Problems found while setting, such as a figure whose image is missing.
+    pub issues: Vec<Issue>,
+}
+
+impl<'a> Flow<'a> {
+    /// A flow of `document` in `style`, with fonts from `book`.
+    #[must_use]
+    pub fn new(
+        style: &'a Style,
+        book: &'a mut FontBook,
+        project: &'a Project,
+        document: &'a Document,
+    ) -> Self {
+        Self {
+            style,
+            setter: Setter { book },
+            project,
+            document,
+            slices: Vec::new(),
+            pending_space: 0.0,
+            footnotes: Vec::new(),
+            footnote_marks: Vec::new(),
+            issues: Vec::new(),
+        }
+    }
+
+    fn body(&self) -> Frame {
+        let [_, _, left, right] = self.style.page.margins;
+
+        Frame {
+            left,
+            width: self.style.page.size.0 - left - right,
+        }
+    }
+
+    /// The pages of `entries`, the project's contents or a part of them,
+    /// after the document's title page when `has_title_page`.
+    #[must_use]
+    pub fn pages(mut self, entries: &[Entry], has_title_page: bool) -> (Vec<Page>, Vec<Issue>) {
+        if has_title_page {
+            self.title_page();
+        }
+        self.entries(entries, false);
+        self.footnote_section();
+        let pages = self.paginate();
+
+        (pages, self.issues)
+    }
+
+    // ========================================================================
+    // Divisions
+    // ========================================================================
+
+    fn title_page(&mut self) {
+        let info = &self.project.document;
+        let headings = &self.style.headings;
+        let title = self.project.title();
+        let mut lines = vec![(title, headings.title_size, headings.font.clone())];
+        if let Some(subtitle) = &info.subtitle {
+            lines.push((
+                subtitle.clone(),
+                0.5 * headings.title_size,
+                headings.font.clone(),
+            ));
+        }
+        if !info.authors.is_empty() {
+            lines.push((
+                info.authors.join(", "),
+                1.2 * self.style.text.size,
+                self.style.text.font.clone(),
+            ));
+        }
+        let page = self.centered_page(&lines, 0.3);
+        self.slices.push(Slice::TitlePage(page));
+    }
+
+    /// Items of lines centered across the page, the first a third of the way down.
+    fn centered_page(&mut self, lines: &[(String, f32, FontChoice)], from_top: f32) -> Vec<Item> {
+        let frame = self.body();
+        let mut y = from_top * self.style.page.size.1;
+        let mut items = Vec::new();
+
+        for (text, size, font) in lines {
+            let look = TextLook {
+                font: font.clone(),
+                size: *size,
+                color: self.style.headings.color,
+                rise: 0.0,
+            };
+            for line in self
+                .setter
+                .set(&words(text, &look), frame.width, 0.0, Align::Center)
+            {
+                y += line.ascent;
+                items.extend(line_items(line, frame.left, y));
+                y += 0.6 * size;
+            }
+            y += 0.6 * size;
+        }
+
+        items
+    }
+
+    fn entries(&mut self, entries: &[Entry], is_inside_chapter: bool) {
+        for entry in entries {
+            match &entry.kind {
+                EntryKind::Directory(children) => {
+                    let title = title_of(&entry.name);
+                    let opens_page = match entry.division.role {
+                        Role::Part => Some((title.to_owned(), self.style.headings.part_size)),
+                        Role::Chapter if !is_inside_chapter => {
+                            let label = format!("{} {}", entry.division.number, title);
+                            Some((label, self.style.headings.sizes[0]))
+                        }
+                        Role::Appendix => {
+                            let letter = entry
+                                .division
+                                .letter
+                                .map(|letter| letter.to_ascii_uppercase());
+                            let label = letter.map_or_else(
+                                || title.to_owned(),
+                                |letter| format!("Appendix {letter}  {title}"),
+                            );
+                            Some((label, self.style.headings.sizes[0]))
+                        }
+                        _ => None,
+                    };
+                    match opens_page {
+                        Some((label, size)) if self.style.page.title_pages => {
+                            let font = self.style.headings.font.clone();
+                            let page = self.centered_page(&[(label, size, font)], 0.4);
+                            self.slices.push(Slice::TitlePage(page));
+                        }
+                        Some((label, _)) => self.heading_text(&label, 1),
+                        None if entry.division.role == Role::Chapter => self.heading_text(title, 2),
+                        None => {}
+                    }
+                    let inside = is_inside_chapter
+                        || matches!(entry.division.role, Role::Chapter | Role::Appendix);
+                    self.entries(children, inside);
+                }
+                EntryKind::Note => {
+                    let found = self
+                        .document
+                        .notes
+                        .iter()
+                        .find(|note| note.place.relative == entry.relative);
+                    if let Some(note) = found {
+                        self.note(note);
+                    }
+                }
+            }
+        }
+    }
+
+    fn note(&mut self, note: &DocumentNote) {
+        if note.place.appendix.is_some() && entry_is_appendix(&note.place.relative) {
+            self.slices.push(Slice::PageBreak);
+            self.pending_space = 0.0;
+        }
+        let directory = note.place.relative.parent().unwrap_or(Path::new(""));
+        let note_directory = self.project.root.join(directory);
+        let frame = self.body();
+        let mut previous_was_paragraph = false;
+
+        for block in &note.note.blocks {
+            self.block(block, note, &note_directory, frame, previous_was_paragraph);
+            previous_was_paragraph = matches!(block.kind, BlockKind::Paragraph { .. });
+        }
+    }
+
+    // ========================================================================
+    // Blocks
+    // ========================================================================
+
+    fn block(
+        &mut self,
+        block: &Block,
+        note: &DocumentNote,
+        directory: &Path,
+        frame: Frame,
+        indent_first: bool,
+    ) {
+        let style = self.style;
+        match &block.kind {
+            BlockKind::Heading { level, content } => {
+                let level = (usize::from(*level) + note.place.heading_offset).min(6);
+                let mut pieces = Vec::new();
+                let look = self.heading_look(level);
+                if let Some(number) = note.numbers.headings.get(&block.span.start) {
+                    pieces.extend(words(number.trim_end(), &look));
+                    pieces.push(Piece::Space);
+                }
+                pieces.extend(self.pieces(content, &look));
+                self.heading(&pieces, level, frame);
+            }
+            BlockKind::Paragraph { content } => {
+                let look = self.body_look();
+                let pieces = self.pieces(content, &look);
+                let indent = if indent_first {
+                    style.text.paragraph_indent
+                } else {
+                    0.0
+                };
+                self.space(style.text.paragraph_spacing);
+                self.lines(
+                    &pieces,
+                    frame,
+                    indent,
+                    style.text.align,
+                    style.text.line_height,
+                    false,
+                );
+                self.space(style.text.paragraph_spacing);
+            }
+            BlockKind::Equation { equations, .. } => {
+                let label = note.numbers.equations.get(&block.span.start).cloned();
+                self.equation(equations, label.as_deref(), frame);
+            }
+            BlockKind::DisplayMath { equations } => self.equation(equations, None, frame),
+            BlockKind::Figure {
+                image,
+                caption,
+                settings,
+                ..
+            } => {
+                let label = note
+                    .numbers
+                    .figures
+                    .get(&block.span.start)
+                    .cloned()
+                    .flatten();
+                let width = settings.values.get("width").and_then(toml::Value::as_float);
+                self.figure(image, caption, label.as_deref(), width, directory, frame);
+            }
+            BlockKind::Directive {
+                argument,
+                body,
+                name,
+                ..
+            } => self.directive(name, argument, body, note, directory, frame),
+            BlockKind::List {
+                ordered,
+                start,
+                items,
+            } => self.list(*ordered, *start, items, note, directory, frame),
+            BlockKind::Quote { blocks } => {
+                let indent = style.list_indent;
+                let inner = Frame {
+                    left: frame.left + indent,
+                    width: frame.width - 2.0 * indent,
+                };
+                for inner_block in blocks {
+                    self.block(inner_block, note, directory, inner, false);
+                }
+            }
+            BlockKind::Code { text, .. } => self.code(text, frame),
+            BlockKind::Table {
+                alignments,
+                header,
+                rows,
+            } => self.table(alignments, header, rows, frame),
+            BlockKind::Footnote { label, content } => {
+                self.footnotes.push((label.clone(), content.clone()));
+            }
+            BlockKind::Rule => self.thematic_break(frame),
+            BlockKind::Html { .. } => {}
+            BlockKind::Unclosed { text } => {
+                let look = self.body_look();
+                self.lines(
+                    &words(text, &look),
+                    frame,
+                    0.0,
+                    Align::Left,
+                    style.text.line_height,
+                    false,
+                );
+            }
+        }
+    }
+
+    /// A thematic break: a short rule across the middle of the text.
+    fn thematic_break(&mut self, frame: Frame) {
+        let style = self.style;
+        let rule = style.headings.rule.unwrap_or(RuleStyle {
+            width: 0.4,
+            color: style.text.color,
+        });
+        self.space(style.text.size);
+        self.push(
+            0.0,
+            vec![Item::Rule {
+                from: (frame.left + 0.3 * frame.width, 0.0),
+                to: (frame.left + 0.7 * frame.width, 0.0),
+                style: rule,
+            }],
+            false,
+        );
+        self.space(style.text.size);
+    }
+
+    /// A directive of a kind layout has no setting for: its title in bold,
+    /// then its body as blocks.
+    fn directive(
+        &mut self,
+        name: &str,
+        argument: &str,
+        body: &str,
+        note: &DocumentNote,
+        directory: &Path,
+        frame: Frame,
+    ) {
+        let style = self.style;
+        let look = self.body_look();
+        let title = if argument.is_empty() { name } else { argument };
+        let pieces = words(
+            title,
+            &TextLook {
+                font: look.font.bold(),
+                ..look
+            },
+        );
+        self.space(style.text.paragraph_spacing);
+        self.lines(
+            &pieces,
+            frame,
+            0.0,
+            Align::Left,
+            style.text.line_height,
+            true,
+        );
+        for inner in crate::document::model::read_note(body).blocks {
+            self.block(&inner, note, directory, frame, false);
+        }
+    }
+
+    /// A list: each item's blocks indented, its marker hung to their left.
+    fn list(
+        &mut self,
+        ordered: bool,
+        start: u32,
+        items: &[Vec<Block>],
+        note: &DocumentNote,
+        directory: &Path,
+        frame: Frame,
+    ) {
+        let style = self.style;
+        let indent = style.list_indent;
+        let inner = Frame {
+            left: frame.left + indent,
+            width: frame.width - indent,
+        };
+        for (position, item) in items.iter().enumerate() {
+            let marker = if ordered {
+                format!("{}.", u32::try_from(position).unwrap_or(0) + start)
+            } else {
+                "•".to_owned()
+            };
+            self.space(style.list_spacing);
+            let first_slice = self.slices.len();
+            for inner_block in item {
+                self.block(inner_block, note, directory, inner, false);
+            }
+            self.mark(first_slice, &marker, frame.left);
+        }
+    }
+
+    fn heading_look(&self, level: usize) -> TextLook {
+        let headings = &self.style.headings;
+
+        TextLook {
+            font: headings.font.clone(),
+            size: headings.sizes[level - 1],
+            color: headings.color,
+            rise: 0.0,
+        }
+    }
+
+    fn body_look(&self) -> TextLook {
+        TextLook {
+            font: self.style.text.font.clone(),
+            size: self.style.text.size,
+            color: self.style.text.color,
+            rise: 0.0,
+        }
+    }
+
+    fn heading_text(&mut self, text: &str, level: usize) {
+        let look = self.heading_look(level);
+        let frame = self.body();
+        self.heading(&words(text, &look), level, frame);
+    }
+
+    fn heading(&mut self, pieces: &[Piece], level: usize, frame: Frame) {
+        let headings = &self.style.headings;
+        self.space(headings.space_before);
+        self.lines(pieces, frame, 0.0, Align::Left, headings.line_height, true);
+        if let Some(rule) = headings.rule.filter(|_| level <= 2) {
+            self.space(0.3 * headings.space_after);
+            self.push(
+                rule.width,
+                vec![Item::Rule {
+                    from: (frame.left, 0.5 * rule.width),
+                    to: (frame.left + frame.width, 0.5 * rule.width),
+                    style: rule,
+                }],
+                true,
+            );
+        }
+        self.space(headings.space_after);
+    }
+
+    fn equation(&mut self, equations: &[String], label: Option<&str>, frame: Frame) {
+        let style = self.style;
+        let look = TextLook {
+            font: style.text.font.italic(),
+            size: style.math.display_size,
+            color: style.text.color,
+            rise: 0.0,
+        };
+        self.space(style.math.spacing);
+        let number_room = label.map_or(0.0, |_| 4.0 * look.size);
+        let inner = Frame {
+            left: frame.left + number_room,
+            width: frame.width - 2.0 * number_room,
+        };
+        let tex = equations.join("   ");
+        let first_slice = self.slices.len();
+        self.lines(
+            &words(&tex, &look),
+            inner,
+            0.0,
+            Align::Center,
+            style.text.line_height,
+            false,
+        );
+        if let Some(label) = label {
+            let upright = TextLook {
+                font: style.text.font.clone(),
+                ..look
+            };
+            let lines = self
+                .setter
+                .set(&words(label, &upright), frame.width, 0.0, Align::Left);
+            if let (Some(line), Some(Slice::Content { items, height, .. })) =
+                (lines.into_iter().next(), self.slices.get_mut(first_slice))
+            {
+                let x = frame.left + frame.width - style.math.number_inset.max(0.0) - line.width;
+                let baseline = 0.5 * *height + 0.3 * look.size;
+                items.extend(line_items(line, x, baseline));
+            }
+        }
+        self.space(style.math.spacing);
+    }
+
+    fn figure(
+        &mut self,
+        image: &str,
+        caption: &[Inline],
+        label: Option<&str>,
+        width: Option<f64>,
+        directory: &Path,
+        frame: Frame,
+    ) {
+        let style = &self.style.figures;
+        let path = find_image(image, directory, &self.project.root);
+        let dimensions = path.as_ref().and_then(|path| imagesize::size(path).ok());
+        self.space(style.spacing);
+
+        match (path, dimensions) {
+            (Some(path), Some(dimensions)) => {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "a figure's width is a small fraction"
+                )]
+                let fraction = width.map_or(style.width, |width| width as f32);
+                let text_height = self.style.page.size.1
+                    - self.style.page.margins[0]
+                    - self.style.page.margins[1];
+                #[allow(clippy::cast_precision_loss, reason = "image dimensions are small")]
+                let aspect = dimensions.height as f32 / dimensions.width as f32;
+                let mut figure_width = fraction * frame.width;
+                if figure_width * aspect > 0.75 * text_height {
+                    figure_width = 0.75 * text_height / aspect;
+                }
+                let height = figure_width * aspect;
+                let left = frame.left + 0.5 * (frame.width - figure_width);
+                self.push(
+                    height,
+                    vec![Item::Image {
+                        path,
+                        origin: (left, 0.0),
+                        size: (figure_width, height),
+                    }],
+                    !caption.is_empty(),
+                );
+            }
+            _ => self
+                .issues
+                .push(Issue::new(image, "no image by this name was found")),
+        }
+
+        let look = TextLook {
+            font: style.caption_font.clone(),
+            size: style.caption_size,
+            color: style.caption_color,
+            rise: 0.0,
+        };
+        let mut pieces = Vec::new();
+        if let Some(label) = label {
+            let label_look = TextLook {
+                font: if style.label_bold {
+                    look.font.bold()
+                } else {
+                    look.font.clone()
+                },
+                ..look.clone()
+            };
+            pieces.extend(words(label.trim_end(), &label_look));
+            pieces.push(Piece::Space);
+        }
+        pieces.extend(self.pieces(caption, &look));
+        let caption_width = style.caption_width * frame.width;
+        let caption_frame = Frame {
+            left: frame.left + 0.5 * (frame.width - caption_width),
+            width: caption_width,
+        };
+        self.space(0.6 * look.size);
+        self.lines(
+            &pieces,
+            caption_frame,
+            0.0,
+            style.caption_align,
+            style.caption_line_height,
+            false,
+        );
+        self.space(style.spacing);
+    }
+
+    fn code(&mut self, text: &str, frame: Frame) {
+        let code = &self.style.code;
+        let look = TextLook {
+            font: code.font.clone(),
+            size: code.block_size,
+            color: self.style.text.color,
+            rise: 0.0,
+        };
+        let line_height = code.block_line_height * look.size;
+        let background = code.background;
+        self.space(self.style.text.paragraph_spacing);
+        for source_line in text.lines() {
+            let runs = self.setter.shape(source_line, &look);
+            let baseline = 0.75 * line_height;
+            let mut items = vec![Item::Fill {
+                origin: (frame.left, 0.0),
+                size: (frame.width, line_height),
+                color: background,
+            }];
+            let mut x = frame.left + 0.5 * look.size;
+            for run in runs {
+                let width = run.width();
+                items.push(Item::Text {
+                    origin: (x, baseline),
+                    run,
+                });
+                x += width;
+            }
+            self.push(line_height, items, false);
+        }
+        self.space(self.style.text.paragraph_spacing);
+    }
+
+    fn table(
+        &mut self,
+        alignments: &[crate::document::model::Alignment],
+        header: &[Vec<Inline>],
+        rows: &[Vec<Vec<Inline>>],
+        frame: Frame,
+    ) {
+        use crate::document::model::Alignment;
+
+        let style = &self.style.tables;
+        let look = TextLook {
+            size: style.size,
+            ..self.body_look()
+        };
+        let header_look = TextLook {
+            font: look.font.bold(),
+            ..look.clone()
+        };
+        let columns = alignments.len().max(header.len()).max(1);
+        let (pad_y, pad_x) = style.padding;
+        let header_cells: Vec<Vec<Inline>> = header.to_vec();
+
+        // Each column's natural width, then all scaled to fit the text width.
+        let mut natural = vec![0.0_f32; columns];
+        let measured: Vec<(Vec<Vec<Piece>>, bool)> = std::iter::once((&header_cells, true))
+            .chain(rows.iter().map(|row| (row, false)))
+            .filter(|(cells, _)| !cells.is_empty())
+            .map(|(cells, is_header)| {
+                let cell_look = if is_header { &header_look } else { &look };
+                (
+                    cells
+                        .iter()
+                        .map(|cell| self.pieces(cell, cell_look))
+                        .collect(),
+                    is_header,
+                )
+            })
+            .collect();
+        for (cells, _) in &measured {
+            for (column, pieces) in cells.iter().enumerate().take(columns) {
+                let width: f32 = self
+                    .setter
+                    .set(pieces, f32::MAX, 0.0, Align::Left)
+                    .iter()
+                    .map(|line| line.width)
+                    .fold(0.0, f32::max);
+                natural[column] = natural[column].max(width + 2.0 * pad_x);
+            }
+        }
+        let total: f32 = natural.iter().sum();
+        let scale = if total > frame.width {
+            frame.width / total
+        } else {
+            1.0
+        };
+        let widths: Vec<f32> = natural.iter().map(|width| width * scale).collect();
+        let table_width: f32 = widths.iter().sum();
+        let left = frame.left + 0.5 * (frame.width - table_width);
+        let rule = style.rule;
+        let row_rule = style.row_rule;
+        let line_height = self.style.text.line_height;
+
+        self.space(style.spacing);
+        self.push(rule.width, vec![horizontal(left, table_width, rule)], true);
+        let count = measured.len();
+        for (position, (cells, is_header)) in measured.into_iter().enumerate() {
+            let mut items = Vec::new();
+            let mut x = left;
+            let mut height: f32 = 0.0;
+            let mut set_cells = Vec::new();
+            for (column, pieces) in cells.iter().enumerate().take(columns) {
+                let align = match alignments.get(column) {
+                    Some(Alignment::Center) => Align::Center,
+                    Some(Alignment::Right) => Align::Right,
+                    _ => Align::Left,
+                };
+                let lines = self
+                    .setter
+                    .set(pieces, widths[column] - 2.0 * pad_x, 0.0, align);
+                #[allow(clippy::cast_precision_loss, reason = "a cell holds few lines")]
+                let text_height = lines.len() as f32 * line_height * look.size;
+                height = height.max(text_height + 2.0 * pad_y);
+                set_cells.push((x + pad_x, lines));
+                x += widths[column];
+            }
+            for (cell_x, lines) in set_cells {
+                let mut y = pad_y;
+                for line in lines {
+                    let baseline = y + 0.5 * (line_height * look.size + line.ascent - line.descent);
+                    items.extend(line_items(line, cell_x, baseline));
+                    y += line_height * look.size;
+                }
+            }
+            let is_last = position + 1 == count;
+            let under = if is_header || is_last { rule } else { row_rule };
+            items.push(horizontal(left, table_width, under).moved_down(height));
+            self.push(height, items, is_header);
+        }
+        self.space(style.spacing);
+    }
+
+    fn footnote_section(&mut self) {
+        if !self.footnotes.is_empty() {
+            self.heading_text("Notes", 2);
+            let footnotes = std::mem::take(&mut self.footnotes);
+            let look = TextLook {
+                size: self.style.footnote_size,
+                ..self.body_look()
+            };
+            let frame = self.body();
+            for (label, content) in &footnotes {
+                let number = self.footnote_number(label);
+                let mut pieces = words(&format!("{number}."), &look);
+                pieces.push(Piece::Space);
+                pieces.extend(self.pieces(content, &look));
+                self.space(0.3 * look.size);
+                self.lines(
+                    &pieces,
+                    frame,
+                    0.0,
+                    self.style.text.align,
+                    self.style.text.line_height,
+                    false,
+                );
+            }
+        }
+    }
+
+    fn footnote_number(&mut self, label: &str) -> usize {
+        let position = self.footnote_marks.iter().position(|mark| mark == label);
+
+        position.map_or_else(
+            || {
+                self.footnote_marks.push(label.to_owned());
+                self.footnote_marks.len()
+            },
+            |position| position + 1,
+        )
+    }
+
+    // ========================================================================
+    // Inlines
+    // ========================================================================
+
+    fn pieces(&mut self, inlines: &[Inline], look: &TextLook) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+
+        for inline in inlines {
+            match &inline.kind {
+                InlineKind::Text(text) => pieces.extend(words(text, look)),
+                InlineKind::Emphasis(content) => {
+                    let inner = TextLook {
+                        font: FontChoice {
+                            italic: !look.font.italic,
+                            ..look.font.clone()
+                        },
+                        ..look.clone()
+                    };
+                    pieces.extend(self.pieces(content, &inner));
+                }
+                InlineKind::Strong(content) => {
+                    let inner = TextLook {
+                        font: look.font.bold(),
+                        ..look.clone()
+                    };
+                    pieces.extend(self.pieces(content, &inner));
+                }
+                InlineKind::Strike(content)
+                | InlineKind::Link { content, .. }
+                | InlineKind::WikiLink { content, .. } => {
+                    pieces.extend(self.pieces(content, look));
+                }
+                InlineKind::Code(text) => {
+                    let code = TextLook {
+                        font: self.style.code.font.clone(),
+                        size: self.style.code.inline_size,
+                        ..look.clone()
+                    };
+                    pieces.push(Piece::Text(text.clone(), code));
+                }
+                InlineKind::Math { tex, .. } => {
+                    let math = TextLook {
+                        font: self.style.text.font.italic(),
+                        size: look.size * self.style.math.inline_size / self.style.text.size,
+                        ..look.clone()
+                    };
+                    pieces.extend(words(tex, &math));
+                }
+                InlineKind::Cite(keys) => pieces.extend(words(&self.citation_text(keys), look)),
+                InlineKind::FootnoteReference(label) => {
+                    let number = self.footnote_number(label);
+                    let mark = TextLook {
+                        size: 0.7 * look.size,
+                        rise: 0.35 * look.size,
+                        ..look.clone()
+                    };
+                    pieces.push(Piece::Text(number.to_string(), mark));
+                }
+                InlineKind::Image { alt, .. } => pieces.extend(words(alt, look)),
+                InlineKind::Break => pieces.push(Piece::Break),
+                InlineKind::Html(_) => {}
+            }
+        }
+
+        pieces
+    }
+
+    /// References print what their target prints, "Fig. 3"; bibliography
+    /// keys print bracketed, as written.
+    fn citation_text(&self, keys: &[String]) -> String {
+        let references: Vec<String> = keys
+            .iter()
+            .filter(|key| key.contains(':'))
+            .map(|key| self.document.reference_text(key).unwrap_or(key).to_owned())
+            .collect();
+        let citations: Vec<&str> = keys
+            .iter()
+            .filter(|key| !key.contains(':'))
+            .map(String::as_str)
+            .collect();
+        let mut text = references.join(", ");
+        if !citations.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push('[');
+            text.push_str(&citations.join("; "));
+            text.push(']');
+        }
+
+        text
+    }
+
+    // ========================================================================
+    // Slices
+    // ========================================================================
+
+    /// Asks for at least `amount` of space before the next slice.
+    fn space(&mut self, amount: f32) {
+        self.pending_space = self.pending_space.max(amount);
+    }
+
+    fn push(&mut self, height: f32, items: Vec<Item>, keep_with_next: bool) {
+        self.slices.push(Slice::Content {
+            space_before: std::mem::take(&mut self.pending_space),
+            height,
+            items,
+            keep_with_next,
+        });
+    }
+
+    /// Sets `pieces` as lines, one slice each.
+    fn lines(
+        &mut self,
+        pieces: &[Piece],
+        frame: Frame,
+        indent: f32,
+        align: Align,
+        line_height: f32,
+        keep_with_next: bool,
+    ) {
+        let lines = self.setter.set(pieces, frame.width, indent, align);
+        for line in lines {
+            let size = line.ascent + line.descent;
+            let height = (line_height * size / 1.15).max(size);
+            let baseline = 0.5 * (height + line.ascent - line.descent);
+            let items = line_items(line, frame.left, baseline);
+            self.push(height, items, keep_with_next);
+        }
+    }
+
+    /// Puts a list marker at the left of the slice `at`.
+    fn mark(&mut self, at: usize, marker: &str, left: f32) {
+        let look = self.body_look();
+        let lines = self
+            .setter
+            .set(&words(marker, &look), f32::MAX, 0.0, Align::Left);
+        if let (Some(line), Some(Slice::Content { items, height, .. })) =
+            (lines.into_iter().next(), self.slices.get_mut(at))
+        {
+            let baseline = 0.5 * (*height + line.ascent - line.descent);
+            items.extend(line_items(line, left, baseline));
+        }
+    }
+
+    // ========================================================================
+    // Pages
+    // ========================================================================
+
+    fn paginate(&mut self) -> Vec<Page> {
+        let page = &self.style.page;
+        let top = page.margins[0];
+        let bottom = page.size.1 - page.margins[1];
+        let mut pages: Vec<(Page, bool)> = Vec::new();
+        let mut current = Page::default();
+        let mut y = top;
+        let mut is_empty = true;
+        let slices = std::mem::take(&mut self.slices);
+        let mut slices = slices.into_iter().peekable();
+
+        while let Some(slice) = slices.next() {
+            match slice {
+                Slice::TitlePage(items) => {
+                    if !is_empty {
+                        pages.push((std::mem::take(&mut current), true));
+                    }
+                    pages.push((Page { items }, false));
+                    y = top;
+                    is_empty = true;
+                }
+                Slice::PageBreak => {
+                    if !is_empty {
+                        pages.push((std::mem::take(&mut current), true));
+                        y = top;
+                        is_empty = true;
+                    }
+                }
+                Slice::Content {
+                    space_before,
+                    height,
+                    items,
+                    keep_with_next,
+                } => {
+                    // A slice kept with the next one breaks the page when the two do not fit together.
+                    let next_height = match slices.peek() {
+                        Some(Slice::Content {
+                            space_before,
+                            height,
+                            ..
+                        }) if keep_with_next => space_before + height,
+                        _ => 0.0,
+                    };
+                    let space = if is_empty { 0.0 } else { space_before };
+                    if !is_empty && y + space + height + next_height > bottom {
+                        pages.push((std::mem::take(&mut current), true));
+                        y = top;
+                        is_empty = true;
+                    }
+                    let space = if is_empty { 0.0 } else { space_before };
+                    y += space;
+                    current
+                        .items
+                        .extend(items.into_iter().map(|item| item.moved_down(y)));
+                    y += height;
+                    is_empty = false;
+                }
+            }
+        }
+        if !is_empty {
+            pages.push((current, true));
+        }
+
+        self.number_pages(pages)
+    }
+
+    fn number_pages(&mut self, pages: Vec<(Page, bool)>) -> Vec<Page> {
+        let page_style = &self.style.page;
+        let look = TextLook {
+            size: page_style.number_size,
+            ..self.body_look()
+        };
+        let frame = self.body();
+
+        pages
+            .into_iter()
+            .enumerate()
+            .map(|(position, (mut page, is_numbered))| {
+                if let (true, PageNumbers::At { is_top, align }) = (is_numbered, page_style.numbers)
+                {
+                    let lines = self.setter.set(
+                        &words(&(position + 1).to_string(), &look),
+                        frame.width,
+                        0.0,
+                        align,
+                    );
+                    let baseline = if is_top {
+                        0.5 * page_style.margins[0]
+                    } else {
+                        page_style.size.1 - 0.5 * page_style.margins[1]
+                    };
+                    for line in lines {
+                        page.items.extend(line_items(line, frame.left, baseline));
+                    }
+                }
+                page
+            })
+            .collect()
+    }
+}
+
+/// Whether a note's own name marks it an appendix, as `a. Name.md` does.
+fn entry_is_appendix(relative: &Path) -> bool {
+    relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| crate::project::roles::Division::of(name, &[]).role == Role::Appendix)
+}
+
+/// Text as pieces: its words, with a breakable space wherever it has
+/// whitespace, its edges included, since text beside it may join it.
+fn words(text: &str, look: &TextLook) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let mut word = String::new();
+
+    for character in text.chars() {
+        if character.is_whitespace() {
+            if !word.is_empty() {
+                pieces.push(Piece::Text(std::mem::take(&mut word), look.clone()));
+            }
+            if !matches!(pieces.last(), Some(Piece::Space)) {
+                pieces.push(Piece::Space);
+            }
+        } else {
+            word.push(character);
+        }
+    }
+    if !word.is_empty() {
+        pieces.push(Piece::Text(word, look.clone()));
+    }
+
+    pieces
+}
+
+/// A set line's items, its left edge at `left`, its baseline at `baseline`.
+fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
+    line.runs
+        .into_iter()
+        .map(|placed| Item::Text {
+            origin: (left + placed.x, baseline - placed.rise),
+            run: placed.run,
+        })
+        .collect()
+}
+
+fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {
+    Item::Rule {
+        from: (left, 0.0),
+        to: (left + width, 0.0),
+        style,
+    }
+}

@@ -6,6 +6,8 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+# build.rs is the build module, not a build script.
+build = false
 
 [lib]
 path = "lib.rs"
@@ -14,6 +16,10 @@ path = "lib.rs"
 workspace = true
 
 [dependencies]
+fontdb = "0.24.0"
+imagesize = "0.15.0"
+krilla = "0.8"
+rustybuzz = "0.20"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
