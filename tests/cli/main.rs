@@ -123,3 +123,31 @@ fn as_names_a_profile_that_must_exist() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no profile named journal"));
 }
+
+#[test]
+fn build_writes_the_pdf_beside_the_directory_built() {
+    let parent = tempfile::tempdir().expect("a temporary directory");
+    let project = parent.path().join("Book");
+    let chapter = project.join("1. Start");
+    std::fs::create_dir_all(project.join(".pinax")).expect("the project directory");
+    std::fs::create_dir(&chapter).expect("the chapter");
+    std::fs::write(chapter.join("1. Note.md"), "# Note\n\nSome text.\n").expect("the note");
+
+    let whole = pinax(&["build", &project.to_string_lossy()]);
+    let part = pinax(&["build", &chapter.to_string_lossy()]);
+
+    assert!(
+        whole.status.success(),
+        "{}",
+        String::from_utf8_lossy(&whole.stderr)
+    );
+    assert!(
+        part.status.success(),
+        "{}",
+        String::from_utf8_lossy(&part.stderr)
+    );
+    let pdf = std::fs::read(parent.path().join("Book.pdf")).expect("the book's PDF");
+    assert!(pdf.starts_with(b"%PDF"));
+    assert!(project.join("1. Start.pdf").is_file());
+    assert!(!project.join("1. Start.pdf.partial").exists());
+}

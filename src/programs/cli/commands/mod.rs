@@ -1,6 +1,7 @@
 //! The commands, one module each. Each writes to the output it is given and
 //! returns the status the command exits with.
 
+pub mod build;
 pub mod check;
 pub mod files;
 pub mod profiles;

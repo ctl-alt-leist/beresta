@@ -94,7 +94,12 @@ Each step leaves the workspace building, linted, and tested.
    headings, figures at their printed width, tables, footnotes, the paginator, and PDF through krilla;
    TeX math layout from an OpenType math font. `pinax build` on the sample is compared with the earlier
    compiler's output page by page (`tests/fidelity/`). The PDF is written beside what was compiled:
-   `pinax build docs/sample` writes `docs/sample.pdf`, and a single note `x.md` writes `x.pdf`. The two typesetters will not agree pixel for
+   `pinax build docs/sample` writes `docs/sample.pdf`, and a single note `x.md` writes `x.pdf`.
+   *Begun:* `pinax build` sets the sample as a 94-page PDF with its title page, chapter page,
+   headings, paragraphs justified in the profile's fonts, figures at their widths with numbered
+   captions, tables, rules, equation numbers, references, and page numbers. Math is set as its TeX
+   source until the math typesetter replaces it; hyphenation, widows and orphans, and the fidelity
+   comparison are still to come. The two typesetters will not agree pixel for
    pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
    side-by-side review of the pages.
 

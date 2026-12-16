@@ -39,6 +39,12 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Compile the project, or a directory or note inside it, to a PDF
+    /// written beside it.
+    Build {
+        #[command(flatten)]
+        target: Target,
+    },
     /// Report problems in the project's configuration and contents.
     Check {
         #[command(flatten)]
@@ -69,6 +75,8 @@ impl Target {
 enum Failure {
     #[error(transparent)]
     Project(#[from] ProjectError),
+    #[error(transparent)]
+    Build(#[from] pinax::build::BuildError),
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -79,6 +87,10 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         Command::Toc { target, depth } => commands::toc::run(&target.open()?, *depth, &mut output),
         Command::Files { target } => commands::files::run(&target.open()?, &mut output),
         Command::Profiles { target } => commands::profiles::run(&target.open()?, &mut output),
+        Command::Build { target } => {
+            let build = pinax::build::build(&target.path, target.profile.as_deref())?;
+            commands::build::report(&build, &mut output)
+        }
         Command::Check { target } => {
             let project = target.open()?;
             let document = Document::read(&project)?;

@@ -8,6 +8,7 @@
 //! The architecture and the order of work are in `docs/architecture.md` and
 //! `docs/plan.md`.
 
+pub mod build;
 pub mod defaults;
 pub mod document;
 pub mod editor;

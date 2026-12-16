@@ -15,3 +15,7 @@ wheels/
 
 # macOS
 .DS_Store
+
+# PDFs built beside the sample
+/docs/sample.pdf
+/docs/sample/**/*.pdf
