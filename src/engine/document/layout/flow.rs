@@ -1299,6 +1299,7 @@ impl<'a> Flow<'a> {
             columns: page.columns,
             column_step: self.column().width + page.column_gap,
             footnotes: self.footnote_rule(),
+            figures: self.style.figures.placement,
         };
         let pages = paginate(std::mem::take(&mut self.slices), area);
 

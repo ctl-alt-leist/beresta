@@ -76,11 +76,12 @@ browser sits beneath it.
    5. where it was written after all, leaving the rest of the column empty and opening the next
       column with the figure.
 
-   Figures keep the order they were written in, and a hard break, a title page, or the end of the
-   document ends every section. Beyond this rule, placement may become a cost that can be read and
-   tuned (distance from the reference, white space left), each figure may override it
-   (`placement = "here"`, `"top"`, `"page"`), and the engine can report why it put a figure where it
-   did. Widows, orphans, footnotes, and spanning elements (a title or a wide figure across both
+   Figures keep the order they were written in, always, and a hard break, a title page, or the end
+   of the document ends every section. The profile may only narrow the rule, toward keeping a figure
+   near its text and accepting a gap: `[layout.figures] float_reach` is `"parent"` (the whole rule),
+   `"section"` (no step 4), or `"here"` (no moving at all, so step 5 at once), and `float_earlier =
+   false` removes the earlier places. LaTeX's float placement, which may carry a figure pages away
+   or to the end of a chapter, is deliberately not followed. Widows, orphans, footnotes, and spanning elements (a title or a wide figure across both
    columns) are rules of the same paginator. A footnote is set at the foot of the column holding the
    line that first cites it, under a short rule, and the text above stops short of it; a footnote
    cited only in a caption, or never, is set in a closing "Notes" section, since a figure may move

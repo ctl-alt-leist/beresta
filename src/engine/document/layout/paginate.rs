@@ -32,7 +32,7 @@
 use std::collections::VecDeque;
 
 use crate::document::layout::pages::{Item, Page};
-use crate::document::layout::style::RuleStyle;
+use crate::document::layout::style::{FigurePlacement, FloatReach, RuleStyle};
 
 /// The smallest unit a page break may not split.
 #[derive(Clone)]
@@ -130,6 +130,8 @@ pub struct Area {
     pub column_step: f32,
     /// How footnotes are set off from the text.
     pub footnotes: FootnoteRule,
+    /// How far figures may move from where they are written.
+    pub figures: FigurePlacement,
 }
 
 /// The pages `slices` fill within `area`, each with its running heads when
@@ -293,7 +295,17 @@ impl Pager {
                 let spans = spans && self.area.columns > 1;
                 if is_first && spans && self.at_page_top() {
                     self.place_band(space, height, items);
-                } else if is_first && !spans && (self.is_empty() || self.fits(space, height)) {
+                } else if is_first
+                    && !spans
+                    && (self.is_empty()
+                        || self.fits(space, height)
+                        || self.area.figures.reach == FloatReach::Here)
+                {
+                    // A figure that may not move opens the next column
+                    // where it does not fit, leaving a gap.
+                    if !(self.is_empty() || self.fits(space, height)) {
+                        self.next_column();
+                    }
                     self.place(
                         Slice::Float {
                             space,
@@ -390,19 +402,23 @@ impl Pager {
         for mut figure in figures {
             figure.written_at = figure.written_at.min(self.placed.len());
             let parent = figure.level.saturating_sub(1);
-            let has_parent = figure.level > 0;
+            let has_parent = figure.level > 0 && self.area.figures.reach == FloatReach::Parent;
+            let earlier = self.area.figures.earlier;
             // A figure behind one still waiting waits too, so none is ever
             // set before a figure written before it.
             if figure.level < level || !self.waiting.is_empty() || figure.spans {
                 // Its section runs on, so it may still move later.
                 self.waiting.push_back(figure);
-            } else if let Some(at) = self.room_before(&figure, figure.level) {
+            } else if let Some(at) = earlier
+                .then(|| self.room_before(&figure, figure.level))
+                .flatten()
+            {
                 displaced.extend(self.insert(at, figure));
             } else if has_parent && parent < level {
                 // The section one level up runs on: wait in it.
                 figure.level = parent;
                 self.waiting.push_back(figure);
-            } else if let Some(at) = has_parent
+            } else if let Some(at) = (has_parent && earlier)
                 .then(|| self.room_before(&figure, parent))
                 .flatten()
             {
@@ -868,6 +884,10 @@ mod tests {
                         blue: 0,
                     },
                 },
+            },
+            figures: FigurePlacement {
+                reach: FloatReach::Parent,
+                earlier: true,
             },
         }
     }
@@ -1414,5 +1434,78 @@ mod tests {
 
         // The figure after it waits behind it, so their order holds.
         assert_eq!(heights(&pages), [vec![60.0, 20.0], vec![30.0, 10.0]]);
+    }
+
+    fn limited(reach: FloatReach, earlier: bool) -> Area {
+        Area {
+            figures: FigurePlacement { reach, earlier },
+            ..area(100.0)
+        }
+    }
+
+    #[test]
+    fn a_figure_set_here_leaves_a_gap_rather_than_move() {
+        let slices = || vec![content(60.0, false), float(50.0), content(20.0, false)];
+
+        // By default the end of the document ends its section, and it goes
+        // before its text.
+        assert_eq!(
+            heights(&paginate(slices(), area(100.0))),
+            [vec![50.0], vec![60.0, 20.0]]
+        );
+        assert_eq!(
+            heights(&paginate(slices(), limited(FloatReach::Here, true))),
+            [vec![60.0], vec![50.0, 20.0]]
+        );
+    }
+
+    #[test]
+    fn a_figure_kept_to_its_section_does_not_wait_in_the_one_above() {
+        let slices = || {
+            vec![
+                section(2),
+                content(10.0, false),
+                content(50.0, false),
+                section(3),
+                content(10.0, true),
+                content(5.0, false),
+                float(50.0),
+                content(10.0, false),
+                section(3),
+                content(10.0, true),
+                content(10.0, false),
+            ]
+        };
+
+        assert_eq!(
+            heights(&paginate(slices(), area(100.0))),
+            [vec![10.0, 50.0, 10.0, 5.0, 10.0], vec![50.0, 10.0, 10.0]]
+        );
+        assert_eq!(
+            heights(&paginate(slices(), limited(FloatReach::Section, true))),
+            [vec![10.0, 50.0, 10.0, 5.0], vec![50.0, 10.0, 10.0, 10.0]]
+        );
+    }
+
+    #[test]
+    fn a_figure_not_allowed_earlier_goes_later_or_leaves_a_gap() {
+        let pages = paginate(
+            vec![
+                section(2),
+                content(10.0, true),
+                content(20.0, false),
+                content(20.0, false),
+                float(50.0),
+                content(10.0, false),
+                section(2),
+                content(10.0, true),
+                content(10.0, false),
+            ],
+            limited(FloatReach::Parent, false),
+        );
+
+        // Not after its heading on the first page, as it would go by
+        // default, but at the top of the next.
+        assert_eq!(heights(&pages)[1][0], 50.0);
     }
 }

@@ -48,6 +48,27 @@ impl Align {
     }
 }
 
+/// How far a figure that does not fit where it is written may move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatReach {
+    /// Nowhere: it leaves a gap and opens the next column.
+    Here,
+    /// Within its own section.
+    Section,
+    /// Within its section, then within the one a level up.
+    Parent,
+}
+
+/// The limits the profile sets on placing figures, within the placement
+/// rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FigurePlacement {
+    /// How far a figure may move.
+    pub reach: FloatReach,
+    /// Whether a figure may move earlier than where it is written.
+    pub earlier: bool,
+}
+
 /// A rule: its width and color.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RuleStyle {
@@ -249,6 +270,8 @@ pub struct FigureStyle {
     pub label_bold: bool,
     /// Whether a caption that fits on one line is centered.
     pub short_centered: bool,
+    /// How far figures may move from where they are written.
+    pub placement: FigurePlacement,
 }
 
 /// Tables.
@@ -406,6 +429,24 @@ impl Reader<'_> {
         }
 
         color.unwrap_or(Color::BLACK)
+    }
+
+    fn figure_placement(&mut self) -> FigurePlacement {
+        let key = "layout.figures.float_reach";
+        let reach = match self.text(key).as_str() {
+            "here" => Some(FloatReach::Here),
+            "section" => Some(FloatReach::Section),
+            "parent" => Some(FloatReach::Parent),
+            _ => None,
+        };
+        if reach.is_none() {
+            self.report(key, "here, section, or parent");
+        }
+
+        FigurePlacement {
+            reach: reach.unwrap_or(FloatReach::Parent),
+            earlier: self.flag("layout.figures.float_earlier"),
+        }
     }
 
     fn running_heads(&mut self) -> RunningHeads {
@@ -694,6 +735,7 @@ impl Reader<'_> {
             caption_color: self.color("styling.caption_color"),
             label_bold: self.text("layout.figures.caption_label_weight") == "bold",
             short_centered: self.flag("layout.figures.caption_short_centered"),
+            placement: self.figure_placement(),
         }
     }
 }
