@@ -30,9 +30,12 @@ toml = "1.2.3"
 # Python package do not build the GPU stack.
 vello = { version = "0.12.1", optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg"] }
+krilla-svg = "0.8"
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
+usvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
 
 [features]
-screen = ["dep:vello", "dep:image"]
+screen = ["dep:vello", "dep:image", "dep:resvg"]
 
 [dev-dependencies]
 serde_json = "1.0.157"

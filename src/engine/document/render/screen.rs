@@ -15,6 +15,7 @@ use vello::peniko::{
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
 use crate::document::layout::units::Color;
+use crate::document::render::svg;
 
 /// The color of a page.
 pub const PAPER: Color = Color {
@@ -151,16 +152,43 @@ impl Painter {
     }
 }
 
-/// An image file decoded to pixels, or none when it cannot be read.
+/// The most pixels an SVG is drawn to along its longer side, enough for a
+/// figure across a large window at a high zoom.
+const SVG_PIXELS: f32 = 2400.0;
+
+/// An image file decoded to pixels, or none when it cannot be read: an SVG
+/// is drawn to pixels first.
 fn decode(path: &Path) -> Option<ImageData> {
-    let pixels = image::open(path).ok()?.into_rgba8();
-    let (width, height) = pixels.dimensions();
-    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels.into_raw());
+    let (pixels, width, height) = if svg::is_svg(path) {
+        let tree = svg::read(path).ok()?;
+        let size = tree.size();
+        let scale = SVG_PIXELS / size.width().max(size.height());
+        let pixels = size.to_int_size().scale_by(scale)?;
+        let mut canvas = resvg::tiny_skia::Pixmap::new(pixels.width(), pixels.height())?;
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::from_scale(scale, scale),
+            &mut canvas.as_mut(),
+        );
+        let (width, height) = (canvas.width(), canvas.height());
+        // The canvas holds premultiplied color; the brush is told so.
+        (canvas.take(), width, height)
+    } else {
+        let pixels = image::open(path).ok()?.into_rgba8();
+        let (width, height) = pixels.dimensions();
+        (pixels.into_raw(), width, height)
+    };
+    let alpha_type = if svg::is_svg(path) {
+        ImageAlphaType::AlphaPremultiplied
+    } else {
+        ImageAlphaType::Alpha
+    };
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels);
 
     Some(ImageData {
         data: Blob::new(data),
         format: ImageFormat::Rgba8,
-        alpha_type: ImageAlphaType::Alpha,
+        alpha_type,
         width,
         height,
     })
@@ -180,6 +208,31 @@ mod tests {
         });
 
         (book, id)
+    }
+
+    #[test]
+    fn an_svg_is_drawn_to_pixels_at_its_shape_with_its_alpha_premultiplied() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("wide.svg");
+        std::fs::write(
+            &path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="red" fill-opacity="0.5"/></svg>"#,
+        )
+        .expect("written");
+        let image = decode(&path).expect("it is drawn");
+        assert_eq!((image.width, image.height), (2400, 600));
+        assert!(matches!(
+            image.alpha_type,
+            ImageAlphaType::AlphaPremultiplied
+        ));
+        let first = &image.data.data()[..4];
+        // Half-covered red: red premultiplied by its alpha.
+        assert!(
+            first[0].abs_diff(first[3]) <= 1 && first[3] > 100,
+            "{first:?}"
+        );
+        std::fs::write(&path, "no svg").expect("written");
+        assert!(decode(&path).is_none());
     }
 
     #[test]

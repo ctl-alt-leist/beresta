@@ -20,6 +20,7 @@ use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter}
 use crate::document::model::{
     Block, BlockKind, CitationStyle, Document, DocumentNote, Inline, InlineKind,
 };
+use crate::document::render::svg;
 use crate::document::tex::parse::parse;
 use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
@@ -748,7 +749,7 @@ impl<'a> Flow<'a> {
     ) {
         let style = &self.style.figures;
         let path = find_image(image, directory, &self.project.root);
-        let dimensions = path.as_ref().and_then(|path| imagesize::size(path).ok());
+        let dimensions = path.as_ref().and_then(|path| svg::image_size(path));
         // The figure is set as slices, then gathered into one float; the
         // space owed to what came before waits for the text after it.
         let owed = std::mem::take(&mut self.pending_space);
@@ -765,8 +766,7 @@ impl<'a> Flow<'a> {
                 let text_height = self.style.page.size.1
                     - self.style.page.margins[0]
                     - self.style.page.margins[1];
-                #[allow(clippy::cast_precision_loss, reason = "image dimensions are small")]
-                let aspect = dimensions.height as f32 / dimensions.width as f32;
+                let aspect = dimensions.1 / dimensions.0;
                 let mut figure_width = fraction * frame.width;
                 if figure_width * aspect > 0.75 * text_height {
                     figure_width = 0.75 * text_height / aspect;

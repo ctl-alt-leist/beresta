@@ -123,10 +123,15 @@ pub struct Among {
 }
 
 /// The style a note at `path` is set in, the name of the profile it comes
-/// from, and what it is set among: its project's, or the defaults alone for
-/// a note in no project or one whose profile cannot be read.
+/// from, and what it is set among: its project's, or the defaults and the
+/// note alone for a note in no project, or the defaults with nothing to
+/// set among when even that cannot be read.
 fn style_for(path: &Path) -> (Style, String, Option<Among>) {
-    let project = Project::open(path, None).ok();
+    // A note in no project is set as a project of its own, in the
+    // default profile, so its figures and tables still print.
+    let project = Project::open(path, None)
+        .or_else(|_| Project::of_note(path))
+        .ok();
     let defaults = Profile::defaults();
     let profile = project
         .as_ref()
@@ -1042,6 +1047,26 @@ mod tests {
             pane.key(Action::Type(character.to_string()), now);
         }
         assert_eq!(pane.editor.text(), "one two\nthree four");
+    }
+
+    #[test]
+    fn a_note_in_no_project_sets_its_tables_as_they_print() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("Loose.md");
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+        std::fs::write(&path, format!("Text.\n\n{table}")).expect("the note is written");
+        let pane = NotePane::open(path).expect("the note opens");
+        assert!(pane.among.is_some());
+        let drawn: String = pane
+            .view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. } => Some(run.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(!drawn.contains('|'), "{drawn}");
     }
 
     #[test]

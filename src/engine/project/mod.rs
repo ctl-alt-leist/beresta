@@ -101,6 +101,48 @@ impl Project {
         length
     }
 
+    /// The note at `path`, which belongs to no project, as a project of
+    /// its own: rooted at its folder, set in the default profile, with the
+    /// note as its whole document, so it is set alone as it would print.
+    ///
+    /// # Errors
+    ///
+    /// When the note's folder cannot be read, or holds no such note.
+    pub fn of_note(path: &Path) -> Result<Self, ProjectError> {
+        let absolute = std::path::absolute(path).map_err(|source| ProjectError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let absolute = normalize(&absolute);
+        let root = absolute
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| ProjectError::NotInProject(absolute.clone()))?;
+        let name = absolute.file_name().map(std::ffi::OsStr::to_os_string);
+        // Read beside its siblings, so its name gives it the role it would
+        // have among them.
+        let contents: Vec<Entry> = tree::read_contents(&root, Path::new(""))?
+            .into_iter()
+            .filter(|entry| Some(entry.relative.as_os_str().to_os_string()) == name)
+            .collect();
+        let notes = tree::note_places(&contents);
+        let project = Self {
+            root,
+            document: DocumentInfo::default(),
+            profile: Profile::defaults(),
+            bibliography: None,
+            contents,
+            notes,
+            issues: Vec::new(),
+        };
+
+        if project.notes.is_empty() {
+            Err(ProjectError::NotInProject(absolute))
+        } else {
+            Ok(project)
+        }
+    }
+
     /// The document's title, or the root directory's name when it has none.
     #[must_use]
     pub fn title(&self) -> String {

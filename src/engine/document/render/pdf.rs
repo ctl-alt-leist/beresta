@@ -1,5 +1,10 @@
 //! PDF: laid-out pages drawn through krilla.
 
+use std::path::Path;
+
+use krilla_svg::{SurfaceExt, SvgSettings};
+
+use crate::document::render::svg;
 use krilla::Document as PdfDocument;
 use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size};
@@ -97,34 +102,7 @@ fn draw(surface: &mut Surface<'_>, item: &Item, book: &FontBook, issues: &mut Ve
                 false,
             );
         }
-        Item::Image { path, origin, size } => {
-            let image = std::fs::read(path)
-                .map_err(|error| error.to_string())
-                .and_then(|data| {
-                    let is_jpeg = path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| {
-                            matches!(extension.to_lowercase().as_str(), "jpg" | "jpeg")
-                        });
-                    if is_jpeg {
-                        Image::from_jpeg(data.into(), true)
-                    } else {
-                        Image::from_png(data.into(), true)
-                    }
-                });
-            match (image, Size::from_wh(size.0, size.1)) {
-                (Ok(image), Some(image_size)) => {
-                    surface.push_transform(&krilla::geom::Transform::from_translate(
-                        origin.0, origin.1,
-                    ));
-                    surface.draw_image(image, image_size);
-                    surface.pop();
-                }
-                (Err(error), _) => issues.push(Issue::new(path.display().to_string(), error)),
-                (_, None) => {}
-            }
-        }
+        Item::Image { path, origin, size } => draw_image(surface, path, *origin, *size, issues),
         Item::Rule { from, to, style } => {
             let mut builder = PathBuilder::new();
             builder.move_to(from.0, from.1);
@@ -158,4 +136,48 @@ fn draw(surface: &mut Surface<'_>, item: &Item, book: &FontBook, issues: &mut Ve
             }
         }
     }
+}
+
+/// Draws the image at `path` at `origin`, `size` across: an SVG as vector
+/// paths, a JPEG or a PNG as pixels. One that cannot be read is an issue.
+fn draw_image(
+    surface: &mut Surface<'_>,
+    path: &Path,
+    origin: (f32, f32),
+    size: (f32, f32),
+    issues: &mut Vec<Issue>,
+) {
+    let placed = Size::from_wh(size.0, size.1);
+    surface.push_transform(&krilla::geom::Transform::from_translate(origin.0, origin.1));
+    if svg::is_svg(path) {
+        match (svg::read(path), placed) {
+            (Ok(tree), Some(placed)) => {
+                surface.draw_svg(&tree, placed, SvgSettings::default());
+            }
+            (Err(error), _) => issues.push(Issue::new(path.display().to_string(), error)),
+            (_, None) => {}
+        }
+    } else {
+        let image = std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|data| {
+                let is_jpeg = path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        matches!(extension.to_lowercase().as_str(), "jpg" | "jpeg")
+                    });
+                if is_jpeg {
+                    Image::from_jpeg(data.into(), true)
+                } else {
+                    Image::from_png(data.into(), true)
+                }
+            });
+        match (image, placed) {
+            (Ok(image), Some(placed)) => surface.draw_image(image, placed),
+            (Err(error), _) => issues.push(Issue::new(path.display().to_string(), error)),
+            (_, None) => {}
+        }
+    }
+    surface.pop();
 }

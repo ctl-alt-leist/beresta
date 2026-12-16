@@ -273,6 +273,48 @@ mod tests {
     }
 
     #[test]
+    fn an_svg_figure_is_sized_by_its_view_and_printed_as_vectors() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
+        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile");
+        std::fs::create_dir(root.path().join("+figures")).expect("the figures");
+        std::fs::write(
+            root.path().join("+figures/wide.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="teal"/></svg>"#,
+        )
+        .expect("the figure");
+        let note = root.path().join("1. One.md");
+        std::fs::write(
+            &note,
+            "Text.\n\n::: figure wide.svg\n\nA band.\n\n:::{width = 0.5}\n",
+        )
+        .expect("the note");
+
+        let laid_out = lay_out(&note, None).expect("it lays out");
+        let size = laid_out
+            .pages
+            .iter()
+            .flat_map(|page| &page.items)
+            .find_map(|item| match item {
+                crate::document::layout::pages::Item::Image { path, size, .. }
+                    if path.ends_with("wide.svg") =>
+                {
+                    Some(*size)
+                }
+                _ => None,
+            })
+            .expect("the figure is drawn");
+        assert!((size.0 - 4.0 * size.1).abs() < 0.01, "{size:?}");
+        let built = build(&note, None).expect("it builds");
+        assert!(built.issues.is_empty(), "{:?}", built.issues);
+        let pdf = std::fs::read(built.output).expect("the PDF");
+        // Printed as paths, not pixels: no image is embedded.
+        let marker = b"/Subtype/Image";
+        let has_image = pdf.windows(marker.len()).any(|window| window == marker);
+        assert!(!has_image);
+    }
+
+    #[test]
     fn the_pdf_goes_beside_what_was_built() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let chapter = directory.path().join("The Gauge Principle");
