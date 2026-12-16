@@ -389,6 +389,12 @@ impl<'a> Flow<'a> {
                 let number = note.numbers.headings.get(&block.span.start);
                 self.note_heading(content, number.map(String::as_str), level, frame);
             }
+            BlockKind::Paragraph { content } if lone_image(content).is_some() => {
+                let source = lone_image(content).unwrap_or_default();
+                self.space(style.text.paragraph_spacing);
+                self.image(source, None, directory, frame);
+                self.space(style.text.paragraph_spacing);
+            }
             BlockKind::Paragraph { content } => {
                 let look = self.body_look();
                 let pieces = self.pieces(content, &look);
@@ -738,31 +744,19 @@ impl<'a> Flow<'a> {
         set
     }
 
-    fn figure(
-        &mut self,
-        image: &str,
-        caption: &[Inline],
-        label: Option<&str>,
-        width: Option<f64>,
-        directory: &Path,
-        frame: Frame,
-    ) {
-        let style = &self.style.figures;
+    /// Sets the image `image` names, found from `directory`, centered in
+    /// `frame` at `width` of it, or the profile's figure width, and no
+    /// taller than three quarters of the text.
+    fn image(&mut self, image: &str, width: Option<f64>, directory: &Path, frame: Frame) {
         let path = find_image(image, directory, &self.project.root);
         let dimensions = path.as_ref().and_then(|path| svg::image_size(path));
-        // The figure is set as slices, then gathered into one float; the
-        // space owed to what came before waits for the text after it.
-        let owed = std::mem::take(&mut self.pending_space);
-        self.in_figure = true;
-        let first = self.slices.len();
-
         match (path, dimensions) {
             (Some(path), Some(dimensions)) => {
                 #[allow(
                     clippy::cast_possible_truncation,
                     reason = "a figure's width is a small fraction"
                 )]
-                let fraction = width.map_or(style.width, |width| width as f32);
+                let fraction = width.map_or(self.style.figures.width, |width| width as f32);
                 let text_height = self.style.page.size.1
                     - self.style.page.margins[0]
                     - self.style.page.margins[1];
@@ -787,6 +781,25 @@ impl<'a> Flow<'a> {
                 .issues
                 .push(Issue::new(image, "no image by this name was found")),
         }
+    }
+
+    fn figure(
+        &mut self,
+        image: &str,
+        caption: &[Inline],
+        label: Option<&str>,
+        width: Option<f64>,
+        directory: &Path,
+        frame: Frame,
+    ) {
+        let style = &self.style.figures;
+        // The figure is set as slices, then gathered into one float; the
+        // space owed to what came before waits for the text after it.
+        let owed = std::mem::take(&mut self.pending_space);
+        self.in_figure = true;
+        let first = self.slices.len();
+
+        self.image(image, width, directory, frame);
 
         let look = TextLook {
             font: style.caption_font.clone(),
@@ -1671,6 +1684,22 @@ fn describe(work: &Reference) -> String {
     }
 
     text
+}
+
+/// The image a paragraph holds when it holds nothing else, as an embed
+/// `![[name]]` or `![alt](name)` on a line of its own does.
+fn lone_image(content: &[Inline]) -> Option<&str> {
+    let mut images = content.iter().filter(|inline| match &inline.kind {
+        InlineKind::Text(text) => !text.trim().is_empty(),
+        _ => true,
+    });
+    let first = images.next();
+    let image = match (first.map(|inline| &inline.kind), images.next()) {
+        (Some(InlineKind::Image { source, .. }), None) => Some(source.as_str()),
+        _ => None,
+    };
+
+    image
 }
 
 #[cfg(test)]

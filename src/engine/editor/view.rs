@@ -689,6 +689,21 @@ impl Builder<'_> {
 
     /// A block: as the document prints it when it is set whole and shown
     /// rendered, else as the editor sets it.
+    /// The image a paragraph holds when it holds nothing else: its one
+    /// child, with only whitespace around it.
+    fn lone_image<'node>(&self, node: &'node SyntaxNode) -> Option<&'node SyntaxNode> {
+        let image = match node.children.as_slice() {
+            [child] if matches!(child.kind, SyntaxKind::Image | SyntaxKind::Embed) => {
+                let before = text::slice(self.text, node.span.start, child.span.start);
+                let after = text::slice(self.text, child.span.end, node.span.end);
+                (before.trim().is_empty() && after.trim().is_empty()).then_some(child)
+            }
+            _ => None,
+        };
+
+        image
+    }
+
     fn block(&mut self, node: &SyntaxNode, left: f32, width: f32) {
         let is_whole = matches!(
             node.kind,
@@ -699,6 +714,14 @@ impl Builder<'_> {
                 | SyntaxKind::IndentedCode
         ) && self.preview.look_at(node.kind, node.span.start)
             == Some(Look::Rendered);
+        // An image alone in its paragraph is drawn as it prints.
+        let lone_image = (node.kind == SyntaxKind::Paragraph)
+            .then(|| self.lone_image(node))
+            .flatten();
+        let is_whole = is_whole
+            || lone_image.is_some_and(|image| {
+                self.preview.look_at(image.kind, image.span.start) == Some(Look::Rendered)
+            });
         let is_printed = is_whole && self.printed_block(node, left, width);
         if !is_printed {
             self.editor_block(node, left, width);
@@ -1152,7 +1175,19 @@ mod tests {
     /// The note `text`, with the cursor at `cursor`, laid out among a
     /// project of its own whose profile numbers equations.
     fn view_among(text: &str, cursor: Option<usize>) -> NoteView {
+        view_among_with(text, cursor, &[])
+    }
+
+    /// As `view_among`, with `files` written into the project first.
+    fn view_among_with(text: &str, cursor: Option<usize>, files: &[(&str, &str)]) -> NoteView {
         let root = tempfile::tempdir().expect("a temporary directory");
+        for (name, contents) in files {
+            let path = root.path().join(name);
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder).expect("the folder is made");
+            }
+            std::fs::write(path, contents).expect("the file is written");
+        }
         std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
         std::fs::write(
             root.path().join(".pinax/book.toml"),
@@ -1199,6 +1234,30 @@ mod tests {
         assert_eq!(offsets(&view), [0, 11, 12]);
         let alone = self::view("$$\nx = 1\n$$\n", 20);
         assert!(!texts(&alone).contains("(1)"));
+    }
+
+    #[test]
+    fn an_image_alone_in_its_paragraph_is_drawn_until_the_cursor_enters_it() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>"#;
+        let files = [("+figures/band.svg", svg)];
+        let has_image = |view: &NoteView| {
+            view.items
+                .iter()
+                .any(|item| matches!(item, Item::Image { .. }))
+        };
+        for text in [
+            "Text.\n\n![[band.svg]]\n\nMore.\n",
+            "Text.\n\n![A band](band.svg)\n\nMore.\n",
+        ] {
+            let drawn = view_among_with(text, None, &files);
+            assert!(has_image(&drawn), "{text}");
+            assert!(!texts(&drawn).contains("band"), "{}", texts(&drawn));
+            let start = text.find('!').expect("there");
+            let editing = view_among_with(text, Some(start + 3), &files);
+            assert!(!has_image(&editing) && texts(&editing).contains("band.svg"));
+        }
+        let among_words = view_among_with("See ![[band.svg]] here.\n", None, &files);
+        assert!(!has_image(&among_words));
     }
 
     #[test]
