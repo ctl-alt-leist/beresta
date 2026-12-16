@@ -1,6 +1,6 @@
 # Everyday commands. Rust is built by cargo; the Python package by maturin through uv.
 
-.PHONY: build test lint format python install clean
+.PHONY: build test lint format python install install-app clean
 
 # The extension module's build script finds Python through PYO3_PYTHON; point it at
 # the project's interpreter rather than whatever python3 is first on the PATH.
@@ -28,6 +28,10 @@ python:
 
 install:
 	cargo install --path src/programs/cli
+
+# The app: on macOS, /Applications/pinax.app, replaced in place.
+install-app:
+	tools/install-app.sh
 
 clean:
 	cargo clean

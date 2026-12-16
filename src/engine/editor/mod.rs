@@ -143,11 +143,17 @@ impl Editor {
         self.clock = Some(milliseconds);
     }
 
-    /// Replaces the whole text, as when the file changed outside, keeping
-    /// the cursor where it can stay; this is not undone.
+    /// Replaces the whole text, as when the file changed outside. The
+    /// cursor moves with the text around it: the part that differs is
+    /// found between what the two texts share at their ends, and the
+    /// selection is carried through that one change. This is not undone.
     pub fn set_text(&mut self, text: &str) {
+        let change = smallest_change(&self.text, text);
+        self.selection = self
+            .selection
+            .map(&ChangeSet::one(change))
+            .clamped(text.len());
         text.clone_into(&mut self.text);
-        self.selection = self.selection.clamped(text.len());
         self.tree = parse(text);
         self.history = History::default();
         self.closers.clear();
@@ -308,6 +314,30 @@ impl Editor {
     }
 }
 
+/// The one change that turns `old` into `new`: the stretch between what
+/// they share at the start and what they share at the end, kept to whole
+/// characters.
+fn smallest_change(old: &str, new: &str) -> Change {
+    let start = old
+        .char_indices()
+        .zip(new.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(old.len().min(new.len()), |((at, _), _)| at);
+    let shared_end = old[start..]
+        .chars()
+        .rev()
+        .zip(new[start..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+
+    Change::replace(
+        start,
+        old.len() - shared_end,
+        &new[start..new.len() - shared_end],
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod testing {
     //! Helpers for the editor's tests: a text with `|` marking the cursor,
@@ -383,6 +413,38 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::{editor, marked, type_keys};
     use super::*;
+
+    #[test]
+    fn a_change_made_elsewhere_moves_the_cursor_with_its_text() {
+        let mut after = editor("one two thr|ee");
+        after.set_text("one, two, three");
+        assert_eq!(marked(&after), "one, two, thr|ee");
+        after.set_text("zero, one, two, three");
+        assert_eq!(marked(&after), "zero, one, two, thr|ee");
+        let mut before = editor("o|ne two");
+        before.set_text("one two and more");
+        assert_eq!(marked(&before), "o|ne two and more");
+        let mut gone = editor("one [two] three");
+        gone.set_text("one three");
+        let range = gone.selection().main();
+        assert_eq!((range.from(), range.to()), (4, 5));
+    }
+
+    #[test]
+    fn the_smallest_change_keeps_whole_characters() {
+        let change = smallest_change("aφb", "aψb");
+        assert_eq!(
+            (change.from, change.to, change.insert.as_str()),
+            (1, 3, "ψ")
+        );
+        let same = smallest_change("same", "same");
+        assert_eq!((same.from, same.to, same.insert.as_str()), (4, 4, ""));
+        let repeated = smallest_change("aa", "aaa");
+        assert_eq!(
+            (repeated.from, repeated.to, repeated.insert.as_str()),
+            (2, 2, "a")
+        );
+    }
 
     #[test]
     fn typing_quickly_is_undone_as_one_and_a_pause_splits_it() {

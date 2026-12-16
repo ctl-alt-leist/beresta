@@ -12,11 +12,12 @@ use pinax::document::layout::units::Color;
 use pinax::editor::view::NoteView;
 use pinax::editor::{Command, Editor, Unit};
 use pinax::project::Project;
+use pinax::project::profile::Profile;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// The space above and below the text and beside it, in points: the
 /// page's margins, so the column reads as the printed page does.
-pub const MARGIN: f64 = 48.0;
+pub const MARGIN: f32 = 48.0;
 
 /// The color of the cursor and of a selection.
 pub const CARET: Color = Color {
@@ -99,6 +100,16 @@ fn named_key(key: NamedKey) -> Option<&'static str> {
     }
 }
 
+/// The style a note at `path` is set in, and the name of the profile it
+/// comes from: its project's, or the defaults for a note in no project or
+/// one whose profile cannot be read.
+fn style_for(path: &std::path::Path) -> (Style, String) {
+    let profile =
+        Project::open(path, None).map_or_else(|_| Profile::defaults(), |project| project.profile);
+
+    (Style::from_profile(&profile).0, profile.name)
+}
+
 /// A note being edited.
 pub struct NotePane {
     /// Where it is saved.
@@ -107,6 +118,8 @@ pub struct NotePane {
     pub editor: Editor,
     /// The style it is set in.
     pub style: Style,
+    /// The name of the profile the style comes from.
+    pub profile: String,
     /// Its fonts.
     pub book: FontBook,
     /// It laid out.
@@ -129,11 +142,10 @@ impl NotePane {
     ///
     /// # Errors
     ///
-    /// When the note cannot be read or its project opened.
+    /// When the note cannot be read.
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let project = Project::open(&path, None).map_err(|error| error.to_string())?;
-        let style = Style::from_profile(&project.profile).0;
+        let (style, profile) = style_for(&path);
         let mut book = FontBook::new();
         let editor = Editor::new(&text);
         let view = editor.lay_out(&style, &mut book);
@@ -143,6 +155,7 @@ impl NotePane {
             path,
             editor,
             style,
+            profile,
             book,
             view,
             scroll: 0.0,
@@ -276,6 +289,30 @@ impl NotePane {
         self.changed(now);
     }
 
+    /// Reads the note again after it changed on disk. An edit made
+    /// elsewhere is taken in only while this one has nothing unsaved, so
+    /// the writer's typing is never lost; true when the text changed.
+    pub fn take_in_disk(&mut self) -> bool {
+        let on_disk = std::fs::read_to_string(&self.path).ok();
+        let changed = on_disk.filter(|text| !self.is_dirty() && *text != self.saved);
+        if let Some(text) = &changed {
+            self.editor.set_text(text);
+            text.clone_into(&mut self.saved);
+            self.relayout();
+        }
+
+        changed.is_some()
+    }
+
+    /// Sets the note again in its project's style, after the profile
+    /// changed.
+    pub fn restyle(&mut self) {
+        let (style, profile) = style_for(&self.path);
+        self.style = style;
+        self.profile = profile;
+        self.relayout();
+    }
+
     /// Lays the note out again after a change.
     pub fn relayout(&mut self) {
         self.view = self.editor.lay_out(&self.style, &mut self.book);
@@ -322,19 +359,19 @@ impl NotePane {
     /// The column's height with its margins.
     #[must_use]
     pub fn column_height(&self) -> f64 {
-        f64::from(self.view.height) + 2.0 * MARGIN
+        f64::from(self.view.height + 2.0 * MARGIN)
     }
 
     /// Scrolls so the cursor is in a window `height` points tall.
     pub fn reveal_cursor(&mut self, height: f64) {
         let head = self.editor.selection().main().head;
         if let Some(caret) = self.view.caret(head) {
-            let top = MARGIN + f64::from(caret.top);
+            let top = f64::from(MARGIN + caret.top);
             let bottom = top + f64::from(caret.height);
             if top < self.scroll {
-                self.scroll = top - MARGIN;
+                self.scroll = top - f64::from(MARGIN);
             } else if bottom > self.scroll + height {
-                self.scroll = bottom + MARGIN - height;
+                self.scroll = bottom + f64::from(MARGIN) - height;
             }
         }
         self.scroll = self
@@ -568,6 +605,48 @@ mod tests {
         pane.paste(" one", now);
         assert_eq!(pane.editor.text(), "two one");
         assert!(pane.is_dirty());
+    }
+
+    #[test]
+    fn an_edit_made_elsewhere_is_taken_in_unless_this_one_has_unsaved_changes() {
+        let (root, mut pane) = pane("one");
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, "one, changed elsewhere").expect("written");
+        assert!(pane.take_in_disk());
+        assert_eq!(pane.editor.text(), "one, changed elsewhere");
+        assert!(!pane.is_dirty());
+        assert!(!pane.take_in_disk());
+        pane.key(Action::Type("!".to_owned()), Instant::now());
+        std::fs::write(&path, "changed again").expect("written");
+        assert!(!pane.take_in_disk());
+        assert!(pane.editor.text().contains('!') && !pane.editor.text().contains("again"));
+    }
+
+    #[test]
+    fn a_changed_profile_restyles_the_note() {
+        let (root, mut pane) = pane("text");
+        let before = pane.style.text.size;
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[typography]\nbase_size = \"20pt\"\n",
+        )
+        .expect("written");
+        pane.restyle();
+        assert!(
+            (pane.style.text.size - before).abs() > 1.0,
+            "{} {before}",
+            pane.style.text.size
+        );
+    }
+
+    #[test]
+    fn a_note_in_no_project_opens_in_the_default_style() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("Loose.md");
+        std::fs::write(&path, "# Loose\n\nText.").expect("the note is written");
+        let pane = NotePane::open(path).expect("the note opens");
+        assert!(pane.view.lines.len() > 1);
+        assert!(NotePane::open(folder.path().join("Missing.md")).is_err());
     }
 
     #[test]

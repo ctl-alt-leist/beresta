@@ -23,11 +23,18 @@ pub const PAPER: Color = Color {
     blue: 255,
 };
 
+/// A face as the painter knows it: its file's bytes, by where they are
+/// held, and its index within a collection. A `FontId` names a face only
+/// within its own book, and one painter draws from several books.
+type FaceKey = (usize, u32);
+
 /// Draws pages, keeping each font and image it has prepared for the GPU so
 /// a page drawn again costs only its items.
 #[derive(Default)]
 pub struct Painter {
-    fonts: HashMap<FontId, FontData>,
+    // Each prepared font holds its bytes, so a key's address is not reused
+    // by another face while the painter keeps it.
+    fonts: HashMap<FaceKey, FontData>,
     images: HashMap<PathBuf, Option<ImageData>>,
 }
 
@@ -124,10 +131,12 @@ impl Painter {
     }
 
     fn font(&mut self, id: FontId, book: &FontBook) -> FontData {
+        let loaded = book.get(id);
+        let key = (Arc::as_ptr(&loaded.data) as usize, loaded.index);
+
         self.fonts
-            .entry(id)
+            .entry(key)
             .or_insert_with(|| {
-                let loaded = book.get(id);
                 let data: Arc<dyn AsRef<[u8]> + Send + Sync> = loaded.data.clone();
                 FontData::new(Blob::new(data), loaded.index)
             })
@@ -155,4 +164,39 @@ fn decode(path: &Path) -> Option<ImageData> {
         width,
         height,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::layout::style::FontChoice;
+
+    fn book_with(family: &str) -> (FontBook, Option<FontId>) {
+        let mut book = FontBook::new();
+        let id = book.resolve(&FontChoice {
+            families: vec![family.to_owned()],
+            weight: 400,
+            italic: false,
+        });
+
+        (book, id)
+    }
+
+    #[test]
+    fn the_same_font_id_in_two_books_draws_each_books_face() {
+        let (serif, serif_id) = book_with("serif");
+        let (sans, sans_id) = book_with("sans-serif");
+        let mut painter = Painter::new();
+        if let (Some(serif_id), Some(sans_id)) = (serif_id, sans_id) {
+            // Both books' first face has the same id.
+            assert_eq!(serif_id, sans_id);
+            assert_ne!(
+                serif.get(serif_id).data.as_slice(),
+                sans.get(sans_id).data.as_slice()
+            );
+            let first = painter.font(serif_id, &serif);
+            let second = painter.font(sans_id, &sans);
+            assert_ne!(first.data.data(), second.data.data());
+        }
+    }
 }

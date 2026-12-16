@@ -25,8 +25,33 @@ make build     # the pinax command, in release
 make test      # Rust tests and the Python package's tests
 make lint      # rustfmt, clippy (pedantic), and ruff
 make install   # install the pinax command with cargo
+make install-app  # build, and install (or update) /Applications/pinax.app
 uv sync        # build the Python package into .venv, for `import pinax`
 ```
+
+Run `make install-app` again after any change to update the app. It replaces the installed bundle's
+contents in place, so a Dock item pointing at it keeps working; if the app is open, it quits (saving
+first) and reopens on the new build. `tools/install-app.sh --no-build` installs the last build without
+rebuilding. On Linux the same command installs the program to `~/.local/bin` with a desktop entry.
+
+The app reopens the last vault and the note last open in it. From the workspace, `pinax-app <folder>`
+opens a folder as the vault and `pinax-app <note>` a note in its vault; `PINAX_STATE_DIR` keeps what
+the app remembers somewhere else, for a second copy beside the installed one.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| ⌘O / ⌘P | Open note |
+| ⌘⇧O | Open another vault |
+| ⌘S | Save now (notes also save as you pause) |
+| ⌘\ | Show or hide the sidebar |
+| ⌘B / ⌘I / ⌘⇧X / ⌘⇧C | Bold, italic, strikethrough, code; again inside one removes it |
+| ⌘E / ⌘⇧E | Inline math / display equation |
+| ⌘K | Link |
+| ⌘L / ⌘⇧L | Bulleted / numbered list |
+| ⌘1 … ⌘6 / ⌘0 | Heading level / plain paragraph |
+| ⌘⇧. | Quote |
 
 ---
 

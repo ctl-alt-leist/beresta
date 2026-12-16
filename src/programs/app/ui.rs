@@ -1,0 +1,208 @@
+//! The app's chrome: its colors, its font, and the labels set in it. The
+//! chrome is drawn as the same items a page is, so one painter draws both.
+
+use pinax::document::layout::fonts::FontBook;
+use pinax::document::layout::pages::Item;
+use pinax::document::layout::style::FontChoice;
+use pinax::document::layout::text::{Setter, TextLook};
+use pinax::document::layout::units::Color;
+
+const fn color(red: u8, green: u8, blue: u8) -> Color {
+    Color { red, green, blue }
+}
+
+/// Behind the sidebar and the status bar.
+pub const CHROME: Color = color(0xf3, 0xf2, 0xef);
+/// Behind a row the pointer is over.
+pub const HOVER: Color = color(0xe8, 0xe6, 0xe1);
+/// Behind the row of the open file.
+pub const ACTIVE: Color = color(0xdc, 0xda, 0xd4);
+/// The lines between the parts of the window.
+pub const BORDER: Color = color(0xdd, 0xdb, 0xd5);
+/// The chrome's text.
+pub const TEXT: Color = color(0x3b, 0x3a, 0x36);
+/// Text of less weight: scratch and auxiliary files, hints.
+pub const MUTED: Color = color(0x8a, 0x87, 0x7f);
+
+/// The size of the chrome's text, in points.
+pub const SIZE: f32 = 13.0;
+
+/// The chrome's typeface: the system's sans, or the nearest installed.
+fn font(weight: u16) -> FontChoice {
+    FontChoice {
+        families: [
+            "Helvetica Neue",
+            "Helvetica",
+            "Inter",
+            "Noto Sans",
+            "DejaVu Sans",
+            "Arial",
+            "sans-serif",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        weight,
+        italic: false,
+    }
+}
+
+/// How a label is set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelLook {
+    /// Its size in points.
+    pub size: f32,
+    /// Its color.
+    pub color: Color,
+    /// 400 regular, 600 semibold.
+    pub weight: u16,
+}
+
+impl LabelLook {
+    /// The chrome's ordinary text.
+    pub const PLAIN: Self = Self {
+        size: SIZE,
+        color: TEXT,
+        weight: 400,
+    };
+
+    /// The same, in `color`.
+    #[must_use]
+    pub const fn in_color(self, color: Color) -> Self {
+        Self { color, ..self }
+    }
+
+    /// The same, at `weight`.
+    #[must_use]
+    pub const fn at_weight(self, weight: u16) -> Self {
+        Self { weight, ..self }
+    }
+}
+
+/// The chrome's fonts.
+pub struct Ui {
+    /// The faces the chrome's labels are drawn from.
+    pub book: FontBook,
+}
+
+impl Ui {
+    /// The chrome, with no faces loaded yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            book: FontBook::new(),
+        }
+    }
+
+    fn shape(
+        &mut self,
+        text: &str,
+        look: LabelLook,
+    ) -> Vec<pinax::document::layout::pages::GlyphRun> {
+        let mut setter = Setter {
+            book: &mut self.book,
+            hyphenates: false,
+        };
+        let text_look = TextLook {
+            font: font(look.weight),
+            size: look.size,
+            color: look.color,
+            rise: 0.0,
+        };
+
+        setter.shape(text, &text_look)
+    }
+
+    /// How wide `text` is set in `look`.
+    pub fn width(&mut self, text: &str, look: LabelLook) -> f32 {
+        self.shape(text, look)
+            .iter()
+            .map(pinax::document::layout::pages::GlyphRun::width)
+            .sum()
+    }
+
+    /// `text` as it fits in `width`: whole when it fits, else cut short
+    /// with an ellipsis.
+    pub fn fit(&mut self, text: &str, look: LabelLook, width: f32) -> String {
+        let mut fitted = text.to_owned();
+        let mut characters: Vec<char> = text.chars().collect();
+        while !characters.is_empty() && self.width(&fitted, look) > width {
+            characters.pop();
+            let kept: String = characters.iter().collect();
+            fitted = format!("{}…", kept.trim_end());
+        }
+
+        fitted
+    }
+
+    /// `text` set in `look` with its baseline starting at `x`, `baseline`,
+    /// cut short to fit in `width`.
+    pub fn label(
+        &mut self,
+        text: &str,
+        look: LabelLook,
+        (x, baseline): (f32, f32),
+        width: f32,
+    ) -> Vec<Item> {
+        let fitted = self.fit(text, look, width);
+        let mut pen = x;
+
+        self.shape(&fitted, look)
+            .into_iter()
+            .map(|run| {
+                let origin = (pen, baseline);
+                pen += run.width();
+                Item::Text { origin, run }
+            })
+            .collect()
+    }
+}
+
+/// A rectangle of `color`.
+#[must_use]
+pub fn fill(origin: (f32, f32), size: (f32, f32), color: Color) -> Item {
+    Item::Fill {
+        origin,
+        size,
+        color,
+    }
+}
+
+/// Where a line of chrome text `height` tall puts its baseline, below its
+/// top, so the text sits in its middle.
+#[must_use]
+pub fn baseline_in(top: f32, height: f32, look: LabelLook) -> f32 {
+    // Cap height and descent of a sans are near 0.7 and 0.2 of its size;
+    // centering what lies between them centers what the eye sees.
+    top + 0.5 * height + 0.35 * look.size
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_too_long_is_cut_short_with_an_ellipsis() {
+        let mut ui = Ui::new();
+        let look = LabelLook::PLAIN;
+        let whole = ui.width("Non-Abelian Fibers and Wilson Loops", look);
+        assert!(whole > 0.0);
+        assert_eq!(ui.fit("Fibers", look, whole), "Fibers");
+        let cut = ui.fit("Non-Abelian Fibers and Wilson Loops", look, 0.5 * whole);
+        assert!(cut.ends_with('…'));
+        assert!(ui.width(&cut, look) <= 0.5 * whole);
+    }
+
+    #[test]
+    fn a_label_is_text_on_its_baseline() {
+        let mut ui = Ui::new();
+        let items = ui.label("Fibers", LabelLook::PLAIN, (10.0, 20.0), 500.0);
+        let first = items.first().expect("an item");
+        assert!(matches!(
+            first,
+            Item::Text {
+                origin: (10.0, 20.0),
+                ..
+            }
+        ));
+    }
+}

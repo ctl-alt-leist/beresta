@@ -1,0 +1,120 @@
+#!/bin/sh
+# Builds the app and installs it.
+#
+# On macOS it assembles pinax.app and installs it to /Applications, replacing
+# the contents of the copy there rather than the copy, so a Dock item that
+# points at it keeps working and opens the new build. A running copy is asked
+# to quit first (it saves on closing) and is reopened afterwards.
+#
+# On Linux it installs the program to ~/.local/bin with a desktop entry and
+# the icon, so it appears among the applications.
+#
+# Usage: tools/install-app.sh [--no-build]
+set -e
+cd "$(dirname "$0")/.."
+
+NAME="pinax"
+EXECUTABLE="pinax-app"
+BUILT="target/release/$EXECUTABLE"
+ICON_DIR="src/programs/app/icon"
+VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+
+if [ "$1" != "--no-build" ]; then
+    cargo build --release -p pinax-app
+fi
+if [ ! -x "$BUILT" ]; then
+    echo "install: no build at $BUILT; build first" >&2
+    exit 1
+fi
+
+install_macos() {
+    BUNDLE="target/release/bundle/$NAME.app"
+    TARGET="/Applications/$NAME.app"
+
+    rm -rf "$BUNDLE"
+    mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+    cp "$BUILT" "$BUNDLE/Contents/MacOS/$EXECUTABLE"
+    cp "$ICON_DIR/icon.icns" "$BUNDLE/Contents/Resources/$NAME.icns"
+    cat > "$BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>$NAME</string>
+    <key>CFBundleDisplayName</key>
+    <string>$NAME</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.pinax.app</string>
+    <key>CFBundleExecutable</key>
+    <string>$EXECUTABLE</string>
+    <key>CFBundleIconFile</key>
+    <string>$NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$VERSION</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+    # A bundle changed after linking must be signed again to run; a local
+    # build is signed for this machine alone.
+    codesign --force --sign - "$BUNDLE" > /dev/null 2>&1
+
+    WAS_RUNNING=0
+    if pgrep -xq "$EXECUTABLE"; then
+        WAS_RUNNING=1
+        osascript -e "tell application \"$NAME\" to quit" > /dev/null 2>&1 || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            pgrep -xq "$EXECUTABLE" || break
+            sleep 0.5
+        done
+        if pgrep -xq "$EXECUTABLE"; then
+            echo "install: $NAME is still running; quit it and run again" >&2
+            exit 1
+        fi
+    fi
+
+    # Replace the bundle's contents rather than the bundle, keeping its path.
+    mkdir -p "$TARGET"
+    rsync -a --delete "$BUNDLE/" "$TARGET/"
+    # Tell Finder and the Dock that the bundle, and its icon, changed.
+    touch "$TARGET"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET"
+    echo "installed $TARGET ($(git rev-parse --short HEAD)$(git diff --quiet || echo '+changes'))"
+
+    if [ "$WAS_RUNNING" = 1 ]; then
+        open "$TARGET"
+    fi
+}
+
+install_linux() {
+    DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+    mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/$NAME"
+    install -m 755 "$BUILT" "$HOME/.local/bin/$EXECUTABLE"
+    cp "$ICON_DIR/icon.png" "$DATA/$NAME/icon.png"
+    cat > "$DATA/applications/$NAME.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=$NAME
+Comment=Write and read a vault of notes
+Exec=$HOME/.local/bin/$EXECUTABLE %f
+Icon=$DATA/$NAME/icon.png
+Categories=Office;TextEditor;
+DESKTOP
+    echo "installed $HOME/.local/bin/$EXECUTABLE"
+}
+
+case "$(uname -s)" in
+    Darwin) install_macos ;;
+    Linux) install_linux ;;
+    *) echo "install: no installer for $(uname -s)" >&2; exit 1 ;;
+esac

@@ -106,6 +106,17 @@ impl Profile {
         })
     }
 
+    /// The defaults alone, as a note in no project is set.
+    #[must_use]
+    pub fn defaults() -> Self {
+        Self {
+            name: DEFAULT_PROFILE.to_owned(),
+            file: None,
+            sources: vec![ProfileSource::Defaults],
+            settings: PROFILE_TABLE.clone(),
+        }
+    }
+
     /// The setting at a dotted key path, such as `bibliography.references_file`.
     #[must_use]
     pub fn setting(&self, key_path: &str) -> Option<&Value> {
@@ -342,6 +353,17 @@ mod tests {
         }
 
         root
+    }
+
+    #[test]
+    fn the_defaults_are_what_a_project_without_a_profile_resolves_to() {
+        let root = project(&[]);
+        let resolved = Profile::resolve(root.path(), None, &mut Vec::new()).unwrap();
+        let defaults = Profile::defaults();
+        assert_eq!(defaults.name, resolved.name);
+        assert_eq!(defaults.file, None);
+        assert_eq!(defaults.settings, resolved.settings);
+        assert_eq!(defaults.sources.len(), resolved.sources.len());
     }
 
     fn resolve(root: &Path, name: Option<&str>) -> (Result<Profile, ProjectError>, Vec<Issue>) {

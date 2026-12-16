@@ -1,0 +1,676 @@
+//! The app in its window: what it shows, the events it takes, and what it
+//! remembers for the next launch.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use pinax::build::LaidOut;
+use pinax::document::layout::fonts::FontBook;
+use pinax::document::layout::pages::Item;
+use pinax::document::render::screen::{PAPER, Painter};
+use vello::Scene;
+use vello::kurbo::Affine;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Window, WindowId};
+
+use crate::gpu::Gpu;
+use crate::note::{self, Action, MARGIN};
+use crate::state::{self, Remembered};
+use crate::ui::{self, LabelLook, MUTED, Ui};
+use crate::view::{self, DESK, LINE, PageView};
+use crate::watch::{self, Watcher};
+use crate::workspace::Workspace;
+
+/// Files changed on disk, as the watcher hands them to the event loop.
+#[derive(Debug)]
+pub struct Changed(pub Vec<PathBuf>);
+
+/// The window's size on first opening, in points.
+pub const WINDOW: (f64, f64) = (1280.0, 860.0);
+
+/// The open-folder button on the welcome screen: its size.
+const BUTTON: (f32, f32) = (180.0, 32.0);
+
+/// What the window shows.
+pub enum Mode {
+    /// No vault yet: a way to open one.
+    Welcome(Box<Ui>),
+    /// A vault, its files, and a note.
+    Workspace(Box<Workspace>),
+    /// A document's pages.
+    Pages {
+        /// The fonts the pages use.
+        book: Box<FontBook>,
+        /// The page's size in points, as layout gives it.
+        page_size: (f32, f32),
+        /// The pages and where the window looks at them.
+        view: PageView,
+    },
+}
+
+/// The app before and after its window opens.
+pub struct App {
+    title: String,
+    /// What it shows.
+    pub mode: Mode,
+    /// The window's size in logical pixels.
+    pub window_size: (f64, f64),
+    painter: Painter,
+    /// The scene drawn, kept to be drawn into again.
+    pub scene: Scene,
+    modifiers: ModifiersState,
+    /// Where the pointer is, in logical pixels.
+    pointer: (f64, f64),
+    pointer_down: bool,
+    /// The system clipboard, opened on first use; none where the system
+    /// has none to give.
+    clipboard: Option<arboard::Clipboard>,
+    /// What is remembered, and where; none where there is nowhere to keep
+    /// it.
+    remembered: Remembered,
+    state_folder: Option<PathBuf>,
+    window: Option<(Arc<Window>, Gpu)>,
+    /// The way into the event loop for the watcher, once it runs.
+    proxy: Option<EventLoopProxy<Changed>>,
+    /// The vault being watched.
+    watcher: Option<Watcher>,
+    /// What stopped the app, if anything did.
+    pub failure: Option<String>,
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a window is a few thousand points across"
+)]
+fn points((x, y): (f64, f64)) -> (f32, f32) {
+    (x as f32, y as f32)
+}
+
+impl App {
+    /// The app showing `mode` in a window `window_size` big.
+    #[must_use]
+    pub fn with_mode(title: String, mode: Mode, window_size: (f64, f64)) -> Self {
+        let state_folder = state::folder();
+        let remembered = state_folder
+            .as_deref()
+            .map_or_else(Remembered::default, Remembered::load);
+
+        Self {
+            title,
+            mode,
+            window_size,
+            painter: Painter::new(),
+            scene: Scene::new(),
+            modifiers: ModifiersState::default(),
+            pointer: (0.0, 0.0),
+            pointer_down: false,
+            clipboard: None,
+            remembered,
+            state_folder,
+            window: None,
+            proxy: None,
+            watcher: None,
+            failure: None,
+        }
+    }
+
+    /// Gives the app its way into the event loop, and starts watching the
+    /// vault open.
+    pub fn set_proxy(&mut self, proxy: EventLoopProxy<Changed>) {
+        self.proxy = Some(proxy);
+        self.watch();
+    }
+
+    /// Watches the open vault, in place of any watched before. A vault
+    /// that cannot be watched is still edited; changes made elsewhere then
+    /// show only when a file is opened again.
+    fn watch(&mut self) {
+        self.watcher = None;
+        if let (Mode::Workspace(workspace), Some(proxy)) = (&self.mode, &self.proxy) {
+            let proxy = proxy.clone();
+            self.watcher = watch::watch(&workspace.vault.root, move |paths| {
+                // The loop is gone only when the app is closing.
+                drop(proxy.send_event(Changed(paths)));
+            })
+            .ok();
+        }
+    }
+
+    /// The app as a launch with nothing named opens it: on the vault last
+    /// open, with its last note, or else on the welcome screen.
+    #[must_use]
+    pub fn launch() -> Self {
+        let mut app = Self::with_mode(
+            "pinax".to_owned(),
+            Mode::Welcome(Box::new(Ui::new())),
+            WINDOW,
+        );
+        let vault = app.remembered.vault.clone().filter(|vault| vault.is_dir());
+        if let Some(vault) = vault {
+            app.open_vault(&vault, None);
+        }
+
+        app
+    }
+
+    /// The app with nothing remembered and nothing to remember into, as
+    /// for a snapshot, which must not change what the next launch opens.
+    pub fn forget_state(&mut self) {
+        self.state_folder = None;
+        self.remembered = Remembered::default();
+    }
+
+    /// The vault the next launch would open.
+    #[must_use]
+    pub fn remembered_vault(&self) -> Option<PathBuf> {
+        self.remembered.vault.clone()
+    }
+
+    /// The app showing a document's pages.
+    #[must_use]
+    pub fn pages(laid_out: LaidOut) -> Self {
+        let size = laid_out.style.page.size;
+        let page_size = (f64::from(size.0), f64::from(size.1));
+        let window = (page_size.0 + 2.0 * view::GAP, 900.0);
+        let mode = Mode::Pages {
+            book: Box::new(laid_out.book),
+            page_size: size,
+            view: PageView::new(laid_out.pages, page_size, window),
+        };
+
+        Self::with_mode(laid_out.title, mode, window)
+    }
+
+    /// Opens the vault at `root`, and in it `note` or else the note last
+    /// open there.
+    pub fn open_vault(&mut self, root: &Path, note: Option<&Path>) {
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            workspace.save();
+        }
+        let mut workspace = Workspace::new(root, points(self.window_size));
+        let note = note
+            .map(Path::to_owned)
+            .or_else(|| self.remembered.note_in(root));
+        if let Some(note) = note {
+            workspace.open(&note);
+        }
+        self.mode = Mode::Workspace(Box::new(workspace));
+        self.remember();
+        self.update_title();
+        self.watch();
+    }
+
+    /// Asks for a folder and opens it as the vault.
+    fn choose_vault(&mut self) {
+        let start = match &self.mode {
+            Mode::Workspace(workspace) => Some(workspace.vault.root.clone()),
+            _ => std::env::var_os("HOME").map(PathBuf::from),
+        };
+        let mut dialog = rfd::FileDialog::new().set_title("Open a Vault");
+        if let Some(start) = start {
+            dialog = dialog.set_directory(start);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            self.open_vault(&folder, None);
+        }
+    }
+
+    /// Keeps the vault and its note for the next launch.
+    fn remember(&mut self) {
+        if let Mode::Workspace(workspace) = &self.mode {
+            let root = workspace.vault.root.clone();
+            if let Some(note) = workspace.note_path() {
+                self.remembered.notes.insert(root.clone(), note);
+            }
+            self.remembered.vault = Some(root);
+            if let Some(folder) = &self.state_folder {
+                self.remembered.save(folder);
+            }
+        }
+    }
+
+    fn update_title(&mut self) {
+        self.title = match &self.mode {
+            Mode::Workspace(workspace) => workspace.title(),
+            Mode::Welcome(_) => "pinax".to_owned(),
+            Mode::Pages { .. } => self.title.clone(),
+        };
+        if let Some((window, _)) = &self.window {
+            window.set_title(&self.title);
+        }
+    }
+
+    /// Builds the scene of what is in view, in physical pixels.
+    pub fn compose(&mut self, scale: f64) {
+        self.scene.reset();
+        let window = Affine::scale(scale);
+        match &mut self.mode {
+            Mode::Welcome(ui) => {
+                for item in &welcome_items(self.window_size, ui) {
+                    self.painter
+                        .draw_item(&mut self.scene, item, &ui.book, window);
+                }
+            }
+            Mode::Workspace(workspace) => {
+                if let Some(pane) = &workspace.note {
+                    let sheet_left = f64::from(workspace.sheet_left());
+                    let paper = ui::fill(
+                        (0.0, 0.0),
+                        points((
+                            f64::from(pane.view.width + 2.0 * MARGIN),
+                            pane.column_height().max(self.window_size.1),
+                        )),
+                        PAPER,
+                    );
+                    let sheet = window * Affine::translate((sheet_left, -pane.scroll));
+                    self.painter
+                        .draw_item(&mut self.scene, &paper, &pane.book, sheet);
+                    let margin = f64::from(MARGIN);
+                    let text = sheet * Affine::translate((margin, margin));
+                    for item in pane.items() {
+                        self.painter
+                            .draw_item(&mut self.scene, &item, &pane.book, text);
+                    }
+                }
+                // The chrome is drawn over the page, which may run under it
+                // in a narrow window.
+                for item in &workspace.chrome_items() {
+                    self.painter
+                        .draw_item(&mut self.scene, item, &workspace.ui.book, window);
+                }
+            }
+            Mode::Pages {
+                book,
+                page_size,
+                view,
+            } => {
+                for n in view.visible() {
+                    let origin = view.page_origin(n);
+                    let transform = window * Affine::translate(origin) * Affine::scale(view.zoom);
+                    self.painter.draw_page(
+                        &mut self.scene,
+                        &view.pages[n],
+                        *page_size,
+                        book,
+                        transform,
+                    );
+                }
+            }
+        }
+    }
+
+    fn redraw(&mut self) {
+        let scale = self.scale();
+        self.compose(scale);
+        if let Some((_, gpu)) = self.window.as_mut()
+            && let Err(error) = gpu.draw(&self.scene, DESK)
+        {
+            self.failure = Some(error.to_string());
+        }
+    }
+
+    fn scale(&self) -> f64 {
+        self.window
+            .as_ref()
+            .map_or(1.0, |(window, _)| window.scale_factor())
+    }
+
+    fn request_redraw(&self) {
+        if let Some((window, _)) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn resize(&mut self, size: (f64, f64)) {
+        self.window_size = size;
+        match &mut self.mode {
+            Mode::Pages { view, .. } => view.resize(size),
+            Mode::Workspace(workspace) => workspace.resize(points(size)),
+            Mode::Welcome(_) => {}
+        }
+    }
+
+    /// What a key does; false when it does nothing.
+    fn key(&mut self, event: &KeyEvent) -> bool {
+        let modifiers = self.modifiers;
+        let command = modifiers.super_key() || modifiers.control_key();
+        let is_open_key = command
+            && matches!(&event.logical_key, Key::Character(text) if text.eq_ignore_ascii_case("o"));
+        let handled = match &mut self.mode {
+            Mode::Pages { view, .. } => page_key(view, &event.logical_key, modifiers),
+            Mode::Welcome(_) => {
+                let is_enter = event.logical_key == Key::Named(NamedKey::Enter);
+                if is_open_key || is_enter {
+                    self.choose_vault();
+                }
+                is_open_key || is_enter
+            }
+            Mode::Workspace(workspace) => {
+                let is_sidebar_key =
+                    command && matches!(&event.logical_key, Key::Character(text) if text == "\\");
+                let is_quick_open_key = command
+                    && !modifiers.shift_key()
+                    && matches!(&event.logical_key, Key::Character(text) if text == "o" || text == "p");
+                if workspace.quick_open.is_some() {
+                    quick_open_key(workspace, event);
+                    true
+                } else if is_open_key && modifiers.shift_key() {
+                    self.choose_vault();
+                    true
+                } else if is_quick_open_key {
+                    workspace.show_quick_open();
+                    true
+                } else if is_sidebar_key {
+                    workspace.toggle_sidebar();
+                    true
+                } else {
+                    let height = f64::from(workspace.desk_height());
+                    let clipboard = &mut self.clipboard;
+                    workspace.note.as_mut().is_some_and(|pane| {
+                        let handled = note_key(pane, event, modifiers, clipboard);
+                        pane.reveal_cursor(height);
+                        handled
+                    })
+                }
+            }
+        };
+        self.update_title();
+
+        handled
+    }
+
+    fn press(&mut self) {
+        let extend = self.modifiers.shift_key();
+        let pointer = points(self.pointer);
+        let on_button = is_on_button(self.window_size, pointer);
+        match &mut self.mode {
+            Mode::Workspace(workspace) => {
+                let before = workspace.note_path();
+                workspace.press(pointer, extend);
+                if workspace.note_path() != before {
+                    self.remember();
+                    self.update_title();
+                }
+            }
+            Mode::Welcome(_) if on_button => self.choose_vault(),
+            _ => {}
+        }
+    }
+}
+
+/// The welcome screen's button, in a window `window_size` big: its
+/// top-left corner.
+fn button_origin(window_size: (f64, f64)) -> (f32, f32) {
+    let (width, height) = points(window_size);
+
+    (0.5 * (width - BUTTON.0), 0.5 * height)
+}
+
+/// Whether `point` is on the welcome screen's button.
+fn is_on_button(window_size: (f64, f64), point: (f32, f32)) -> bool {
+    let (left, top) = button_origin(window_size);
+
+    point.0 >= left && point.0 <= left + BUTTON.0 && point.1 >= top && point.1 <= top + BUTTON.1
+}
+
+/// The welcome screen: the name, a button to open a folder, and a hint.
+fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
+    let (width, height) = points(window_size);
+    let title = LabelLook {
+        size: 28.0,
+        ..LabelLook::PLAIN.at_weight(600)
+    };
+    let title_width = ui.width("pinax", title);
+    let (left, top) = button_origin(window_size);
+    let button = LabelLook::PLAIN.at_weight(500);
+    let label = "Open a Folder…";
+    let label_width = ui.width(label, button);
+    let hint = LabelLook::PLAIN.in_color(MUTED);
+    let hint_text = "Choose the folder that holds your notes. ⌘O";
+    let hint_width = ui.width(hint_text, hint);
+    let mut items = ui.label(
+        "pinax",
+        title,
+        (0.5 * (width - title_width), 0.5 * height - 28.0),
+        width,
+    );
+    items.push(ui::fill((left, top), BUTTON, ui::BORDER));
+    items.push(ui::fill(
+        (left + 1.0, top + 1.0),
+        (BUTTON.0 - 2.0, BUTTON.1 - 2.0),
+        PAPER,
+    ));
+    items.extend(ui.label(
+        label,
+        button,
+        (
+            0.5 * (width - label_width),
+            ui::baseline_in(top, BUTTON.1, button),
+        ),
+        BUTTON.0,
+    ));
+    items.extend(ui.label(
+        hint_text,
+        hint,
+        (0.5 * (width - hint_width), top + BUTTON.1 + 28.0),
+        width,
+    ));
+
+    items
+}
+
+/// What a key does with the quick open panel up: it types into its field,
+/// moves the choice, opens the note chosen, or closes the panel.
+fn quick_open_key(workspace: &mut Workspace, event: &KeyEvent) {
+    let printable = event
+        .text
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+    match (&event.logical_key, workspace.quick_open.as_mut()) {
+        (Key::Named(NamedKey::Escape), _) => workspace.quick_open = None,
+        (Key::Named(NamedKey::Enter), Some(panel)) => {
+            let selected = panel.selected;
+            workspace.choose_quick_open(selected);
+        }
+        (Key::Named(NamedKey::ArrowDown), Some(panel)) => panel.step(1),
+        (Key::Named(NamedKey::ArrowUp), Some(panel)) => panel.step(-1),
+        (Key::Named(NamedKey::Backspace), Some(panel)) => panel.backspace(),
+        (_, Some(panel)) => {
+            if let Some(text) = printable {
+                panel.type_text(text);
+            }
+        }
+        (_, None) => {}
+    }
+}
+
+/// What a key does to a note, reaching the clipboard for copy, cut, and
+/// paste; false when it does nothing.
+fn note_key(
+    pane: &mut note::NotePane,
+    event: &KeyEvent,
+    modifiers: ModifiersState,
+    clipboard: &mut Option<arboard::Clipboard>,
+) -> bool {
+    let now = Instant::now();
+    let action = note::action(&event.logical_key, event.text.as_deref(), modifiers);
+    if clipboard.is_none() {
+        *clipboard = arboard::Clipboard::new().ok();
+    }
+
+    match (action, clipboard.as_mut()) {
+        (Action::Copy, Some(clipboard)) => clipboard.set_text(pane.editor.copy()).is_ok(),
+        (Action::Cut, Some(clipboard)) => clipboard.set_text(pane.cut(now)).is_ok(),
+        (Action::Paste, Some(clipboard)) => {
+            let pasted = clipboard.get_text().ok();
+            if let Some(text) = &pasted {
+                pane.paste(text, now);
+            }
+            pasted.is_some()
+        }
+        (action, _) => pane.key(action, now),
+    }
+}
+
+/// What a key does in the paged view; false when it does nothing.
+fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
+    let command = modifiers.super_key() || modifiers.control_key();
+    let page = view.window.1 / view.zoom - 2.0 * LINE;
+    let mut handled = true;
+    match (key, command) {
+        (Key::Character(text), true) if text == "=" || text == "+" => view.zoom_step(true),
+        (Key::Character(text), true) if text == "-" => view.zoom_step(false),
+        (Key::Named(NamedKey::ArrowDown), false) => view.scroll_by(LINE),
+        (Key::Named(NamedKey::ArrowUp), false) => view.scroll_by(-LINE),
+        (Key::Named(NamedKey::PageDown | NamedKey::Space), false) => view.scroll_by(page),
+        (Key::Named(NamedKey::PageUp), false) => view.scroll_by(-page),
+        (Key::Named(NamedKey::Home), _) => view.scroll = 0.0,
+        (Key::Named(NamedKey::End), _) => view.scroll = view.max_scroll(),
+        _ => handled = false,
+    }
+
+    handled
+}
+
+impl ApplicationHandler<Changed> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_none() {
+            let attributes = Window::default_attributes()
+                .with_title(&self.title)
+                .with_window_icon(crate::window_icon())
+                .with_min_inner_size(LogicalSize::new(640.0, 480.0))
+                .with_inner_size(LogicalSize::new(self.window_size.0, self.window_size.1));
+            let opened = event_loop
+                .create_window(attributes)
+                .map_err(|error| error.to_string())
+                .and_then(|window| {
+                    let window = Arc::new(window);
+                    Gpu::new(Arc::clone(&window))
+                        .map(|gpu| (window, gpu))
+                        .map_err(|error| error.to_string())
+                });
+            match opened {
+                Ok((window, gpu)) => {
+                    let size = window.inner_size().to_logical(window.scale_factor());
+                    self.resize((size.width, size.height));
+                    window.request_redraw();
+                    self.window = Some((window, gpu));
+                }
+                Err(error) => {
+                    self.failure = Some(error);
+                    event_loop.exit();
+                }
+            }
+        }
+    }
+
+    /// Files changed on disk.
+    fn user_event(&mut self, _: &ActiveEventLoop, changed: Changed) {
+        if let Mode::Workspace(workspace) = &mut self.mode
+            && workspace.take_in(&changed.0)
+        {
+            self.update_title();
+            self.request_redraw();
+        }
+    }
+
+    /// Between batches of events: a note is saved once the writer has
+    /// paused, and the loop sleeps until the next save is due.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let mut flow = ControlFlow::Wait;
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            if workspace.save_if_due(Instant::now()) {
+                self.update_title();
+            }
+            if let Mode::Workspace(workspace) = &self.mode
+                && let Some(due) = workspace.note.as_ref().and_then(|pane| pane.save_due)
+            {
+                flow = ControlFlow::WaitUntil(due);
+            }
+        }
+        event_loop.set_control_flow(flow);
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.save();
+                }
+                event_loop.exit();
+            }
+            WindowEvent::Resized(size) => {
+                if let Some((window, gpu)) = self.window.as_mut() {
+                    gpu.resize(size.width, size.height);
+                    let logical = size.to_logical(window.scale_factor());
+                    self.resize((logical.width, logical.height));
+                }
+                self.request_redraw();
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::CursorLeft { .. } => {
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.sidebar.hover(&workspace.vault, None)
+                {
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let amount = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => -f64::from(lines) * LINE,
+                    MouseScrollDelta::PixelDelta(position) => -position.y / self.scale(),
+                };
+                match &mut self.mode {
+                    Mode::Pages { view, .. } => view.scroll_by(amount / view.zoom),
+                    Mode::Workspace(workspace) => {
+                        workspace.wheel(points(self.pointer), points((amount, 0.0)).0);
+                    }
+                    Mode::Welcome(_) => {}
+                }
+                self.request_redraw();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self.scale();
+                self.pointer = (position.x / scale, position.y / scale);
+                let pointer = points(self.pointer);
+                let pointer_down = self.pointer_down;
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    let dragged = pointer_down && workspace.drag(pointer);
+                    if workspace.hover(pointer) || dragged {
+                        self.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.pointer_down = state == ElementState::Pressed;
+                if self.pointer_down {
+                    self.press();
+                } else if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.release();
+                }
+                self.request_redraw();
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed && self.key(&event) {
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+                if self.failure.is_some() {
+                    event_loop.exit();
+                }
+            }
+            _ => {}
+        }
+    }
+}

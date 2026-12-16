@@ -1,0 +1,298 @@
+//! The sidebar: the vault's name above every file in it, folders opening and
+//! closing on a click, the open file's row marked.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use pinax::document::layout::pages::Item;
+
+use crate::ui::{self, ACTIVE, BORDER, CHROME, HOVER, LabelLook, MUTED, Ui};
+use crate::vault::{Node, Vault};
+
+/// The sidebar's width, in points.
+pub const WIDTH: f32 = 270.0;
+/// The height of the header holding the vault's name.
+pub const HEADER: f32 = 38.0;
+/// The height of a row.
+pub const ROW: f32 = 24.0;
+/// How far each level of folders is indented.
+pub const INDENT: f32 = 14.0;
+/// The room before a row's label: the chevron's for a folder, and the same
+/// for a file so their names line up.
+const LEAD: f32 = 22.0;
+/// The space around the rows.
+const PAD: f32 = 6.0;
+
+/// A row of the tree as shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row<'a> {
+    /// The file or folder.
+    pub node: &'a Node,
+    /// How deep it is.
+    pub depth: usize,
+    /// For a folder, whether it is open.
+    pub is_open: bool,
+}
+
+/// The sidebar's state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sidebar {
+    /// The folders open.
+    pub expanded: HashSet<PathBuf>,
+    /// The file open in the window.
+    pub active: Option<PathBuf>,
+    /// How far down the rows are scrolled.
+    pub scroll: f32,
+    /// Whether it is hidden.
+    pub is_hidden: bool,
+    /// The row the pointer is over, by its place in the rows.
+    pub hovered: Option<usize>,
+}
+
+impl Sidebar {
+    /// How wide it is as shown.
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        if self.is_hidden { 0.0 } else { WIDTH }
+    }
+
+    /// The rows shown: every node whose folders are all open.
+    #[must_use]
+    pub fn rows<'a>(&self, vault: &'a Vault) -> Vec<Row<'a>> {
+        let mut rows = Vec::new();
+        self.collect(&vault.nodes, 0, &mut rows);
+
+        rows
+    }
+
+    fn collect<'a>(&self, nodes: &'a [Node], depth: usize, rows: &mut Vec<Row<'a>>) {
+        for node in nodes {
+            let is_open = node.is_dir && self.expanded.contains(&node.path);
+            rows.push(Row {
+                node,
+                depth,
+                is_open,
+            });
+            if is_open {
+                self.collect(&node.children, depth + 1, rows);
+            }
+        }
+    }
+
+    /// Marks `path` as the open file and opens the folders down to it.
+    pub fn set_active(&mut self, root: &Path, path: Option<&Path>) {
+        self.active = path.map(Path::to_owned);
+        let folders = path
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .skip(1)
+            .take_while(|folder| folder.starts_with(root) && *folder != root);
+        self.expanded.extend(folders.map(Path::to_owned));
+    }
+
+    /// The place among the rows of the row a point `y` below the window's
+    /// top falls on.
+    #[must_use]
+    pub fn index_at(&self, vault: &Vault, y: f32) -> Option<usize> {
+        let inside = y - (HEADER + PAD) + self.scroll;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a row's index is small and the point is below the header"
+        )]
+        let index = (y >= HEADER && inside >= 0.0).then(|| (inside / ROW).floor() as usize);
+
+        index.filter(|index| *index < self.rows(vault).len())
+    }
+
+    /// The row a point `y` below the window's top falls on.
+    #[must_use]
+    pub fn row_at<'a>(&self, vault: &'a Vault, y: f32) -> Option<Row<'a>> {
+        self.index_at(vault, y)
+            .and_then(|index| self.rows(vault).into_iter().nth(index))
+    }
+
+    /// The pointer is over `y`, or out of the sidebar; true when the row it
+    /// is over changed.
+    pub fn hover(&mut self, vault: &Vault, y: Option<f32>) -> bool {
+        let hovered = y.and_then(|y| self.index_at(vault, y));
+        let changed = hovered != self.hovered;
+        self.hovered = hovered;
+
+        changed
+    }
+
+    /// A click at `y`: a folder opens or closes, and a file is given back to
+    /// be opened.
+    pub fn click(&mut self, vault: &Vault, y: f32) -> Option<PathBuf> {
+        let row = self
+            .row_at(vault, y)
+            .map(|row| (row.node.path.clone(), row.node.is_dir));
+
+        match row {
+            Some((path, true)) => {
+                if !self.expanded.remove(&path) {
+                    self.expanded.insert(path);
+                }
+                None
+            }
+            Some((path, false)) => Some(path),
+            None => None,
+        }
+    }
+
+    /// Scrolls by `amount`, within what the rows need in a window `height`
+    /// tall.
+    pub fn scroll_by(&mut self, vault: &Vault, amount: f32, height: f32) {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "a vault holds far fewer rows than a float counts exactly"
+        )]
+        let rows = self.rows(vault).len() as f32;
+        let most = (HEADER + 2.0 * PAD + rows * ROW - height).max(0.0);
+        self.scroll = (self.scroll + amount).clamp(0.0, most);
+    }
+
+    /// What is drawn, for a window `height` tall.
+    pub fn items(&self, ui: &mut Ui, vault: &Vault, height: f32) -> Vec<Item> {
+        let mut items = vec![
+            ui::fill((0.0, 0.0), (WIDTH, height), CHROME),
+            ui::fill((WIDTH - 1.0, 0.0), (1.0, height), BORDER),
+        ];
+        let rows = self.rows(vault);
+        let first = HEADER + PAD - self.scroll;
+        for (n, row) in rows.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss, reason = "rows are few")]
+            let top = first + n as f32 * ROW;
+            if top + ROW > HEADER && top < height {
+                items.extend(self.row_items(ui, row, top, self.hovered == Some(n)));
+            }
+        }
+        // The header is drawn over rows scrolled under it.
+        let header_look = LabelLook::PLAIN.at_weight(600);
+        items.push(ui::fill((0.0, 0.0), (WIDTH - 1.0, HEADER), CHROME));
+        items.push(ui::fill((0.0, HEADER - 1.0), (WIDTH - 1.0, 1.0), BORDER));
+        items.extend(ui.label(
+            &vault.name(),
+            header_look,
+            (14.0, ui::baseline_in(0.0, HEADER, header_look)),
+            WIDTH - 28.0,
+        ));
+
+        items
+    }
+
+    fn row_items(&self, ui: &mut Ui, row: &Row, top: f32, is_hovered: bool) -> Vec<Item> {
+        let node = row.node;
+        let is_active = self.active.as_deref() == Some(node.path.as_path());
+        let is_auxiliary = node.name.starts_with('_') || node.name.starts_with('+');
+        let look = LabelLook::PLAIN
+            .in_color(if is_auxiliary { MUTED } else { ui::TEXT })
+            .at_weight(if is_active { 500 } else { 400 });
+        #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
+        let left = PAD + 8.0 + row.depth as f32 * INDENT;
+        let baseline = ui::baseline_in(top, ROW, look);
+        let mut items = Vec::new();
+        if is_active || is_hovered {
+            let color = if is_active { ACTIVE } else { HOVER };
+            items.push(ui::fill((PAD, top), (WIDTH - 2.0 * PAD, ROW), color));
+        }
+        if node.is_dir {
+            let chevron = if row.is_open { "▾" } else { "▸" };
+            items.extend(ui.label(chevron, look.in_color(MUTED), (left, baseline), LEAD));
+        }
+        let label_left = left + LEAD;
+        items.extend(ui.label(
+            node.shown_name(),
+            look,
+            (label_left, baseline),
+            WIDTH - PAD - 8.0 - label_left,
+        ));
+
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::tests::vault_of;
+
+    fn names(sidebar: &Sidebar, vault: &Vault) -> Vec<String> {
+        sidebar
+            .rows(vault)
+            .iter()
+            .map(|row| format!("{}{}", "  ".repeat(row.depth), row.node.shown_name()))
+            .collect()
+    }
+
+    /// The `y` of the middle of row `n`.
+    fn row_y(n: u16) -> f32 {
+        HEADER + PAD + (f32::from(n) + 0.5) * ROW
+    }
+
+    #[test]
+    fn a_click_on_a_folder_opens_it_and_again_closes_it() {
+        let root = vault_of(&["Part/One.md", "Part/Two.md", "Loose.md"]);
+        let vault = Vault::read(root.path());
+        let mut sidebar = Sidebar::default();
+        assert_eq!(names(&sidebar, &vault), ["Part", "Loose"]);
+        assert_eq!(sidebar.click(&vault, row_y(0)), None);
+        assert_eq!(names(&sidebar, &vault), ["Part", "  One", "  Two", "Loose"]);
+        assert_eq!(
+            sidebar.click(&vault, row_y(2)),
+            Some(root.path().join("Part/Two.md"))
+        );
+        sidebar.click(&vault, row_y(0));
+        assert_eq!(names(&sidebar, &vault), ["Part", "Loose"]);
+        assert_eq!(sidebar.click(&vault, HEADER - 1.0), None);
+        assert_eq!(sidebar.click(&vault, row_y(9)), None);
+    }
+
+    #[test]
+    fn the_row_under_the_pointer_is_marked_until_it_leaves() {
+        let root = vault_of(&["One.md", "Two.md"]);
+        let vault = Vault::read(root.path());
+        let mut sidebar = Sidebar::default();
+        assert!(sidebar.hover(&vault, Some(row_y(1))));
+        assert_eq!(sidebar.hovered, Some(1));
+        assert!(!sidebar.hover(&vault, Some(row_y(1) + 1.0)));
+        assert!(sidebar.hover(&vault, Some(HEADER - 1.0)));
+        assert_eq!(sidebar.hovered, None);
+        sidebar.hover(&vault, Some(row_y(0)));
+        assert!(sidebar.hover(&vault, None));
+        assert_eq!(sidebar.hovered, None);
+    }
+
+    #[test]
+    fn opening_a_file_opens_the_folders_down_to_it() {
+        let root = vault_of(&["A/B/Deep.md", "A/Other.md"]);
+        let vault = Vault::read(root.path());
+        let mut sidebar = Sidebar::default();
+        let deep = root.path().join("A/B/Deep.md");
+        sidebar.set_active(root.path(), Some(&deep));
+        assert_eq!(names(&sidebar, &vault), ["A", "  B", "    Deep", "  Other"]);
+        assert!(!sidebar.expanded.contains(root.path()));
+        assert_eq!(sidebar.active, Some(deep));
+    }
+
+    #[test]
+    fn scrolling_stops_where_the_rows_end() {
+        let files: Vec<String> = (1..=40).map(|n| format!("{n}. Note.md")).collect();
+        let names: Vec<&str> = files.iter().map(String::as_str).collect();
+        let root = vault_of(&names);
+        let vault = Vault::read(root.path());
+        let mut sidebar = Sidebar::default();
+        sidebar.scroll_by(&vault, 10_000.0, 400.0);
+        let most = HEADER + 2.0 * PAD + 40.0 * ROW - 400.0;
+        assert!((sidebar.scroll - most).abs() < 1e-3);
+        assert_eq!(
+            sidebar
+                .row_at(&vault, 400.0 - 2.0 * PAD - 1.0)
+                .map(|row| row.node.shown_name().to_owned()),
+            Some("40. Note".to_owned())
+        );
+        sidebar.scroll_by(&vault, -20_000.0, 400.0);
+        assert!(sidebar.scroll.abs() < 1e-3);
+    }
+}
