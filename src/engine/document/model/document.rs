@@ -65,14 +65,7 @@ impl Document {
             });
         }
 
-        let mut references = BTreeMap::new();
-        for document_note in &notes {
-            for (key, text) in &document_note.numbers.references {
-                references
-                    .entry(key.clone())
-                    .or_insert_with(|| text.clone());
-            }
-        }
+        let references = gather_references(&notes);
         let mut document = Self {
             notes,
             references,
@@ -82,6 +75,40 @@ impl Document {
         document.issues = document.check_citations(project);
 
         Ok(document)
+    }
+
+    /// The place of the note at `relative`, within the project, among the
+    /// document's notes.
+    #[must_use]
+    pub fn index_of(&self, relative: &std::path::Path) -> Option<usize> {
+        self.notes
+            .iter()
+            .position(|note| note.place.relative == relative)
+    }
+
+    /// Reads the note in place `index` from `source`, as while it is being
+    /// edited: that note and every note after it are numbered again, the
+    /// others' models kept as they were, and the references gathered again.
+    /// The citation issues are left as they were found.
+    pub fn take_source(&mut self, index: usize, source: &str) {
+        if let Some(document_note) = self.notes.get_mut(index) {
+            source.clone_into(&mut document_note.source);
+            document_note.note = read_note(source);
+        }
+        let mut counts = index
+            .checked_sub(1)
+            .and_then(|before| self.notes.get(before))
+            .map_or_else(Counts::default, |before| before.numbers.end);
+        for document_note in self.notes.iter_mut().skip(index) {
+            document_note.numbers = number_note(
+                &document_note.note,
+                &self.numbering,
+                &document_note.place,
+                counts,
+            );
+            counts = document_note.numbers.end;
+        }
+        self.references = gather_references(&self.notes);
     }
 
     /// What a reference into the document prints, if anything has its name.
@@ -155,6 +182,21 @@ fn cited_keys(note: &Note) -> Vec<(Span, String)> {
     keys
 }
 
+/// What each reference key prints, from every note; the first note to name
+/// a key keeps it.
+fn gather_references(notes: &[DocumentNote]) -> BTreeMap<String, String> {
+    let mut references = BTreeMap::new();
+    for document_note in notes {
+        for (key, text) in &document_note.numbers.references {
+            references
+                .entry(key.clone())
+                .or_insert_with(|| text.clone());
+        }
+    }
+
+    references
+}
+
 fn block_inlines(block: &Block) -> Vec<&Inline> {
     use crate::document::model::BlockKind;
 
@@ -187,5 +229,58 @@ fn collect_cited(inline: &Inline, keys: &mut Vec<(Span, String)>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A project holding `notes`, each a name and its text, numbered by
+    /// the default profile.
+    fn project(notes: &[(&str, &str)]) -> (tempfile::TempDir, Project) {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[equations]\nnumbered = true\n",
+        )
+        .expect("the profile is written");
+        for (name, text) in notes {
+            std::fs::write(root.path().join(name), text).expect("the note is written");
+        }
+        let project = Project::open(root.path(), None).expect("the project opens");
+
+        (root, project)
+    }
+
+    const EQUATION: &str = "$$\nx = 1\n$$\n";
+
+    #[test]
+    fn a_note_read_from_its_edited_source_numbers_the_notes_after_it_again() {
+        let (_root, project) = project(&[
+            ("1. One.md", EQUATION),
+            ("2. Two.md", "$$\ny = 2\n$$\n{#later}\n"),
+        ]);
+        let mut document = Document::read(&project).expect("it reads");
+        let before = document.reference_text("eq:later").map(str::to_owned);
+        let index = document
+            .index_of(std::path::Path::new("1. One.md"))
+            .expect("the note");
+        assert_eq!(index, 0);
+        document.take_source(index, &format!("{EQUATION}\n{EQUATION}"));
+        let after = document.reference_text("eq:later").map(str::to_owned);
+        assert!(before.is_some() && after.is_some());
+        assert_ne!(before, after);
+        assert_eq!(document.notes[0].source, format!("{EQUATION}\n{EQUATION}"));
+        let fresh = {
+            std::fs::write(
+                project.root.join("1. One.md"),
+                format!("{EQUATION}\n{EQUATION}"),
+            )
+            .expect("written");
+            Document::read(&project).expect("it reads")
+        };
+        assert_eq!(document.references, fresh.references);
     }
 }

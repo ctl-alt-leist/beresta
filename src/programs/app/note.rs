@@ -2,14 +2,15 @@
 //! window looks at it. Keys and clicks go to the editor; every change lays
 //! the note out again and saves it shortly after.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
-use pinax::editor::view::NoteView;
+use pinax::document::model::Document;
+use pinax::editor::view::{NoteView, Setting};
 use pinax::editor::{Command, Editor, Unit};
 use pinax::project::Project;
 use pinax::project::profile::Profile;
@@ -100,14 +101,39 @@ fn named_key(key: NamedKey) -> Option<&'static str> {
     }
 }
 
-/// The style a note at `path` is set in, and the name of the profile it
-/// comes from: its project's, or the defaults for a note in no project or
-/// one whose profile cannot be read.
-fn style_for(path: &std::path::Path) -> (Style, String) {
-    let profile =
-        Project::open(path, None).map_or_else(|_| Profile::defaults(), |project| project.profile);
+/// What a note is set among: its project, the project read as one
+/// document, and the note's place in it.
+pub struct Among {
+    /// The project.
+    pub project: Project,
+    /// The project read as one document, the open note as it is edited.
+    pub document: Document,
+    /// The note's place among the document's notes.
+    pub index: usize,
+}
 
-    (Style::from_profile(&profile).0, profile.name)
+/// The style a note at `path` is set in, the name of the profile it comes
+/// from, and what it is set among: its project's, or the defaults alone for
+/// a note in no project or one whose profile cannot be read.
+fn style_for(path: &Path) -> (Style, String, Option<Among>) {
+    let project = Project::open(path, None).ok();
+    let defaults = Profile::defaults();
+    let profile = project
+        .as_ref()
+        .map_or(&defaults, |project| &project.profile);
+    let (style, name) = (Style::from_profile(profile).0, profile.name.clone());
+    let among = project.and_then(|project| {
+        let document = Document::read(&project).ok()?;
+        let relative = path.strip_prefix(&project.root).ok()?;
+        let index = document.index_of(relative)?;
+        Some(Among {
+            project,
+            document,
+            index,
+        })
+    });
+
+    (style, name, among)
 }
 
 /// A note being edited.
@@ -120,6 +146,8 @@ pub struct NotePane {
     pub style: Style,
     /// The name of the profile the style comes from.
     pub profile: String,
+    /// What it is set among, when it is a note of a project.
+    pub among: Option<Among>,
     /// Its fonts.
     pub book: FontBook,
     /// It laid out.
@@ -145,25 +173,26 @@ impl NotePane {
     /// When the note cannot be read.
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let (style, profile) = style_for(&path);
-        let mut book = FontBook::new();
+        let (style, profile, among) = style_for(&path);
         let editor = Editor::new(&text);
-        let view = editor.lay_out(&style, &mut book);
         let saved = text;
-
-        Ok(Self {
+        let mut pane = Self {
             path,
             editor,
             style,
             profile,
-            book,
-            view,
+            among,
+            book: FontBook::new(),
+            view: NoteView::default(),
             scroll: 0.0,
             saved,
             save_due: None,
             opened: Instant::now(),
             goal_x: None,
-        })
+        };
+        pane.relayout();
+
+        Ok(pane)
     }
 
     /// The window's title: the note's name, marked while unsaved.
@@ -307,15 +336,35 @@ impl NotePane {
     /// Sets the note again in its project's style, after the profile
     /// changed.
     pub fn restyle(&mut self) {
-        let (style, profile) = style_for(&self.path);
+        let (style, profile, among) = style_for(&self.path);
         self.style = style;
         self.profile = profile;
+        self.among = among;
         self.relayout();
     }
 
-    /// Lays the note out again after a change.
+    /// Lays the note out again after a change, the document first taking
+    /// in the text as edited so its numbers count what is on the page.
     pub fn relayout(&mut self) {
-        self.view = self.editor.lay_out(&self.style, &mut self.book);
+        let text = self.editor.text();
+        if let Some(among) = self.among.as_mut() {
+            let is_stale = among
+                .document
+                .notes
+                .get(among.index)
+                .is_some_and(|note| note.source != text);
+            if is_stale {
+                among.document.take_source(among.index, text);
+            }
+        }
+        let setting = self.among.as_ref().map(|among| Setting {
+            project: &among.project,
+            document: &among.document,
+            index: among.index,
+        });
+        self.view = self
+            .editor
+            .lay_out_in(&self.style, &mut self.book, setting.as_ref());
     }
 
     /// Writes the note, replacing the file at once so a reader never sees
@@ -415,6 +464,7 @@ impl NotePane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pinax::document::layout::pages::Item;
 
     fn plain() -> ModifiersState {
         ModifiersState::empty()
@@ -647,6 +697,34 @@ mod tests {
         let pane = NotePane::open(path).expect("the note opens");
         assert!(pane.view.lines.len() > 1);
         assert!(NotePane::open(folder.path().join("Missing.md")).is_err());
+    }
+
+    #[test]
+    fn an_equation_typed_above_another_numbers_it_again() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[equations]\nnumbered = true\n",
+        )
+        .expect("the profile is written");
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, "Text.\n\n$$\ny = 2\n$$\n").expect("the note is written");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        let numbers = |pane: &NotePane| {
+            pane.view
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Text { run, .. } if run.text.starts_with('(')))
+                .count()
+        };
+        assert_eq!(numbers(&pane), 1);
+        pane.editor
+            .set_text("$$\nx = 1\n$$\n\nText.\n\n$$\ny = 2\n$$\n");
+        pane.relayout();
+        assert_eq!(numbers(&pane), 2);
+        let among = pane.among.as_ref().expect("the note is in its project");
+        assert_eq!(among.document.notes[0].source, pane.editor.text());
     }
 
     #[test]

@@ -10,15 +10,17 @@
 //! position, which every query reads.
 
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
-use crate::document::layout::flow::{MathFonts, line_box, line_items, set_math};
+use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
 use crate::document::layout::fonts::FontBook;
 use crate::document::layout::pages::Item;
 use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::units::Color;
+use crate::document::model::Document;
 use crate::editor::Editor;
 use crate::editor::preview::{Look, Preview};
 use crate::editor::text;
+use crate::project::Project;
 
 /// The color of revealed markup and source.
 pub const SOURCE: Color = Color {
@@ -219,6 +221,19 @@ struct Reached {
     math: usize,
 }
 
+/// What a note is set among, so its figures, tables, code, and equations
+/// are drawn as the document prints them, numbered: its project, the
+/// project read as one document, and the note's place in that document.
+/// The document's copy of the note must hold the text being edited.
+pub struct Setting<'a> {
+    /// The project.
+    pub project: &'a Project,
+    /// The project read as one document.
+    pub document: &'a Document,
+    /// The note's place among the document's notes.
+    pub index: usize,
+}
+
 struct Builder<'a> {
     text: &'a str,
     preview: Preview,
@@ -230,6 +245,7 @@ struct Builder<'a> {
     items: Vec<Item>,
     lines: Vec<ViewLine>,
     in_quote: bool,
+    setting: Option<&'a Setting<'a>>,
 }
 
 impl Builder<'_> {
@@ -528,7 +544,71 @@ impl Builder<'_> {
     // Blocks
     // ========================================================================
 
+    /// A block the document sets whole, drawn as it prints and stepped
+    /// over by the cursor in one step: false when the note has no setting
+    /// or the document holds no block where this one begins.
+    fn printed_block(&mut self, node: &SyntaxNode, left: f32, width: f32) -> bool {
+        let span = node.span;
+        let found = self.setting.and_then(|setting| {
+            let entry = setting.document.notes.get(setting.index)?;
+            let block = entry
+                .note
+                .each_block()
+                .into_iter()
+                .find(|block| block.span.start == span.start)?;
+            Some((setting, entry, block))
+        });
+        if let Some((setting, entry, block)) = found {
+            let path = setting.project.root.join(&entry.place.relative);
+            let directory = path.parent().unwrap_or(&setting.project.root);
+            let mut flow = Flow::new(
+                self.style,
+                self.setter.book,
+                setting.project,
+                setting.document,
+            );
+            let (items, height) = flow.block_alone(block, entry, directory, width);
+            self.items
+                .extend(items.into_iter().map(|item| item.moved(left, self.y)));
+            self.lines.push(ViewLine {
+                top: self.y,
+                height,
+                stops: vec![
+                    Stop {
+                        x: left,
+                        offset: span.start,
+                    },
+                    Stop {
+                        x: left + width,
+                        offset: span.end,
+                    },
+                ],
+            });
+            self.y += height;
+        }
+
+        found.is_some()
+    }
+
+    /// A block: as the document prints it when it is set whole and shown
+    /// rendered, else as the editor sets it.
     fn block(&mut self, node: &SyntaxNode, left: f32, width: f32) {
+        let is_whole = matches!(
+            node.kind,
+            SyntaxKind::BlockMath
+                | SyntaxKind::Directive
+                | SyntaxKind::Table
+                | SyntaxKind::FencedCode
+                | SyntaxKind::IndentedCode
+        ) && self.preview.look_at(node.kind, node.span.start)
+            == Some(Look::Rendered);
+        let is_printed = is_whole && self.printed_block(node, left, width);
+        if !is_printed {
+            self.editor_block(node, left, width);
+        }
+    }
+
+    fn editor_block(&mut self, node: &SyntaxNode, left: f32, width: f32) {
         let span = node.span;
         match node.kind {
             SyntaxKind::Paragraph => {
@@ -744,6 +824,18 @@ impl Builder<'_> {
 impl Editor {
     /// The note laid out in `style` for editing, with fonts from `book`.
     pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
+        self.lay_out_in(style, book, None)
+    }
+
+    /// The note laid out in `style` for editing, among its project when
+    /// `setting` gives it, so what the document sets whole is drawn as it
+    /// prints.
+    pub fn lay_out_in(
+        &self,
+        style: &Style,
+        book: &mut FontBook,
+        setting: Option<&Setting>,
+    ) -> NoteView {
         let fonts = MathFonts::of(style, book);
         let [_, _, left, right] = style.page.margins;
         let width = style.page.size.0 - left - right;
@@ -763,6 +855,7 @@ impl Editor {
             items: Vec::new(),
             lines: Vec::new(),
             in_quote: false,
+            setting,
         };
         builder.note(self.tree());
 
@@ -778,6 +871,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::layout::pages::Item;
     use crate::editor::testing::editor_at;
     use crate::project::profile::Profile;
 
@@ -932,6 +1026,65 @@ mod tests {
         let view = view("one\n\ntwo", 0);
         assert_eq!(view.vertical(1, true, x(&view, 1)), Some(4));
         assert_eq!(view.vertical(4, true, 0.0), Some(5));
+    }
+
+    /// The note `text`, with the cursor at `cursor`, laid out among a
+    /// project of its own whose profile numbers equations.
+    fn view_among(text: &str, cursor: Option<usize>) -> NoteView {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[equations]\nnumbered = true\n",
+        )
+        .expect("the profile is written");
+        std::fs::write(root.path().join("Note.md"), text).expect("the note is written");
+        let project = Project::open(root.path(), None).expect("the project opens");
+        let document = Document::read(&project).expect("it reads");
+        let setting = Setting {
+            project: &project,
+            document: &document,
+            index: 0,
+        };
+        let mut editor = Editor::new(text);
+        if let Some(cursor) = cursor {
+            editor.select(cursor, cursor);
+            editor.set_has_cursor(true);
+        }
+
+        editor.lay_out_in(&style(), &mut FontBook::new(), Some(&setting))
+    }
+
+    fn texts(view: &NoteView) -> String {
+        view.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. } => Some(run.text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn among_its_project_a_display_equation_is_numbered() {
+        let view = view_among("$$\nx = 1\n$$\n", None);
+        assert!(texts(&view).contains("(1)"), "{}", texts(&view));
+        // The equation is one step for the cursor, then the empty last line.
+        assert_eq!(offsets(&view), [0, 11, 12]);
+        let alone = self::view("$$\nx = 1\n$$\n", 20);
+        assert!(!texts(&alone).contains("(1)"));
+    }
+
+    #[test]
+    fn a_table_is_drawn_whole_and_shown_as_source_while_the_cursor_is_in_it() {
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let drawn = view_among(table, None);
+        assert_eq!(drawn.lines.len(), 2);
+        assert_eq!(offsets(&drawn), [0, table.len() - 1, table.len()]);
+        assert!(texts(&drawn).contains('a') && !texts(&drawn).contains('|'));
+        let editing = view_among(table, Some(3));
+        assert!(editing.lines.len() >= 3);
+        assert!(texts(&editing).contains('|'));
     }
 
     #[test]

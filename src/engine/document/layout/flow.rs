@@ -145,6 +145,53 @@ impl<'a> Flow<'a> {
     // Divisions
     // ========================================================================
 
+    /// One block of `note` set alone, `width` wide, as the editor shows
+    /// it: what it draws, placed from its top-left corner at the origin,
+    /// and its height, which takes in the space the page would leave above
+    /// and below it. A figure is set where it was written, not floated, and
+    /// the footnotes the block cites are left for the reader to set.
+    pub fn block_alone(
+        &mut self,
+        block: &Block,
+        note: &DocumentNote,
+        directory: &Path,
+        width: f32,
+    ) -> (Vec<Item>, f32) {
+        self.origin = note.place.relative.display().to_string();
+        let frame = Frame { left: 0.0, width };
+        self.block(block, note, directory, frame, false);
+        let mut items = Vec::new();
+        let mut y = 0.0;
+        for slice in self.slices.drain(..) {
+            let (above, below, height, drawn) = match slice {
+                Slice::Content {
+                    space_before,
+                    height,
+                    items,
+                    ..
+                } => (space_before, 0.0, height, items),
+                Slice::Float {
+                    space,
+                    height,
+                    items,
+                    ..
+                } => (space, space, height, items),
+                // Pages and sections mean nothing to a block shown alone.
+                Slice::Section { .. } | Slice::TitlePage(_) | Slice::PageBreak => {
+                    (0.0, 0.0, 0.0, Vec::new())
+                }
+            };
+            y += above;
+            items.extend(drawn.into_iter().map(|item| item.moved_down(y)));
+            y += height + below;
+        }
+        y += std::mem::take(&mut self.pending_space);
+        self.footnotes.clear();
+        self.footnote_marks.clear();
+
+        (items, y)
+    }
+
     fn title_page(&mut self) {
         let info = &self.project.document;
         let headings = &self.style.headings;
