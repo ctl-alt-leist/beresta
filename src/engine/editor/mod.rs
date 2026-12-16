@@ -1,2 +1,416 @@
 //! The editor: text, selection, undo, input, and the live-preview rules,
-//! as state that can be driven and tested without a window. See `docs/7. Editor.md`.
+//! as state that can be driven and tested without a window. See
+//! `docs/7. Editor.md`.
+//!
+//! [`Editor`] holds one note's text, its selection, its history, and its
+//! syntax tree. Every edit goes through [`Editor::dispatch`], which maps the
+//! selection through the changes, records them for undo, and parses the
+//! text again; typing ([`Editor::input`]) and the commands
+//! ([`Editor::run`]) decide what the edit is. The window draws the state and
+//! feeds it keys; [`preview`] says what is drawn rendered and what as source.
+
+pub mod change;
+mod commands;
+mod formatting;
+pub mod history;
+mod input;
+pub mod preview;
+pub mod selection;
+pub mod text;
+
+use std::time::Instant;
+
+use crate::document::format::parse;
+use crate::document::format::syntax::SyntaxNode;
+use change::{Change, ChangeSet};
+use history::{EditKind, History, Step};
+use selection::{Range, Selection};
+
+pub use commands::{Command, Unit};
+
+/// An edit: changes to the text, the selection after them, and its kind.
+#[derive(Clone, Debug)]
+pub struct Transaction {
+    /// The changes, against the text before them.
+    pub changes: ChangeSet,
+    /// The selection after the changes; none to map the current one.
+    pub selection: Option<Selection>,
+    /// How undo groups it.
+    pub kind: EditKind,
+}
+
+impl Transaction {
+    /// Only a new selection.
+    #[must_use]
+    pub fn select(selection: Selection) -> Self {
+        Self {
+            changes: ChangeSet::default(),
+            selection: Some(selection),
+            kind: EditKind::Other,
+        }
+    }
+}
+
+/// One note being edited.
+pub struct Editor {
+    text: String,
+    selection: Selection,
+    history: History,
+    tree: SyntaxNode,
+    has_cursor: bool,
+    pointer_down: bool,
+    started: Instant,
+    clock: Option<u64>,
+    /// The selection the preview reveals by: the selection, except that it
+    /// stays as it was while a pointer button is held.
+    shown: Selection,
+    /// The column vertical motion keeps, in characters, through a run of
+    /// vertical moves.
+    goal_column: Option<usize>,
+    /// Where closing brackets added for an opening one are, so typing the
+    /// closer steps over them.
+    closers: Vec<usize>,
+}
+
+impl Editor {
+    /// An editor holding `text`, with the cursor at its start and put down,
+    /// so the note opens fully rendered.
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            selection: Selection::cursor(0),
+            history: History::default(),
+            tree: parse(text),
+            has_cursor: false,
+            pointer_down: false,
+            started: Instant::now(),
+            clock: None,
+            shown: Selection::cursor(0),
+            goal_column: None,
+            closers: Vec::new(),
+        }
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The selection.
+    #[must_use]
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    /// The text's syntax tree.
+    #[must_use]
+    pub fn tree(&self) -> &SyntaxNode {
+        &self.tree
+    }
+
+    /// Whether the cursor is up: shown, and revealing the source it touches.
+    #[must_use]
+    pub fn has_cursor(&self) -> bool {
+        self.has_cursor
+    }
+
+    /// Takes the cursor up or puts it down.
+    pub fn set_has_cursor(&mut self, has_cursor: bool) {
+        self.has_cursor = has_cursor;
+    }
+
+    /// Whether a pointer button is held, which freezes the preview.
+    #[must_use]
+    pub fn pointer_down(&self) -> bool {
+        self.pointer_down
+    }
+
+    /// Notes a pointer button pressed or released.
+    pub fn set_pointer_down(&mut self, down: bool) {
+        self.pointer_down = down;
+        if !down {
+            self.shown = self.selection.clone();
+        }
+    }
+
+    /// Sets the time, in milliseconds, that edits are stamped with from now
+    /// on, in place of the clock; for tests, and for hosts with their own.
+    pub fn set_time(&mut self, milliseconds: u64) {
+        self.clock = Some(milliseconds);
+    }
+
+    /// Replaces the whole text, as when the file changed outside, keeping
+    /// the cursor where it can stay; this is not undone.
+    pub fn set_text(&mut self, text: &str) {
+        text.clone_into(&mut self.text);
+        self.selection = self.selection.clamped(text.len());
+        self.tree = parse(text);
+        self.history = History::default();
+        self.closers.clear();
+        self.reveal();
+    }
+
+    /// Selects from `anchor` to `head`.
+    pub fn select(&mut self, anchor: usize, head: usize) {
+        let length = self.text.len();
+        self.dispatch(Transaction::select(Selection::single(Range::new(
+            anchor.min(length),
+            head.min(length),
+        ))));
+    }
+
+    /// Makes an edit.
+    pub fn dispatch(&mut self, transaction: Transaction) {
+        let before = self.selection.clone();
+        let changes = transaction.changes;
+        let explicit = transaction.selection.is_some();
+        let selection = transaction
+            .selection
+            .unwrap_or_else(|| before.map(&changes));
+        let inverse = changes.invert(&self.text);
+        self.text = changes.apply(&self.text);
+        self.selection = selection.clamped(self.text.len());
+        self.goal_column = None;
+        self.track_closers(&changes, explicit);
+        self.reveal();
+        if changes.is_empty() {
+            self.history.close_group();
+        } else {
+            self.tree = parse(&self.text);
+            let time = self.now();
+            self.history.record(
+                Step { changes, inverse },
+                &before,
+                &self.selection,
+                transaction.kind,
+                time,
+            );
+        }
+    }
+
+    /// Moves the added closers with the changes, dropping any no longer
+    /// there, and those off the cursor's line once the selection moves.
+    fn track_closers(&mut self, changes: &ChangeSet, selection_moved: bool) {
+        let line = text::line_at(&self.text, self.selection.main().head);
+        let text = &self.text;
+        self.closers = self
+            .closers
+            .iter()
+            .map(|position| changes.map(*position, change::Side::After))
+            .filter(|position| {
+                let character = text[(*position).min(text.len())..].chars().next();
+                let is_closer =
+                    character.is_some_and(|c| input::BRACKETS.iter().any(|(_, close)| *close == c));
+                is_closer && (!selection_moved || (line.from..=line.to).contains(position))
+            })
+            .collect();
+    }
+
+    /// Lets the preview follow the selection, unless a pointer is held.
+    fn reveal(&mut self) {
+        if !self.pointer_down {
+            self.shown = self.selection.clone();
+        }
+    }
+
+    /// Takes back the last group of edits; false when there is none.
+    pub fn undo(&mut self) -> bool {
+        let group = self.history.undo();
+        if let Some(group) = &group {
+            for step in group.steps.iter().rev() {
+                self.text = step.inverse.apply(&self.text);
+            }
+            self.after_history(&group.before);
+        }
+
+        group.is_some()
+    }
+
+    /// Makes again the last group undone; false when there is none.
+    pub fn redo(&mut self) -> bool {
+        let group = self.history.redo();
+        if let Some(group) = &group {
+            for step in &group.steps {
+                self.text = step.changes.apply(&self.text);
+            }
+            self.after_history(&group.after);
+        }
+
+        group.is_some()
+    }
+
+    fn after_history(&mut self, selection: &Selection) {
+        self.tree = parse(&self.text);
+        self.selection = selection.clamped(self.text.len());
+        self.closers.clear();
+        self.reveal();
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.unwrap_or_else(|| {
+            u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// The text between two positions.
+    fn slice(&self, from: usize, to: usize) -> &str {
+        text::slice(&self.text, from, to)
+    }
+
+    /// An edit made range by range: `edit` gives, for each range, its
+    /// changes against the current text and the range after them as if
+    /// they were the only changes; the ranges are then placed among
+    /// everyone's changes.
+    fn change_by_range(
+        &self,
+        kind: EditKind,
+        mut edit: impl FnMut(&Self, Range) -> (Vec<Change>, Range),
+    ) -> Transaction {
+        let edits: Vec<(Vec<Change>, Range)> = self
+            .selection
+            .ranges()
+            .iter()
+            .map(|range| edit(self, *range))
+            .collect();
+        let shifts: Vec<isize> = edits
+            .iter()
+            .map(|(changes, _)| {
+                changes
+                    .iter()
+                    .map(|change| {
+                        isize::try_from(change.insert.len()).unwrap_or(0)
+                            - isize::try_from(change.to - change.from).unwrap_or(0)
+                    })
+                    .sum()
+            })
+            .collect();
+        let ranges = edits
+            .iter()
+            .enumerate()
+            .map(|(n, (_, range))| {
+                let shift: isize = shifts[..n].iter().sum();
+                Range::new(
+                    range.anchor.saturating_add_signed(shift),
+                    range.head.saturating_add_signed(shift),
+                )
+            })
+            .collect();
+
+        Transaction {
+            changes: ChangeSet::new(edits.into_iter().flat_map(|(changes, _)| changes).collect()),
+            selection: Some(Selection::new(ranges, self.selection.main_index())),
+            kind,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    //! Helpers for the editor's tests: a text with `|` marking the cursor,
+    //! or `[` and `]` the selection.
+
+    use super::Editor;
+
+    /// An editor holding `marked` without its marks, the cursor up and at
+    /// `|`, or the selection from `[` to `]`.
+    pub fn editor(marked: &str) -> Editor {
+        let text: String = marked
+            .chars()
+            .filter(|c| !matches!(c, '|' | '[' | ']'))
+            .collect();
+        let mut editor = Editor::new(&text);
+        let position = |mark: char| {
+            marked.find(mark).map(|at| {
+                let earlier = marked[..at]
+                    .chars()
+                    .filter(|c| matches!(c, '|' | '[' | ']'))
+                    .count();
+                at - earlier
+            })
+        };
+        match (position('|'), position('['), position(']')) {
+            (Some(at), _, _) => editor.select(at, at),
+            (None, Some(from), Some(to)) => editor.select(from, to),
+            _ => {}
+        }
+        editor.set_has_cursor(true);
+        editor.set_time(0);
+
+        editor
+    }
+
+    /// An editor holding `text` as it is, the cursor up and at `position`;
+    /// for texts that hold the marks themselves.
+    pub fn editor_at(text: &str, position: usize) -> Editor {
+        let mut editor = Editor::new(text);
+        editor.select(position, position);
+        editor.set_has_cursor(true);
+        editor.set_time(0);
+
+        editor
+    }
+
+    /// The editor's text with `|` at the cursor, or `[` and `]` around the
+    /// main selection.
+    pub fn marked(editor: &Editor) -> String {
+        let range = editor.selection().main();
+        let text = editor.text();
+        if range.is_empty() {
+            format!("{}|{}", &text[..range.head], &text[range.head..])
+        } else {
+            format!(
+                "{}[{}]{}",
+                &text[..range.from()],
+                &text[range.from()..range.to()],
+                &text[range.to()..]
+            )
+        }
+    }
+
+    /// Types `text` a key at a time.
+    pub fn type_keys(editor: &mut Editor, text: &str) {
+        for character in text.chars() {
+            editor.input(&character.to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{editor, marked, type_keys};
+    use super::*;
+
+    #[test]
+    fn typing_quickly_is_undone_as_one_and_a_pause_splits_it() {
+        let mut editor = editor("|");
+        type_keys(&mut editor, "one ");
+        editor.set_time(2000);
+        type_keys(&mut editor, "two");
+
+        assert!(editor.undo());
+        assert_eq!(marked(&editor), "one |");
+        assert!(editor.undo());
+        assert_eq!(marked(&editor), "|");
+        assert!(!editor.undo());
+        assert!(editor.redo());
+        assert_eq!(marked(&editor), "one |");
+    }
+
+    #[test]
+    fn moving_the_cursor_ends_a_group_of_typing() {
+        let mut editor = editor("ab|");
+        type_keys(&mut editor, "c");
+        editor.select(0, 0);
+        type_keys(&mut editor, "x");
+        editor.undo();
+
+        assert_eq!(editor.text(), "abc");
+    }
+
+    #[test]
+    fn a_note_opens_with_the_cursor_put_down() {
+        assert!(!Editor::new("# Title").has_cursor());
+    }
+}
