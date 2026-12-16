@@ -112,7 +112,8 @@ Each step leaves the workspace building, linted, and tested.
    sample: the same headings in order, the same 156 equation numbers, and the same 30 figures at the
    same widths, within one percent. The two typesetters will not agree pixel for pixel, so beyond
    those numbers fidelity is a side-by-side review of the pages.
-   Footnotes sit at the foot of the page that cites them, and `running_heads` puts the chapter, the
+   Two columns end level on a chapter's last page, and a figure may span them. Footnotes sit at the
+   foot of the page that cites them, and `running_heads` puts the chapter, the
    section, or both atop each numbered page. Every print setting of the default
    profile is read, each level of heading with its own size,
    alignment, weight, slant, and case, and `columns`: text fills a page's columns left to right, as

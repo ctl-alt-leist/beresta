@@ -159,6 +159,9 @@ The curves $λ$ and $ξ$ never meet; $γ$ crosses them at four events.
   sets the caption's. They default to `[layout.figures] width` and `caption_width` (0.8 and 0.9 in the
   defaults). Figures take no frame, so the fractions are exact.
 - `alt` is the image's text alternative.
+- `span = "page"` sets a figure across every column when the profile sets more than one, its width a
+  fraction of the whole text width. It goes at the top of a page: the page it is written on, when
+  nothing is on that page yet, otherwise the next. Figures written after it wait behind it.
 - Figures are numbered in document order. With `[layout.figures] caption_numbered = true` the caption
   begins with `caption_label_text`, the number, and `caption_separator_text` ("Figure 3. "). A
   reference `[@fig:…]` prints `reference_text` and the number ("Fig. 3") whether or not captions are
@@ -190,7 +193,6 @@ These are agreed in shape and not yet implemented:
   `::: proof`, `::: quote`, `::: abstract`, `::: only <profile>`, `::: macros`.
 - Instructions: `:: columns 2`, `:: page-break`, `:: column-break`, `:: space 1em`, `:: contents`,
   `:: references`, `:: appendix`, `:: image name.svg`, `:: include path.md`.
-- Wide figures across columns: `{span = "page"}`.
 
 Open, not yet designed:
 

@@ -84,7 +84,8 @@ browser sits beneath it.
    columns) are rules of the same paginator. A footnote is set at the foot of the column holding the
    line that first cites it, under a short rule, and the text above stops short of it; a footnote
    cited only in a caption, or never, is set in a closing "Notes" section, since a figure may move
-   away from the page that cites it.
+   away from the page that cites it. A page that ends before its columns are full, at a break or at
+   the end of the document, has its columns evened out so they end level.
 
 4. **Output.** The laid-out pages are drawn through Vello to the screen and through krilla to PDF, from
    one description, so the two cannot differ.

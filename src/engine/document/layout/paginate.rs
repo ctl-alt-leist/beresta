@@ -35,6 +35,7 @@ use crate::document::layout::pages::{Item, Page};
 use crate::document::layout::style::RuleStyle;
 
 /// The smallest unit a page break may not split.
+#[derive(Clone)]
 pub enum Slice {
     /// Content, its items placed from the slice's top.
     Content {
@@ -58,6 +59,8 @@ pub enum Slice {
         height: f32,
         /// What it draws, placed from its top.
         items: Vec<Item>,
+        /// Whether it spans every column, at the top of a page.
+        spans: bool,
     },
     /// The start of a section: it ends every section of its level and
     /// deeper.
@@ -136,19 +139,7 @@ pub struct Area {
 pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, Option<Heads>)> {
     let kept = kept_heights(&slices);
     let mut queue: VecDeque<(Slice, f32)> = slices.into_iter().zip(kept).collect();
-    let mut pager = Pager {
-        area,
-        pages: Vec::new(),
-        current: Page::default(),
-        column: 0,
-        placed: Vec::new(),
-        y: area.top,
-        gap: 0.0,
-        level: 0,
-        waiting: VecDeque::new(),
-        carried: Heads::default(),
-        heads: Heads::default(),
-    };
+    let mut pager = Pager::new(area);
 
     // The end of the document ends every section, as a page break does.
     queue.push_back((Slice::PageBreak, 0.0));
@@ -171,13 +162,14 @@ pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, Option<Heads>)> {
             }
         }
     }
-    pager.finish_page();
+    pager.finish_page(true);
 
     pager.pages
 }
 
-/// A slice set in the open column, which stays open to change until the
-/// column is full.
+/// A slice set in a column of the page being filled, which stays open to
+/// change until the page is finished.
+#[derive(Clone)]
 struct Placed {
     slice: Slice,
     kept: f32,
@@ -188,6 +180,8 @@ struct Waiting {
     space: f32,
     height: f32,
     items: Vec<Item>,
+    /// Whether it spans every column, and so waits for the top of a page.
+    spans: bool,
     /// The deepest section level it may not leave by moving later.
     level: usize,
     /// How many slices of the open column come before where it was written.
@@ -215,9 +209,34 @@ struct Pager {
     carried: Heads,
     /// The heads of the current page, as its closed columns name them.
     heads: Heads,
+    /// The chapter and section in force when the current page began.
+    page_start: Heads,
+    /// The page's columns closed so far, drawn when the page is finished.
+    closed: Vec<Vec<Placed>>,
+    /// The height of figures spanning every column at the top of the page.
+    band: f32,
 }
 
 impl Pager {
+    fn new(area: Area) -> Self {
+        Self {
+            area,
+            pages: Vec::new(),
+            current: Page::default(),
+            column: 0,
+            placed: Vec::new(),
+            y: area.top,
+            gap: 0.0,
+            level: 0,
+            waiting: VecDeque::new(),
+            carried: Heads::default(),
+            heads: Heads::default(),
+            page_start: Heads::default(),
+            closed: Vec::new(),
+            band: 0.0,
+        }
+    }
+
     fn is_empty(&self) -> bool {
         !self
             .placed
@@ -230,12 +249,12 @@ impl Pager {
         match slice {
             Slice::TitlePage(items) => {
                 self.send_waiting();
-                self.finish_page();
+                self.finish_page(true);
                 self.pages.push((Page { items }, None));
             }
             Slice::PageBreak => {
                 self.send_waiting();
-                self.finish_page();
+                self.finish_page(true);
             }
             Slice::Section { level, .. } => {
                 self.level = level;
@@ -268,14 +287,19 @@ impl Pager {
                 space,
                 height,
                 items,
+                spans,
             } => {
                 let is_first = self.waiting.is_empty();
-                if is_first && (self.is_empty() || self.fits(space, height)) {
+                let spans = spans && self.area.columns > 1;
+                if is_first && spans && self.at_page_top() {
+                    self.place_band(space, height, items);
+                } else if is_first && !spans && (self.is_empty() || self.fits(space, height)) {
                     self.place(
                         Slice::Float {
                             space,
                             height,
                             items,
+                            spans,
                         },
                         kept,
                     );
@@ -284,6 +308,7 @@ impl Pager {
                         space,
                         height,
                         items,
+                        spans,
                         level: self.level,
                         written_at: self.placed.len(),
                     });
@@ -311,29 +336,32 @@ impl Pager {
         self.y + self.space_above(space) + height <= self.bottom_with(notes, count)
     }
 
-    /// The footnotes the open column holds.
-    fn column_notes(&self) -> impl Iterator<Item = &Footnote> {
-        self.placed.iter().flat_map(|placed| match &placed.slice {
-            Slice::Content { footnotes, .. } => footnotes.as_slice(),
-            _ => &[],
-        })
-    }
-
     /// Where the text must end, with `count` more footnotes `notes` high
     /// beside those the column holds.
     fn bottom_with(&self, notes: f32, count: usize) -> f32 {
-        let rule = self.area.footnotes;
-        let held: f32 = self.column_notes().map(|note| note.height).sum();
-        let total = count + self.column_notes().count();
-        #[allow(clippy::cast_precision_loss, reason = "a column has few footnotes")]
-        let between = total.saturating_sub(1) as f32 * rule.spacing;
-        let area = if total == 0 {
-            0.0
-        } else {
-            rule.gap + held + notes + between
-        };
+        self.area.bottom - notes_area(self.area.footnotes, &self.placed, notes, count)
+    }
 
-        self.area.bottom - area
+    /// Whether nothing but figures spanning the page is on it yet.
+    fn at_page_top(&self) -> bool {
+        self.column == 0 && self.closed.is_empty() && self.is_empty()
+    }
+
+    /// Sets a figure across every column at the top of the page, below any
+    /// set there before it; the columns begin below it.
+    fn place_band(&mut self, space: f32, height: f32, items: Vec<Item>) {
+        let top = self.top();
+        self.current
+            .items
+            .extend(items.into_iter().map(|item| item.moved(0.0, top)));
+        self.band += height + space;
+        self.y = self.top();
+        self.gap = 0.0;
+    }
+
+    /// The top of a column: below any figures spanning the page.
+    fn top(&self) -> f32 {
+        self.area.top + self.band
     }
 
     /// Adds a content slice or float to the open column.
@@ -365,7 +393,7 @@ impl Pager {
             let has_parent = figure.level > 0;
             // A figure behind one still waiting waits too, so none is ever
             // set before a figure written before it.
-            if figure.level < level || !self.waiting.is_empty() {
+            if figure.level < level || !self.waiting.is_empty() || figure.spans {
                 // Its section runs on, so it may still move later.
                 self.waiting.push_back(figure);
             } else if let Some(at) = self.room_before(&figure, figure.level) {
@@ -423,7 +451,7 @@ impl Pager {
 
     /// How far down the column the slice at `at` would start.
     fn height_to(&self, at: usize) -> f32 {
-        let mut y = self.area.top;
+        let mut y = self.top();
         let mut gap = 0.0;
         let mut is_empty = true;
         for placed in &self.placed[..at] {
@@ -453,6 +481,7 @@ impl Pager {
                 space: figure.space,
                 height: figure.height,
                 items: figure.items,
+                spans: false,
             },
             0.0,
         );
@@ -470,6 +499,7 @@ impl Pager {
                 space: figure.space,
                 height: figure.height,
                 items: figure.items,
+                spans: false,
             },
             0.0,
         );
@@ -495,17 +525,42 @@ impl Pager {
         after
     }
 
-    /// Draws the open column onto the page.
+    /// Closes the open column; it is drawn with the page.
     fn close_column(&mut self) {
-        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
-        let x = self.column as f32 * self.area.column_step;
         self.note_heads();
-        self.draw_footnotes(x);
-        let mut y = self.area.top;
+        let placed = std::mem::take(&mut self.placed);
+        self.closed.push(placed);
+        self.y = self.top();
+        self.gap = 0.0;
+    }
+
+    /// Draws `placed` as column `column`: its slices from the top, its
+    /// footnotes at its foot under their rule.
+    fn draw_column(&mut self, column: usize, placed: Vec<Placed>) {
+        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
+        let x = column as f32 * self.area.column_step;
+        let rule = self.area.footnotes;
+        let notes_top = self.area.bottom - notes_area(rule, &placed, 0.0, 0);
+        let mut items = Vec::new();
+        if notes_top < self.area.bottom {
+            let y = notes_top + 0.5 * rule.gap;
+            items.push(Item::Rule {
+                from: (rule.left, y),
+                to: (rule.left + rule.length, y),
+                style: rule.rule,
+            });
+        }
+        let mut note_y = notes_top + rule.gap;
+        for note in notes_of(&placed) {
+            let top = note_y;
+            items.extend(note.items.iter().cloned().map(|item| item.moved(0.0, top)));
+            note_y += note.height + rule.spacing;
+        }
+        let mut y = self.top();
         let mut gap = 0.0;
         let mut is_empty = true;
-        for placed in std::mem::take(&mut self.placed) {
-            let (space, height, items, next_gap) = match placed.slice {
+        for placed in placed {
+            let (space, height, slice_items, next_gap) = match placed.slice {
                 Slice::Content {
                     space_before,
                     height,
@@ -516,46 +571,16 @@ impl Pager {
                     space,
                     height,
                     items,
+                    ..
                 } => (space, height, items, space),
                 _ => continue,
             };
             y += if is_empty { 0.0 } else { space.max(gap) };
             let top = y;
-            self.current
-                .items
-                .extend(items.into_iter().map(|item| item.moved(x, top)));
+            items.extend(slice_items.into_iter().map(|item| item.moved(0.0, top)));
             y += height;
             gap = next_gap;
             is_empty = false;
-        }
-        self.y = self.area.top;
-        self.gap = 0.0;
-    }
-
-    /// Draws the open column's footnotes at its foot, `x` from the first
-    /// column, under their rule.
-    fn draw_footnotes(&mut self, x: f32) {
-        let rule = self.area.footnotes;
-        let top = self.bottom_with(0.0, 0);
-        let mut items = Vec::new();
-        if top < self.area.bottom {
-            let y = top + 0.5 * rule.gap;
-            items.push(Item::Rule {
-                from: (rule.left, y),
-                to: (rule.left + rule.length, y),
-                style: rule.rule,
-            });
-        }
-        let mut y = top + rule.gap;
-        for note in self.column_notes() {
-            let note_top = y;
-            items.extend(
-                note.items
-                    .iter()
-                    .cloned()
-                    .map(|item| item.moved(0.0, note_top)),
-            );
-            y += note.height + rule.spacing;
         }
         self.current
             .items
@@ -576,7 +601,7 @@ impl Pager {
             } = &placed.slice
             {
                 let is_page_top = self.column == 0
-                    && self.current.items.is_empty()
+                    && self.band == 0.0
                     && first_content.is_none_or(|first| position < first);
                 match level {
                     1 => {
@@ -599,10 +624,18 @@ impl Pager {
         }
     }
 
-    /// Ends the current page, if anything is on it.
-    fn finish_page(&mut self) {
-        let before = self.carried.clone();
+    /// Ends the current page, if anything is on it, evening out its
+    /// columns first when `balance` is set: the page ends before its
+    /// columns are full, at a break or the end of the document.
+    fn finish_page(&mut self, balance: bool) {
         self.close_column();
+        if balance {
+            self.balance();
+        }
+        for (column, placed) in std::mem::take(&mut self.closed).into_iter().enumerate() {
+            self.draw_column(column, placed);
+        }
+        let before = std::mem::replace(&mut self.page_start, self.carried.clone());
         let begun = std::mem::take(&mut self.heads);
         if !self.current.items.is_empty() {
             // A section begun on the page names it; otherwise the one in
@@ -623,6 +656,54 @@ impl Pager {
                 .push((std::mem::take(&mut self.current), Some(heads)));
         }
         self.column = 0;
+        self.band = 0.0;
+        self.y = self.top();
+        self.gap = 0.0;
+    }
+
+    /// Sets the page's slices again in its columns to the least height that
+    /// holds them all, so its columns end level.
+    fn balance(&mut self) {
+        let columns = self.area.columns;
+        let slices: Vec<(Slice, f32)> = self
+            .closed
+            .iter()
+            .flatten()
+            .map(|placed| (placed.slice.clone(), placed.kept))
+            .collect();
+        let top = self.top();
+        let area = self.area;
+        // The page's slices refilled with their foot at `bottom`, when they
+        // fill no more columns than the page has.
+        let fill = |bottom: f32| {
+            let mut pager = Pager::new(Area {
+                top,
+                bottom,
+                ..area
+            });
+            for (slice, kept) in slices.iter().cloned() {
+                pager.take(slice, kept);
+            }
+            pager.close_column();
+            let fits =
+                pager.pages.is_empty() && pager.waiting.is_empty() && pager.closed.len() <= columns;
+
+            fits.then_some(pager.closed)
+        };
+        if columns > 1 && self.waiting.is_empty() && fill(area.bottom).is_some() {
+            let (mut low, mut high) = (top, area.bottom);
+            for _ in 0..24 {
+                let middle = f32::midpoint(low, high);
+                if fill(middle).is_some() {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            if let Some(closed) = fill(high) {
+                self.closed = closed;
+            }
+        }
     }
 
     /// Ends the open column, and the page after its last, and opens the
@@ -633,21 +714,31 @@ impl Pager {
             self.close_column();
             self.column += 1;
         } else {
-            self.finish_page();
+            self.finish_page(false);
         }
         while let Some(figure) = self.waiting.front() {
-            if !(self.is_empty() || self.fits(figure.space, figure.height)) {
+            let goes = if figure.spans {
+                self.at_page_top()
+            } else {
+                self.is_empty() || self.fits(figure.space, figure.height)
+            };
+            if !goes {
                 break;
             }
             if let Some(figure) = self.waiting.pop_front() {
-                self.place(
-                    Slice::Float {
-                        space: figure.space,
-                        height: figure.height,
-                        items: figure.items,
-                    },
-                    0.0,
-                );
+                if figure.spans {
+                    self.place_band(figure.space, figure.height, figure.items);
+                } else {
+                    self.place(
+                        Slice::Float {
+                            space: figure.space,
+                            height: figure.height,
+                            items: figure.items,
+                            spans: false,
+                        },
+                        0.0,
+                    );
+                }
             }
         }
         // Figures still waiting were written in a column now closed.
@@ -661,6 +752,29 @@ impl Pager {
         while !self.waiting.is_empty() {
             self.next_column();
         }
+    }
+}
+
+/// The footnotes the slices of a column carry.
+fn notes_of(placed: &[Placed]) -> impl Iterator<Item = &Footnote> {
+    placed.iter().flat_map(|placed| match &placed.slice {
+        Slice::Content { footnotes, .. } => footnotes.as_slice(),
+        _ => &[],
+    })
+}
+
+/// The height the footnotes of `placed` take at the foot of their column,
+/// with `count` more `notes` high, and the gap above them.
+fn notes_area(rule: FootnoteRule, placed: &[Placed], notes: f32, count: usize) -> f32 {
+    let held: f32 = notes_of(placed).map(|note| note.height).sum();
+    let total = count + notes_of(placed).count();
+    #[allow(clippy::cast_precision_loss, reason = "a column has few footnotes")]
+    let between = total.saturating_sub(1) as f32 * rule.spacing;
+
+    if total == 0 {
+        0.0
+    } else {
+        rule.gap + held + notes + between
     }
 }
 
@@ -717,6 +831,7 @@ mod tests {
             space: 2.0,
             height,
             items: vec![marker(height)],
+            spans: false,
         }
     }
 
@@ -1067,10 +1182,12 @@ mod tests {
                 space,
                 height,
                 items,
+                spans,
             } => Slice::Float {
                 space,
                 height,
                 items: tag(items),
+                spans,
             },
             other => other,
         }
@@ -1091,7 +1208,7 @@ mod tests {
             let mut slices = Vec::new();
             let mut figures = Vec::new();
             let mut contents = Vec::new();
-            for id in 1..=(10 + next(40)) {
+            for id in 1..=(10 + next(39)) {
                 #[allow(clippy::cast_possible_truncation, reason = "ids are small")]
                 let id = id as usize;
                 #[allow(clippy::cast_precision_loss, reason = "heights are small")]
@@ -1103,7 +1220,12 @@ mod tests {
                     },
                     1 | 2 => {
                         figures.push(id);
-                        float(5.0 + next(110) as f32)
+                        let height = 5.0 + next(110) as f32;
+                        if next(4) == 0 {
+                            spanning(height)
+                        } else {
+                            float(height)
+                        }
                     }
                     3 => Slice::PageBreak,
                     _ => {
@@ -1113,14 +1235,21 @@ mod tests {
                 };
                 slices.push(tagged(slice, id));
             }
-            let pages = paginate(slices, area(100.0));
+            let columns = if next(2) == 0 {
+                area(100.0)
+            } else {
+                two_columns()
+            };
+            let pages = paginate(slices, columns);
             #[allow(clippy::cast_possible_truncation, reason = "ids are small")]
             #[allow(clippy::cast_sign_loss, reason = "ids are positive")]
             let order: Vec<usize> = pages
                 .iter()
                 .flat_map(|(page, _)| &page.items)
                 .filter_map(|item| match item {
-                    Item::Fill { origin, .. } => Some(origin.0.round() as usize),
+                    // A second column adds 50 to the left edge; ids stay
+                    // below 50.
+                    Item::Fill { origin, .. } => Some(origin.0.round() as usize % 50),
                     _ => None,
                 })
                 .collect();
@@ -1202,5 +1331,88 @@ mod tests {
         // 10, 61, and the note's 24 leave too little for another 11. A
         // column draws its footnotes first.
         assert_eq!(heights(&pages), [vec![20.0, 10.0, 60.0], vec![10.0]]);
+    }
+
+    /// Each page's markers by their left edge.
+    fn lefts(pages: &[(Page, Option<Heads>)]) -> Vec<Vec<f32>> {
+        pages
+            .iter()
+            .map(|(page, _)| {
+                page.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Fill { origin, .. } => Some(origin.0),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_last_page_of_two_columns_ends_them_level() {
+        let two = Area {
+            columns: 2,
+            column_step: 50.0,
+            ..area(100.0)
+        };
+        let slices = (0..4).map(|_| content(20.0, false)).collect();
+
+        // Not four in the left column and none in the right.
+        assert_eq!(lefts(&paginate(slices, two)), [vec![0.0, 0.0, 50.0, 50.0]]);
+    }
+
+    fn spanning(height: f32) -> Slice {
+        Slice::Float {
+            space: 2.0,
+            height,
+            items: vec![marker(height)],
+            spans: true,
+        }
+    }
+
+    fn two_columns() -> Area {
+        Area {
+            columns: 2,
+            column_step: 50.0,
+            ..area(100.0)
+        }
+    }
+
+    #[test]
+    fn a_spanning_figure_heads_the_page_and_the_columns_begin_below_it() {
+        let pages = paginate(
+            vec![spanning(30.0), content(40.0, false), content(40.0, false)],
+            two_columns(),
+        );
+        let mut placed: Vec<(f32, f32)> = pages[0]
+            .0
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fill { origin, .. } => Some(*origin),
+                _ => None,
+            })
+            .collect();
+        placed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+
+        // The columns, evened out, each begin 32 down, below the figure.
+        assert_eq!(placed, [(0.0, 0.0), (0.0, 32.0), (50.0, 32.0)]);
+    }
+
+    #[test]
+    fn a_spanning_figure_written_below_the_top_waits_for_the_next_page() {
+        let pages = paginate(
+            vec![
+                content(60.0, false),
+                spanning(30.0),
+                float(10.0),
+                content(20.0, false),
+            ],
+            two_columns(),
+        );
+
+        // The figure after it waits behind it, so their order holds.
+        assert_eq!(heights(&pages), [vec![60.0, 20.0], vec![30.0, 10.0]]);
     }
 }

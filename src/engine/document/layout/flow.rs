@@ -371,7 +371,19 @@ impl<'a> Flow<'a> {
                     .cloned()
                     .flatten();
                 let width = settings.values.get("width").and_then(toml::Value::as_float);
+                // A figure spanning the page is set across every column.
+                let spans = self.style.page.columns > 1
+                    && settings.values.get("span").and_then(toml::Value::as_str) == Some("page");
+                let frame = if spans { self.body() } else { frame };
+                let before = self.slices.len();
                 self.figure(image, caption, label.as_deref(), width, directory, frame);
+                // Only the float this figure made, if it made one.
+                if let (true, Some(Slice::Float { spans: last, .. })) = (
+                    spans,
+                    self.slices.get_mut(before..).and_then(<[Slice]>::last_mut),
+                ) {
+                    *last = true;
+                }
             }
             BlockKind::Directive {
                 argument,
@@ -832,6 +844,7 @@ impl<'a> Flow<'a> {
                 space,
                 height,
                 items,
+                spans: false,
             });
         }
     }

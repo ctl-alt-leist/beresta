@@ -343,3 +343,28 @@ fn running_heads_name_the_chapter_and_the_section_of_each_page() {
     );
     assert!(unset.iter().all(String::is_empty));
 }
+
+#[test]
+fn a_figure_spanning_the_page_is_as_wide_as_both_columns() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sample/9. The Gauge Principle");
+    let image = root.join("+figures/field-torus.png");
+    let width = |settings: &str| {
+        let profile = format!("{MARGIN}[layout]\ncolumns = 2\n[layout.figures]\nwidth = 0.5\n");
+        let note = format!("::: figure figure.png\n\nA figure.\n\n:::{settings}\n");
+        pages_with(&profile, &note, Some(&image))
+            .iter()
+            .flat_map(|page| &page.items)
+            .find_map(|item| match item {
+                Item::Image { size, .. } => Some(size.0),
+                _ => None,
+            })
+            .expect("the figure is set")
+    };
+    // A4 less the margins is 451.28 wide; a column, 451.28 less the gap,
+    // halved.
+    let body = 595.28 - 144.0;
+
+    assert!((width("{span = \"page\"}") - 0.5 * body).abs() < 0.5);
+    assert!(width("") < 0.26 * body);
+}
