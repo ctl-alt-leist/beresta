@@ -27,3 +27,6 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
+# The house style names a result before returning it, with a blank line above
+# the return, so that every function ends on its value.
+let_and_return = "allow"
