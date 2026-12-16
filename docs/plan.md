@@ -108,9 +108,10 @@ Each step leaves the workspace building, linted, and tested.
    shown in red and reported. Paragraphs are broken by total fit with English hyphenation, and
    text takes curly quotes, dashes, and ellipses. Widows and orphans follow the profile. A figure
    and its caption float: set where written when they fit, otherwise opening the next page while the
-   text fills this one. The fidelity comparison is still to come. The two typesetters will not agree
-   pixel for pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
-   side-by-side review of the pages.
+   text fills this one. `tests/fidelity` holds the layout to the earlier compiler's PDF of the
+   sample: the same headings in order, the same 156 equation numbers, and the same 30 figures at the
+   same widths, within one percent. The two typesetters will not agree pixel for pixel, so beyond
+   those numbers fidelity is a side-by-side review of the pages.
 
 5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place
    of saved versions; then merging, tested on constructed histories; then the synced-folder and S3

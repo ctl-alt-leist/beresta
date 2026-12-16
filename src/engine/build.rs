@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::document::layout::flow::Flow;
 use crate::document::layout::fonts::FontBook;
+use crate::document::layout::pages::Page;
 use crate::document::layout::style::Style;
 use crate::document::model::Document;
 use crate::document::render::pdf::{PdfError, PdfInfo, write_pdf};
@@ -49,6 +50,24 @@ pub struct Build {
     pub issues: Vec<Issue>,
 }
 
+/// A target laid out as pages, before it is drawn.
+pub struct LaidOut {
+    /// The pages.
+    pub pages: Vec<Page>,
+    /// Problems found on the way, none of which stopped the layout.
+    pub issues: Vec<Issue>,
+    /// The fonts the pages use.
+    pub book: FontBook,
+    /// The style the pages were set in.
+    pub style: Style,
+    /// The document's title, for the PDF's information.
+    pub title: String,
+    /// The document's authors.
+    pub authors: Vec<String>,
+    /// Where the target is, made absolute.
+    pub target: PathBuf,
+}
+
 /// Where the PDF of `target` goes: beside it, named after it.
 #[must_use]
 pub fn output_path(target: &Path) -> PathBuf {
@@ -68,14 +87,14 @@ pub fn output_path(target: &Path) -> PathBuf {
     output
 }
 
-/// Builds `target` with the profile named `profile`, or the project's own,
-/// and writes the PDF beside it.
+/// Lays out `target` with the profile named `profile`, or the project's
+/// own, as pages.
 ///
 /// # Errors
 ///
-/// When the project cannot be read, the target is not part of its
-/// document, or the PDF cannot be written or saved.
-pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> {
+/// When the project cannot be read or the target is not part of its
+/// document.
+pub fn lay_out(target: &Path, profile: Option<&str>) -> Result<LaidOut, BuildError> {
     let project = Project::open(target, profile)?;
     let document = Document::read(&project)?;
     let absolute =
@@ -110,14 +129,40 @@ pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> 
         )
         .to_owned()
     };
-    let info = PdfInfo {
+
+    Ok(LaidOut {
+        pages,
+        issues,
+        book,
+        style,
         title,
         authors: project.document.authors.clone(),
-    };
+        target: absolute,
+    })
+}
+
+/// Builds `target` with the profile named `profile`, or the project's own,
+/// and writes the PDF beside it.
+///
+/// # Errors
+///
+/// When the project cannot be read, the target is not part of its
+/// document, or the PDF cannot be written or saved.
+pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> {
+    let LaidOut {
+        pages,
+        mut issues,
+        book,
+        style,
+        title,
+        authors,
+        target,
+    } = lay_out(target, profile)?;
+    let info = PdfInfo { title, authors };
     let (bytes, pdf_issues) = write_pdf(&pages, style.page.size, &book, info)?;
     issues.extend(pdf_issues);
 
-    let output = output_path(&absolute);
+    let output = output_path(&target);
     write_atomically(&output, &bytes)?;
 
     Ok(Build {

@@ -137,17 +137,23 @@ impl<'a> Flow<'a> {
                 self.style.text.font.clone(),
             ));
         }
-        let page = self.centered_page(&lines, 0.3);
+        let page = self.centered_page(&lines, 0.3, None);
         self.slices.push(Slice::TitlePage(page));
     }
 
-    /// Items of lines centered across the page, the first a third of the way down.
-    fn centered_page(&mut self, lines: &[(String, f32, FontChoice)], from_top: f32) -> Vec<Item> {
+    /// Items of lines centered across the page, the first `from_top` of the
+    /// way down, with `rule` under the first, as wide as its last line.
+    fn centered_page(
+        &mut self,
+        lines: &[(String, f32, FontChoice)],
+        from_top: f32,
+        rule: Option<RuleStyle>,
+    ) -> Vec<Item> {
         let frame = self.body();
         let mut y = from_top * self.style.page.size.1;
         let mut items = Vec::new();
 
-        for (text, size, font) in lines {
+        for (position, (text, size, font)) in lines.iter().enumerate() {
             let look = TextLook {
                 font: font.clone(),
                 size: *size,
@@ -159,8 +165,19 @@ impl<'a> Flow<'a> {
                 .set(&words(text, &look), frame.width, 0.0, Align::Center)
             {
                 y += line.ascent;
+                // A centered line's width runs to its right end, so its
+                // text starts as far from the left as it ends from the right.
+                let span = (frame.width - line.width, line.width);
                 items.extend(line_items(line, frame.left, y));
                 y += 0.6 * size;
+                if let (0, Some(rule)) = (position, rule) {
+                    let rule_y = y - 0.3 * size + 0.3 * self.style.headings.space_after;
+                    items.push(Item::Rule {
+                        from: (frame.left + span.0, rule_y),
+                        to: (frame.left + span.1, rule_y),
+                        style: rule,
+                    });
+                }
             }
             y += 0.6 * size;
         }
@@ -175,9 +192,10 @@ impl<'a> Flow<'a> {
                     let title = title_of(&entry.name);
                     let opens_page = match entry.division.role {
                         Role::Part => Some((title.to_owned(), self.style.headings.part_size)),
+                        // The chapter's number is its place in the whole book;
+                        // its page shows the title alone, as the reference does.
                         Role::Chapter if !is_inside_chapter => {
-                            let label = format!("{} {}", entry.division.number, title);
-                            Some((label, self.style.headings.sizes[0]))
+                            Some((title.to_owned(), self.style.headings.sizes[0]))
                         }
                         Role::Appendix => {
                             let letter = entry
@@ -195,7 +213,8 @@ impl<'a> Flow<'a> {
                     match opens_page {
                         Some((label, size)) if self.style.page.title_pages => {
                             let font = self.style.headings.font.clone();
-                            let page = self.centered_page(&[(label, size, font)], 0.4);
+                            let rule = self.style.headings.rule;
+                            let page = self.centered_page(&[(label, size, font)], 0.4, rule);
                             self.slices.push(Slice::TitlePage(page));
                         }
                         Some((label, _)) => self.heading_text(&label, 1),
