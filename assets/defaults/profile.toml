@@ -1,9 +1,11 @@
-# Presentation of the document: every visual value the page uses.
+# The default profile: every key a profile may set, with its default.
 #
-# Each key is named by its path (`typography.headings.section_size`) and is
-# read by the one layout engine that draws both the editor and the PDF.
-# Nothing visual is hardcoded anywhere in pinax: every value comes from
-# here, merged with the project's profile, which overrides any of them.
+# A project's profile (`.pinax/<name>.toml`) is laid over this file, table by
+# table, so a profile sets only what it changes. A key a profile sets that is
+# not here is reported, since pinax would not read it. Each key is named by its
+# path (`typography.headings.section_size`) and is read by the one layout
+# engine that draws both the editor and the PDF: nothing visual is hardcoded
+# anywhere in pinax.
 #
 # Lengths may use pt, px, cm, mm, in, em, or rem. A rem is 16px, as in print.
 # Font roles (`body_font`, `heading_font`, `code_font`) name a stack from
@@ -150,6 +152,9 @@ accent_color = "#4a7298"            # links, citations, footnote markers
 code_background = "#f6f8fa"
 code_border = "#e1e6eb"
 caption_color = "#4a5568"
+
+[bibliography]
+references_file = ""                # the bibliography, relative to the project root; "" for none
 
 [editor]
 # Read only by the editor; the compiler ignores this table.

@@ -1,0 +1,157 @@
+//! Reading whole projects: the sample, and the fixture projects here.
+
+use std::path::{Path, PathBuf};
+
+use pinax::project::{ProfileSource, Project, ProjectError, find_root};
+use toml::Value;
+
+fn repository() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn sample() -> PathBuf {
+    repository().join("docs/sample")
+}
+
+fn structure() -> PathBuf {
+    repository().join("tests/projects/structure")
+}
+
+fn note_paths(project: &Project) -> Vec<String> {
+    project
+        .notes
+        .iter()
+        .map(|place| place.relative.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn the_sample_compiles_its_sections_then_its_appendices() {
+    let project = Project::open(&sample(), None).unwrap();
+    let chapter = "9. The Gauge Principle";
+    let expected: Vec<String> = [
+        "1. Fibers.md",
+        "2. The Gauge Field.md",
+        "3. Fixing the Gauge.md",
+        "4. Gauge-Invariant Variables.md",
+        "5. Local and Global Structure.md",
+        "6. Surfaces as Gauge Theories.md",
+        "7. Non-Abelian Fibers and Wilson Loops.md",
+        "8. Charge and Spin.md",
+        "a. A Dialog on Charge and Spin.md",
+        "b. How Fields Occupy Their Spaces.md",
+        "c. Gauging the Root Surface.md",
+    ]
+    .iter()
+    .map(|name| format!("{chapter}/{name}"))
+    .collect();
+
+    assert_eq!(note_paths(&project), expected);
+    assert_eq!(project.title(), "The Gauge Principle");
+}
+
+#[test]
+fn the_sample_numbers_sections_from_file_numbers_and_letters_its_appendices() {
+    let project = Project::open(&sample(), None).unwrap();
+    let places: Vec<(usize, u32, Option<char>)> = project
+        .notes
+        .iter()
+        .map(|place| (place.heading_offset, place.first_section, place.appendix))
+        .collect();
+
+    assert_eq!(places[0], (1, 1, None));
+    assert_eq!(places[7], (1, 8, None));
+    assert_eq!(places[8], (1, 1, Some('a')));
+    assert_eq!(places[10], (1, 1, Some('c')));
+}
+
+#[test]
+fn a_project_is_found_from_any_path_inside_it() {
+    let note = sample().join("9. The Gauge Principle/1. Fibers.md");
+
+    assert_eq!(
+        find_root(&note).unwrap(),
+        pinax::project::paths::normalize(&sample())
+    );
+    assert!(matches!(
+        find_root(Path::new("/")),
+        Err(ProjectError::NotInProject(_))
+    ));
+}
+
+#[test]
+fn parts_chapters_sub_chapters_front_matter_and_appendices_take_their_places() {
+    let project = Project::open(&structure(), None).unwrap();
+    let expected = [
+        "i. Preface.md",
+        "I. Foundations/1. Introduction/1. Historical Context.md",
+        "I. Foundations/1. Introduction/2. Motivation and Scope.md",
+        "I. Foundations/2. Quantum Field Theory/1. Mathematical Foundations.md",
+        "I. Foundations/2. Quantum Field Theory/2. Feynman Diagrams.md",
+        "II. Frontiers/3. Black Holes/1. Thermodynamic Properties.md",
+        "II. Frontiers/3. Black Holes/2. Information Paradox.md",
+        "II. Frontiers/3. Black Holes/3. Toy Models/1. Two-Dimensional Gravity.md",
+        "A. Mathematical Reference/1. Useful Integrals.md",
+    ];
+
+    assert_eq!(note_paths(&project), expected);
+}
+
+#[test]
+fn parts_add_no_heading_level_and_chapters_sub_chapters_and_appendices_do() {
+    let project = Project::open(&structure(), None).unwrap();
+    let offsets: Vec<usize> = project
+        .notes
+        .iter()
+        .map(|place| place.heading_offset)
+        .collect();
+
+    assert_eq!(offsets, [0, 1, 1, 1, 1, 1, 1, 2, 1]);
+    assert_eq!(project.notes[8].appendix, Some('A'));
+}
+
+#[test]
+fn auxiliary_documents_and_companion_files_stay_out_of_the_document() {
+    let project = Project::open(&structure(), None).unwrap();
+    let paths = note_paths(&project);
+
+    assert!(
+        paths
+            .iter()
+            .all(|path| !path.starts_with('+') && path != "README.md")
+    );
+}
+
+#[test]
+fn the_profile_comes_from_the_document_type_and_as_overrides_it() {
+    let book = Project::open(&structure(), None).unwrap();
+    let article = Project::open(&structure(), Some("article")).unwrap();
+    let base_size = |project: &Project| {
+        project
+            .profile
+            .setting("typography.base_size")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+
+    assert_eq!(book.profile.name, "book");
+    assert_eq!(base_size(&book).as_deref(), Some("12px"));
+    assert_eq!(article.profile.name, "article");
+    assert_eq!(base_size(&article).as_deref(), Some("11px"));
+    assert_eq!(article.profile.sources.len(), 3);
+    assert!(matches!(article.profile.sources[1], ProfileSource::File(_)));
+}
+
+#[test]
+fn the_bibliography_is_read_from_the_project_root() {
+    let project = Project::open(&structure(), None).unwrap();
+    let bibliography = project.bibliography.unwrap();
+
+    assert_eq!(bibliography.references.len(), 5);
+    assert_eq!(
+        bibliography
+            .get("hawking-1975")
+            .map(|reference| reference.year.as_deref()),
+        Some(Some("1975"))
+    );
+}

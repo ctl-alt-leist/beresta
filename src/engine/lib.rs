@@ -8,9 +8,11 @@
 //! The architecture and the order of work are in `docs/architecture.md` and
 //! `docs/plan.md`.
 
+pub mod defaults;
 pub mod document;
 pub mod editor;
 pub mod history;
+pub mod issues;
 pub mod project;
 
 /// The engine's version, as the workspace declares it.

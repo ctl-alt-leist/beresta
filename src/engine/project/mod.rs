@@ -1,5 +1,122 @@
-//! Projects: the folder of notes and everything known about its files.
+//! Projects: a folder of notes read as one document.
 //!
-//! The path rule (what the `+` and `_` prefixes mean), roles from the file
-//! tree, document and tree order, profiles, atomic writes, the watcher, and
-//! search. See `docs/projects.md`.
+//! A project is a directory holding `.pinax/`. Its contents and their order
+//! come from the file tree ([`roles`], [`order`], [`tree`]) under the path rule
+//! ([`paths`]); what the document is comes from `+document.toml`
+//! ([`document_info`]); how it is set comes from its profile ([`profile`]);
+//! and its citations from the bibliography the profile names
+//! ([`bibliography`]). See `docs/projects.md`.
+
+pub mod bibliography;
+pub mod document_info;
+pub mod error;
+pub mod images;
+pub mod order;
+pub mod paths;
+pub mod profile;
+pub mod roles;
+pub mod tree;
+
+use std::path::{Path, PathBuf};
+
+use toml::Value;
+
+pub use bibliography::{Bibliography, Reference};
+pub use document_info::DocumentInfo;
+pub use error::ProjectError;
+pub use profile::{Profile, ProfileSource};
+pub use tree::{Entry, EntryKind, NotePlace};
+
+use crate::issues::Issue;
+use crate::project::paths::{PROJECT_DIRECTORY, normalize};
+
+/// A project, read: its document's information, its profile, its
+/// bibliography, and its contents in document order.
+#[derive(Clone, Debug)]
+pub struct Project {
+    /// The directory holding `.pinax/`.
+    pub root: PathBuf,
+    /// What the document is, from `+document.toml`.
+    pub document: DocumentInfo,
+    /// How it is set.
+    pub profile: Profile,
+    /// What it cites from, when the profile names a bibliography.
+    pub bibliography: Option<Bibliography>,
+    /// The directories and notes of the document, in document order.
+    pub contents: Vec<Entry>,
+    /// The notes, in the order they compile, each with its place.
+    pub notes: Vec<NotePlace>,
+    /// Problems found while reading that do not stop the work.
+    pub issues: Vec<Issue>,
+}
+
+impl Project {
+    /// Reads the project that `start`, a file or directory, belongs to,
+    /// set with the profile called `profile`, or else the one
+    /// `+document.toml` names.
+    ///
+    /// # Errors
+    ///
+    /// When `start` is in no project, or the project's configuration or
+    /// contents cannot be read.
+    pub fn open(start: &Path, profile: Option<&str>) -> Result<Self, ProjectError> {
+        let root = find_root(start)?;
+        let mut issues = Vec::new();
+        let document = DocumentInfo::read(&root, &mut issues)?;
+        let profile =
+            Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?;
+        let bibliography = match profile.setting("bibliography.references_file") {
+            Some(Value::String(file)) if !file.is_empty() => Some(Bibliography::read(
+                &normalize(&root.join(file)),
+                &mut issues,
+            )?),
+            _ => None,
+        };
+        let contents = tree::read_contents(&root, Path::new(""))?;
+        let notes = tree::note_places(&contents);
+
+        Ok(Self {
+            root,
+            document,
+            profile,
+            bibliography,
+            contents,
+            notes,
+            issues,
+        })
+    }
+
+    /// The document's title, or the root directory's name when it has none.
+    #[must_use]
+    pub fn title(&self) -> String {
+        let title = self.document.title.clone().unwrap_or_else(|| {
+            self.root
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+        });
+
+        title
+    }
+}
+
+/// The root of the project `start` belongs to: the nearest directory, from
+/// `start` upward, that holds `.pinax/`. A relative `start` is taken from
+/// the current directory, and symlinks keep the names they were given.
+///
+/// # Errors
+///
+/// When the current directory cannot be read, or no directory above
+/// `start` holds `.pinax/`.
+pub fn find_root(start: &Path) -> Result<PathBuf, ProjectError> {
+    let absolute = std::path::absolute(start).map_err(|source| ProjectError::Read {
+        path: start.to_path_buf(),
+        source,
+    })?;
+    let absolute = normalize(&absolute);
+    let root = absolute
+        .ancestors()
+        .find(|directory| directory.join(PROJECT_DIRECTORY).is_dir())
+        .map(Path::to_path_buf);
+
+    root.ok_or(ProjectError::NotInProject(absolute))
+}

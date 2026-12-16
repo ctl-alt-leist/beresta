@@ -1,0 +1,40 @@
+# The fixture's bibliography, in the reading library's format: a [[papers]]
+# array whose entries carry a handle and the work's details.
+
+[[papers]]
+handle = "bekenstein-1973"
+year = 1973
+title = "Black Holes and Entropy"
+authors = "Jacob D. Bekenstein"
+publication = "Physical Review D 7, 2333-2346"
+doi = "10.1103/PhysRevD.7.2333"
+
+[[papers]]
+handle = "misner-thorne-wheeler-1973"
+year = 1973
+title = "Gravitation"
+authors = "Charles W. Misner, Kip S. Thorne, John Archibald Wheeler"
+publication = "W. H. Freeman"
+
+[[papers]]
+handle = "hawking-1975"
+year = 1975
+title = "Particle Creation by Black Holes"
+authors = "Stephen W. Hawking"
+publication = "Communications in Mathematical Physics 43, 199-220"
+doi = "10.1007/BF02345020"
+
+[[papers]]
+handle = "weinberg-1995"
+year = 1995
+title = "The Quantum Theory of Fields, Volume I: Foundations"
+authors = "Steven Weinberg"
+publication = "Cambridge University Press"
+
+[[papers]]
+handle = "maldacena-1997"
+year = 1997
+title = "The Large N Limit of Superconformal Field Theories and Supergravity"
+authors = "Juan Maldacena"
+publication = "Advances in Theoretical and Mathematical Physics 2, 231-252"
+arxiv = "hep-th/9711200"

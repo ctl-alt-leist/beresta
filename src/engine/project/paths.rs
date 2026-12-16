@@ -1,0 +1,277 @@
+//! The path rule: what each path in a project is, read from the prefixes of
+//! its names. This is the one definition that compiling, the history, and the
+//! sync all ask, so the three cannot disagree about a path.
+
+use std::path::{Component, Path, PathBuf};
+
+/// The directory that marks a project's root and holds its profiles.
+pub const PROJECT_DIRECTORY: &str = ".pinax";
+
+/// The file, at the project root, that says what the document is.
+pub const DOCUMENT_FILE: &str = "+document.toml";
+
+/// The extension of a note.
+pub const NOTE_EXTENSION: &str = "md";
+
+/// Files that sit beside the content without being part of it, matched
+/// without regard to case.
+const COMPANION_FILES: [&str; 2] = ["readme.md", "claude.md"];
+
+/// The ending of an audio variant of a note, which sits beside its source.
+const AUDIO_VARIANT_ENDING: &str = ".audio.md";
+
+/// What the opening character of a name says about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prefix {
+    /// `+name`: auxiliary, used by the build or built on its own, and shared.
+    Auxiliary,
+    /// `_name`: scratch, ignored, and kept on the device.
+    Scratch,
+    /// `.name`: hidden, and the device's own.
+    Hidden,
+    /// Any other name.
+    Plain,
+}
+
+impl Prefix {
+    /// The prefix of `name`.
+    #[must_use]
+    pub fn of(name: &str) -> Self {
+        let prefix = match name.chars().next() {
+            Some('+') => Self::Auxiliary,
+            Some('_') => Self::Scratch,
+            Some('.') => Self::Hidden,
+            _ => Self::Plain,
+        };
+
+        prefix
+    }
+}
+
+/// What a path is to its project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    /// The document's tree: notes and the directories that hold them, and
+    /// any other file among them. Compiled when a note; shared.
+    Content,
+    /// Beside the content and not part of it: `+` paths (`+figures/`,
+    /// `+document.toml`, `+papers/`), and the companion files `README.md`,
+    /// `CLAUDE.md`, and audio variants (`*.audio.md`). Shared.
+    Auxiliary,
+    /// A profile: a `.toml` file directly inside `.pinax/`. Shared.
+    Profile,
+    /// A `_` path: scratch, ignored, and kept on the device.
+    Scratch,
+    /// A hidden path, or anything else in `.pinax/` (the build scratch, the
+    /// history): the device's own.
+    Local,
+}
+
+impl Membership {
+    /// The membership of `relative`, a path from the project root. Each name
+    /// along the path has a membership of its own, and the strictest decides,
+    /// so everything inside `_archive/` is scratch and everything inside
+    /// `+figures/` is auxiliary.
+    #[must_use]
+    pub fn of(relative: &Path) -> Self {
+        let names: Vec<String> = relative
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let membership = names
+            .iter()
+            .enumerate()
+            .map(|(position, name)| own_membership(name, &names[position + 1..]))
+            .fold(Self::Content, Self::stricter);
+
+        membership
+    }
+
+    /// Whether the path is versioned and synced.
+    #[must_use]
+    pub fn is_shared(self) -> bool {
+        matches!(self, Self::Content | Self::Auxiliary | Self::Profile)
+    }
+
+    /// How far the membership keeps a path from the shared document; of two
+    /// equally strict, the outer name's decides.
+    fn strictness(self) -> u8 {
+        let strictness = match self {
+            Self::Content => 0,
+            Self::Auxiliary | Self::Profile => 1,
+            Self::Scratch => 2,
+            Self::Local => 3,
+        };
+
+        strictness
+    }
+
+    fn stricter(self, other: Self) -> Self {
+        let stricter = if other.strictness() > self.strictness() {
+            other
+        } else {
+            self
+        };
+
+        stricter
+    }
+}
+
+/// The membership a name has on its own, given the names below it.
+fn own_membership(name: &str, below: &[String]) -> Membership {
+    let is_profile_file = below.len() == 1
+        && Prefix::of(&below[0]) != Prefix::Hidden
+        && Path::new(&below[0])
+            .extension()
+            .is_some_and(|extension| extension == "toml");
+    let membership = if name == PROJECT_DIRECTORY {
+        if is_profile_file {
+            Membership::Profile
+        } else {
+            Membership::Local
+        }
+    } else {
+        match Prefix::of(name) {
+            Prefix::Auxiliary => Membership::Auxiliary,
+            Prefix::Scratch => Membership::Scratch,
+            Prefix::Hidden => Membership::Local,
+            Prefix::Plain if below.is_empty() && is_companion(name) => Membership::Auxiliary,
+            Prefix::Plain => Membership::Content,
+        }
+    };
+
+    membership
+}
+
+fn is_companion(name: &str) -> bool {
+    let lower = name.to_lowercase();
+
+    COMPANION_FILES.contains(&lower.as_str()) || lower.ends_with(AUDIO_VARIANT_ENDING)
+}
+
+/// Whether a file name is a note's.
+#[must_use]
+pub fn is_note_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension == NOTE_EXTENSION)
+}
+
+/// Whether the file at `relative`, a path from the project root, compiles as
+/// part of the document.
+#[must_use]
+pub fn compiles(relative: &Path) -> bool {
+    let is_note = relative
+        .file_name()
+        .is_some_and(|name| is_note_name(&name.to_string_lossy()));
+
+    is_note && Membership::of(relative) == Membership::Content
+}
+
+/// `path` with `.` and `..` resolved by name, without consulting the file
+/// system, so that a path through a symlink keeps the name it was given.
+#[must_use]
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            other => normalized.push(other),
+        }
+    }
+
+    normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn membership(path: &str) -> Membership {
+        Membership::of(Path::new(path))
+    }
+
+    #[test]
+    fn notes_and_their_directories_are_content() {
+        assert_eq!(membership("1. Fibers.md"), Membership::Content);
+        assert_eq!(
+            membership("I. Foundations/1. Introduction/1. History.md"),
+            Membership::Content
+        );
+    }
+
+    #[test]
+    fn a_plus_path_and_everything_inside_it_is_auxiliary() {
+        assert_eq!(membership("+document.toml"), Membership::Auxiliary);
+        assert_eq!(membership("+figures/gauge/loop.svg"), Membership::Auxiliary);
+        assert_eq!(
+            membership("9. Chapter/+figures/a.png"),
+            Membership::Auxiliary
+        );
+    }
+
+    #[test]
+    fn companion_files_are_auxiliary_whatever_their_case() {
+        assert_eq!(membership("README.md"), Membership::Auxiliary);
+        assert_eq!(membership("1. Chapter/Claude.md"), Membership::Auxiliary);
+        assert_eq!(
+            membership("1. Chapter/2. Gauge.audio.md"),
+            Membership::Auxiliary
+        );
+    }
+
+    #[test]
+    fn a_directory_named_like_a_companion_is_content() {
+        assert_eq!(membership("readme.md/1. Note.md"), Membership::Content);
+    }
+
+    #[test]
+    fn scratch_is_never_shared_even_inside_an_auxiliary_path() {
+        assert_eq!(membership("_archive/old.md"), Membership::Scratch);
+        assert_eq!(membership("+papers/_drafts/a.md"), Membership::Scratch);
+        assert!(!Membership::Scratch.is_shared());
+    }
+
+    #[test]
+    fn profiles_are_shared_and_the_rest_of_the_project_directory_is_local() {
+        assert_eq!(membership(".pinax/book.toml"), Membership::Profile);
+        assert_eq!(membership(".pinax/build/note.pdf"), Membership::Local);
+        assert_eq!(membership(".pinax/build/book.toml"), Membership::Local);
+        assert_eq!(membership(".pinax/.hidden.toml"), Membership::Local);
+        assert_eq!(
+            membership("+audio/.pinax/audio.toml"),
+            Membership::Auxiliary
+        );
+        assert_eq!(membership("+audio/.pinax/build/a.pdf"), Membership::Local);
+    }
+
+    #[test]
+    fn hidden_paths_are_local() {
+        assert_eq!(membership(".git/config"), Membership::Local);
+        assert_eq!(membership("1. Chapter/.DS_Store"), Membership::Local);
+    }
+
+    #[test]
+    fn only_content_notes_compile() {
+        assert!(compiles(Path::new("1. Chapter/1. Note.md")));
+        assert!(!compiles(Path::new("1. Chapter/data.csv")));
+        assert!(!compiles(Path::new("README.md")));
+        assert!(!compiles(Path::new("+papers/Note.md")));
+        assert!(!compiles(Path::new("_drafts/Note.md")));
+    }
+
+    #[test]
+    fn normalizing_resolves_dots_by_name() {
+        assert_eq!(
+            normalize(Path::new("/p/ch/../shared/./a.png")),
+            PathBuf::from("/p/shared/a.png")
+        );
+    }
+}
