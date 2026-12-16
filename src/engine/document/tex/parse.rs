@@ -459,6 +459,24 @@ impl Parser {
             "text" | "textrm" | "textup" | "mbox" | "textnormal" | "textit" | "textbf" => {
                 Node::Text(self.raw_argument())
             }
+            // A congruence's modulus, `a \equiv b \pmod{n}`, set apart from
+            // what it qualifies, as amsmath sets it.
+            "pmod" => {
+                let modulus = self.argument();
+                Node::Group(vec![
+                    Node::Space(1.0),
+                    Node::Atom('(', Class::Open),
+                    Node::Operator("mod".to_owned(), false),
+                    Node::Space(6.0 / 18.0),
+                    modulus,
+                    Node::Atom(')', Class::Close),
+                ])
+            }
+            "bmod" => Node::Group(vec![
+                Node::Space(4.0 / 18.0),
+                Node::Operator("mod".to_owned(), false),
+                Node::Space(4.0 / 18.0),
+            ]),
             "operatorname" | "operatorname*" => {
                 let text = self.raw_argument();
                 Node::Operator(text, name.ends_with('*'))
@@ -707,6 +725,21 @@ mod tests {
                 sup: Some(_),
                 ..
             }]
+        ));
+    }
+
+    #[test]
+    fn a_modulus_is_set_apart_in_parentheses() {
+        let nodes = parse("a \\pmod{2π}");
+        let Node::Group(parts) = &nodes[1] else {
+            panic!("expected the modulus as a group, not {:?}", nodes[1]);
+        };
+        assert_eq!(parts[1], Node::Atom('(', Class::Open));
+        assert_eq!(parts[2], Node::Operator("mod".to_owned(), false));
+        assert_eq!(parts[5], Node::Atom(')', Class::Close));
+        assert!(matches!(
+            &parse("a \\bmod b")[1],
+            Node::Group(parts) if parts[1] == Node::Operator("mod".to_owned(), false)
         ));
     }
 
