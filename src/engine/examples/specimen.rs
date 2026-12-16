@@ -4,8 +4,9 @@
 //! cargo run --example specimen -- formulas.txt specimen.pdf [size] [math font]
 //! ```
 //!
-//! The math font is TeX Gyre Termes Math unless named; STIX Two Math takes
-//! its display integrals from STIX Integrals D, as a profile may.
+//! The math font is STIX Two Math, the default, unless named; STIX Two Math
+//! takes its display integrals from STIX Integrals D, as the default profile
+//! does.
 //!
 //! Each line of the formulas file is one formula, set in display style; a
 //! line starting `inline:` is set in text style, and `#` starts a comment.
@@ -76,15 +77,13 @@ fn text_items(
     (items, width)
 }
 
-/// The math font named by the fourth argument, TeX Gyre Termes Math when
-/// none is, and for STIX Two Math the integral font when it is installed.
+/// The math font named by the fourth argument, STIX Two Math when none
+/// is, and for STIX Two Math the integral font when it is installed.
 fn math_fonts(
     book: &mut FontBook,
     arguments: &[String],
 ) -> Result<(FontId, Option<FontId>), String> {
-    let family = arguments
-        .get(3)
-        .map_or("TeX Gyre Termes Math", String::as_str);
+    let family = arguments.get(3).map_or("STIX Two Math", String::as_str);
     let math_font = book
         .resolve(&font(family, false))
         .ok_or_else(|| format!("{family} is not installed"))?;
