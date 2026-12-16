@@ -88,12 +88,16 @@ Single letters overlap with Roman numerals, and the rules settle the overlap the
   an appendix.
 - Appendices use lowercase letters by the writer's convention.
 
-An appendix note's equations are labeled by its letter, so `a. Notation.md` numbers them (a.1), (a.2).
+An appendix labels its equations by its letter, so `a. Notation.md` numbers them (a.1), (a.2), and
+so does every note inside a lettered appendix directory, `A. Reference/1. Integrals.md` numbering
+(A.1), (A.2); a note's own letter comes before its directory's.
 
 ## Order
 
-**Document order** is the order the notes compile in. Within a directory: front matter, then Parts and
-chapters, then appendices, then unnumbered names, then `+` and `_` names last. Names compare naturally:
+**Document order** is the order the notes compile in, and it is read from the roles, so a name's
+place and its role cannot disagree. Within a directory: front matter, then Parts, then chapters, then
+appendices (by letter, so `c.` is the third, not the hundredth), then unnumbered names, then `+` and
+`_` names last. Names compare naturally:
 a run of digits is read as its number, so 7 precedes 10, and a chain of Roman numerals opening a name
 and marked by a period, as in `X.IV` or `IV.`, is read by value, so `X.IV` precedes `X.V`. A word that
 happens to be Roman letters, such as `MIX`, is left alone.
@@ -108,9 +112,15 @@ A profile is found from the project root: `+document.toml` names it through `typ
 `.pinax/<name>.toml` is loaded. A profile may extend others, `extends = "base.toml"` or a list, each
 resolved relative to the profile's own file and merged beneath it, table by table, so that the
 extending profile wins. A built-in preset is named `pinax:<name>` (`pinax:physical-review`,
-`pinax:jhep`); presets ship in `assets/defaults/profiles/` and may be overridden by copies in
-`~/.config/pinax/profiles/`. Every key a profile leaves unset comes from `assets/defaults/style.toml`.
-How the keys shape the page is in [presentation.md](presentation.md).
+`pinax:jhep`); presets live in `assets/defaults/profiles/` and are built into pinax. Every key a
+profile leaves unset comes from the default profile, `assets/defaults/profile.toml`, which lists every
+key a profile may set. A key a profile sets that the default profile lacks, or a value of the wrong
+kind (a number where a length string belongs), is reported by `pinax profiles` and `pinax check`, so a
+typo or a key from another tool never passes silently. How the keys shape the page is in
+[presentation.md](presentation.md).
+
+When neither `--as` nor `type` names a profile, `book` is used, and a project without
+`.pinax/book.toml` is set with the defaults alone. A profile that is named must exist.
 
 The app can view a note through any profile in its project without changing `+document.toml`, the way
 `--as` builds through one.
@@ -149,14 +159,16 @@ over the target, so an editor or script reading the file never sees part of a wr
 
 ## The command
 
-`pinax` works on a target path, a file or a directory, and finds its project by walking up. These are
-the commands planned for the first steps; each is documented here as it is built.
+`pinax` works on a target path, a file or a directory (the current directory by default), and finds
+its project by walking up. Every command takes `--as <profile>`.
 
 | Command | What it does |
 | --- | --- |
-| `pinax toc [target]` | print the project as a table of contents, in document order with roles |
-| `pinax files [target]` | list exactly the notes that compile, in order |
-| `pinax profiles [target]` | show the profile in force, its `extends` chain, and `+document.toml` |
-| `pinax check [target]` | report structural problems, unknown references, and missing images |
-| `pinax build [target] [--as profile] [--output path]` | build the PDF |
-| `pinax history`, `pinax sync` | the revision history and syncing (see [sync.md](sync.md)) |
+| `pinax toc [target] [--depth n]` | print the project as a table of contents, in document order with roles |
+| `pinax files [target]` | list exactly the notes that compile, in order, one path per line |
+| `pinax profiles [target]` | show the profile in force, where its settings come from, the document's information, and the bibliography |
+| `pinax check [target]` | report problems, and exit with a failure when there are any |
+
+Planned: `pinax build [target] [--output path]` to build the PDF, and `pinax history` and
+`pinax sync` (see [sync.md](sync.md)). `pinax check` grows with the model: unknown references and
+citations, and missing images.

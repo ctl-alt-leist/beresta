@@ -52,10 +52,21 @@ pinax/
 ├── assets/                        fonts, style defaults, built-in profiles, the icon
 ├── docs/                          these documents, and the sample project
 └── tests/
-    ├── conformance/               the source format's shared cases
+    ├── conformance/               the source format's shared cases, and their runner
+    ├── projects/                  reading whole projects, and the fixture projects
+    ├── cli/                       the pinax command, run as the writer runs it
     ├── fidelity/                  pinax's PDFs against the reference output
     └── python/                    the Python package
 ```
+
+The engine's built-in defaults (the default profile and the presets) are embedded from `assets/` by
+`engine/defaults.rs`, so every program reads one copy of them. Problems that do not stop the work (a
+key no one reads, a repeated bibliography handle) are `Issue`s, collected while reading and reported
+by the command and the app.
+
+Tests that need no files sit beside the code they test. Tests that read files live in `tests/`: the
+engine's integration tests are declared in its manifest with paths there, so the cases and projects
+sit beside the tests that read them.
 
 The tree stays hierarchical: a directory holds a kind of thing, and a flat `src/` of many sibling
 crates is avoided. A directory appears when the work it holds begins (`programs/app`, `bindings/swift`,

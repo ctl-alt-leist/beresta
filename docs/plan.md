@@ -40,8 +40,8 @@ there is one parser, one model, and one typesetter.
 - **Python** through PyO3, built by maturin and managed by uv: `import pinax`.
 
 - **The name is pinax everywhere.** The project anchor is `.pinax/`, the command is `pinax`, the
-  built-in presets are `pinax:<name>`, and the user configuration lives in `~/.config/pinax/`. Existing
-  projects are converted when the writer decides to convert them, not before.
+  built-in presets are `pinax:<name>`, and the Python package is `pinax`. Existing projects are
+  converted when the writer decides to convert them, not before.
 
 - **The hard parts are named and not avoided.** TeX math layout from OpenType math fonts, following
   TeX's rules, with Typst's math layout as a working reference; and a text editor with cursor,
@@ -69,7 +69,10 @@ Each step leaves the workspace building, linted, and tested.
    document order and the file-tree order; profile discovery with `extends` and the built-in presets;
    the bibliography; atomic writes; the watcher; search. Tests come from the editor's ordering and
    role rules and from `image-lookup-cases.json`. The command gains `pinax toc`, `pinax files`,
-   `pinax profiles`, and `pinax check`.
+   `pinax profiles`, and `pinax check`. *Done for reading a project:* the path rule, roles, order,
+   `+document.toml`, profiles with their key checking, the bibliography, image lookup, and the four
+   commands. Atomic writes, the watcher, and search come with the first program that writes or
+   watches (the build writes its PDF; the app watches).
 
 2. **The source format** (`engine/document/format`). A lossless parser of the dialect that keeps every
    mark and its span, with the pandoc rules for `$`, settings groups, and directives, passing the

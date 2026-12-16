@@ -1,7 +1,7 @@
 # Presentation
 
-Every visual value pinax uses is a TOML key. `assets/defaults/style.toml` lists them all, each with a
-comment, and a project's profile overrides any of them. The one layout engine that draws the editor,
+Every visual value pinax uses is a TOML key. The default profile, `assets/defaults/profile.toml`,
+lists them all, each with a comment, and a project's profile overrides any of them. The one layout engine that draws the editor,
 the reader, the pages, and the PDF reads the merged values, so the editor shows the page the PDF
 prints, at the printed text width and with the profile's typography. Nothing visual is hardcoded.
 
@@ -22,6 +22,7 @@ The defaults are grouped by what they shape:
 | `[layout.lists]`, `[layout.tables]`, `[layout.footnotes]`, `[layout.quotes]` | the parts they name |
 | `[layout.figures]` | figure and caption widths, caption style, labels, and `reference_text` |
 | `[styling]` | colors: text, headings, links and citations, code, captions |
+| `[bibliography]` | `references_file`, the bibliography (see [projects.md](projects.md)) |
 | `[editor]` | the editor alone: theme, zoom, colors of revealed source, syntax colors; the compiler ignores it |
 
 Lengths may be written in pt, px, cm, mm, in, em, or rem, where a rem is 16px. Keys ending in `_text`
