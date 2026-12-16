@@ -11,6 +11,7 @@
 
 pub mod change;
 mod commands;
+pub mod completion;
 mod formatting;
 pub mod history;
 mod input;
