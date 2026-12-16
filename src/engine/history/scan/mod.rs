@@ -1,1 +1,331 @@
-//! Scanning the folder against its index into revisions, detecting moves.
+//! The scan: the project folder against the index of what it last held, read
+//! into a snapshot. Size and modification time decide which files may have
+//! changed, and only those are read and hashed, so scanning an unchanged
+//! project reads no file.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::history::HistoryError;
+use crate::history::store::{ObjectName, Snapshot, Store, write_atomically};
+use crate::project::paths::{Membership, PROJECT_DIRECTORY};
+
+/// What the index knows of one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndexEntry {
+    /// Its length in bytes.
+    pub size: u64,
+    /// Its modification time in nanoseconds since 1970; zero when it was
+    /// too recent to trust, so the next scan reads it again.
+    pub modified: u64,
+    /// The blob of its contents.
+    pub blob: ObjectName,
+}
+
+/// The files as the last scan found them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Index {
+    /// Paths from the project root, `/` between names.
+    pub entries: BTreeMap<String, IndexEntry>,
+}
+
+/// A file modified this recently may change again within the same tick of
+/// its clock, so it is read again on the next scan.
+const RECENT_NANOSECONDS: u64 = 2_000_000_000;
+
+const INDEX_FILE: &str = "index";
+
+impl Index {
+    /// The index in `store`, empty when there is none.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be read, or a line is not an index line.
+    pub fn load(store: &Store) -> Result<Self, HistoryError> {
+        let path = store.directory().join(INDEX_FILE);
+        let text = if path.exists() {
+            fs::read_to_string(&path).map_err(|source| HistoryError::io(&path, source))?
+        } else {
+            String::new()
+        };
+        let entries = text
+            .lines()
+            .map(|line| {
+                let mut fields = line.splitn(4, ' ');
+                let mut next = || {
+                    fields
+                        .next()
+                        .ok_or_else(|| HistoryError::Corrupt(format!("an index line: {line}")))
+                };
+                let blob = next()?.parse()?;
+                let size = next()?.parse().unwrap_or(0);
+                let modified = next()?.parse().unwrap_or(0);
+                let path = next()?.to_owned();
+
+                Ok((
+                    path,
+                    IndexEntry {
+                        size,
+                        modified,
+                        blob,
+                    },
+                ))
+            })
+            .collect::<Result<_, HistoryError>>()?;
+
+        Ok(Self { entries })
+    }
+
+    /// Writes the index into `store`.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be written.
+    pub fn save(&self, store: &Store) -> Result<(), HistoryError> {
+        let mut text = String::new();
+        for (path, entry) in &self.entries {
+            let _ = writeln!(
+                text,
+                "{} {} {} {path}",
+                entry.blob, entry.size, entry.modified
+            );
+        }
+
+        write_atomically(&store.directory().join(INDEX_FILE), text.as_bytes())
+    }
+
+    /// The snapshot the index describes.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            files: self
+                .entries
+                .iter()
+                .map(|(path, entry)| (path.clone(), entry.blob))
+                .collect(),
+        }
+    }
+
+    /// Records a file at `path`, read from `file`, whose blob is `blob`.
+    ///
+    /// # Errors
+    ///
+    /// The file's metadata cannot be read.
+    pub fn record(
+        &mut self,
+        path: &str,
+        file: &Path,
+        blob: ObjectName,
+    ) -> Result<(), HistoryError> {
+        let metadata = fs::metadata(file).map_err(|source| HistoryError::io(file, source))?;
+        let entry = IndexEntry {
+            size: metadata.len(),
+            modified: trusted_time(&metadata),
+            blob,
+        };
+        self.entries.insert(path.to_owned(), entry);
+
+        Ok(())
+    }
+
+    /// Whether the file at `file` still holds what the index records for
+    /// `path`, read again when its size or time leaves that in doubt.
+    ///
+    /// # Errors
+    ///
+    /// The file exists and cannot be read.
+    pub fn is_current(&self, path: &str, file: &Path) -> Result<bool, HistoryError> {
+        let recorded = self.entries.get(path);
+        let current = match (recorded, fs::metadata(file)) {
+            (None, Err(_)) => true,
+            (None, Ok(_)) | (Some(_), Err(_)) => false,
+            (Some(entry), Ok(metadata)) => {
+                let is_unchanged = metadata.len() == entry.size
+                    && entry.modified != 0
+                    && nanoseconds(&metadata) == entry.modified;
+                is_unchanged || {
+                    let bytes = fs::read(file).map_err(|source| HistoryError::io(file, source))?;
+                    ObjectName::of(&bytes) == entry.blob
+                }
+            }
+        };
+
+        Ok(current)
+    }
+}
+
+/// Scans the project at `root` into a snapshot, storing the blob of every
+/// file that changed, and brings `index` up to date.
+///
+/// # Errors
+///
+/// A directory or a changed file cannot be read, or a blob stored.
+pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, HistoryError> {
+    let mut found = BTreeMap::new();
+    for (path, file) in shared_files(root)? {
+        let metadata = fs::metadata(&file).map_err(|source| HistoryError::io(&file, source))?;
+        let known = index.entries.get(&path).filter(|entry| {
+            entry.modified != 0
+                && entry.size == metadata.len()
+                && entry.modified == nanoseconds(&metadata)
+        });
+        let entry = if let Some(entry) = known {
+            *entry
+        } else {
+            let bytes = fs::read(&file).map_err(|source| HistoryError::io(&file, source))?;
+            IndexEntry {
+                size: metadata.len(),
+                modified: trusted_time(&metadata),
+                blob: store.put(&bytes)?,
+            }
+        };
+        found.insert(path, entry);
+    }
+    index.entries = found;
+
+    Ok(index.snapshot())
+}
+
+/// Every file of the project the path rule shares, as a path from the root
+/// with `/` between names, and where it is. Symbolic links are left out:
+/// what they point to is not the project's.
+///
+/// # Errors
+///
+/// A directory cannot be read.
+pub fn shared_files(root: &Path) -> Result<Vec<(String, PathBuf)>, HistoryError> {
+    let mut files = Vec::new();
+    let mut pending = vec![(String::new(), root.to_path_buf())];
+    while let Some((prefix, directory)) = pending.pop() {
+        let entries =
+            fs::read_dir(&directory).map_err(|source| HistoryError::io(&directory, source))?;
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = format!("{prefix}{name}");
+            let kind = entry.file_type().ok();
+            let membership = Membership::of(Path::new(&path));
+            let is_directory = kind.is_some_and(|kind| kind.is_dir());
+            let is_file = kind.is_some_and(|kind| kind.is_file());
+            // `.pinax/` is the device's own, but the profiles in it are
+            // shared, so it is opened while its other directories are not.
+            let opens = is_directory && (membership.is_shared() || path == PROJECT_DIRECTORY);
+            if opens {
+                pending.push((format!("{path}/"), entry.path()));
+            } else if is_file && membership.is_shared() && !path.contains('\n') {
+                files.push((path, entry.path()));
+            }
+        }
+    }
+    files.sort();
+
+    Ok(files)
+}
+
+fn nanoseconds(metadata: &fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        })
+}
+
+/// The modification time, or zero when it is too recent to vouch for the
+/// contents read with it.
+fn trusted_time(metadata: &fs::Metadata) -> u64 {
+    let modified = nanoseconds(metadata);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        });
+
+    if now.saturating_sub(modified) < RECENT_NANOSECONDS {
+        0
+    } else {
+        modified
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let root = directory.path();
+        for (path, text) in [
+            (".pinax/book.toml", "[layout]\n"),
+            (".pinax/build/out.pdf", "built"),
+            ("+document.toml", "title = \"T\"\n"),
+            ("1. Fibers.md", "# Fibers\n"),
+            ("2. Field/1. Links.md", "Links.\n"),
+            ("+figures/torus.svg", "<svg/>"),
+            ("_archive/old.md", "old"),
+            ("_loose.md", "loose"),
+            (".DS_Store", ""),
+            (".obsidian/app.json", "{}"),
+        ] {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().expect("a parent")).expect("a directory");
+            fs::write(file, text).expect("written");
+        }
+
+        directory
+    }
+
+    #[test]
+    fn the_scan_takes_what_the_path_rule_shares() {
+        let directory = project();
+        let files: Vec<String> = shared_files(directory.path())
+            .expect("the project is read")
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+
+        assert_eq!(
+            files,
+            [
+                "+document.toml",
+                "+figures/torus.svg",
+                ".pinax/book.toml",
+                "1. Fibers.md",
+                "2. Field/1. Links.md",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_whose_size_and_time_hold_is_not_read_again() {
+        let directory = project();
+        let root = directory.path();
+        let store = Store::open(root).expect("the store opens");
+        let mut index = Index::default();
+        let first = scan(root, &store, &mut index).expect("scanned");
+        // An index that claims a different blob for a file whose size and
+        // time it trusts shows whether the file was read.
+        let claimed = ObjectName::of(b"claimed");
+        for entry in index.entries.values_mut() {
+            entry.modified = 1;
+            entry.blob = claimed;
+        }
+        let note = root.join("1. Fibers.md");
+        let time = std::time::Duration::from_nanos(1);
+        fs::File::options()
+            .write(true)
+            .open(&note)
+            .and_then(|file| file.set_modified(UNIX_EPOCH + time))
+            .expect("the time is set");
+        let second = scan(root, &store, &mut index).expect("scanned");
+
+        assert_eq!(second.files["1. Fibers.md"], claimed);
+        assert_eq!(
+            second.files["2. Field/1. Links.md"],
+            first.files["2. Field/1. Links.md"]
+        );
+    }
+}
