@@ -747,6 +747,12 @@ impl ApplicationHandler<Changed> for App {
                 }
                 self.request_redraw();
             }
+            // macOS may drop what a hidden or covered window showed, and a
+            // window can open covered, its first frames drawn unseen; it is
+            // drawn again whenever it comes back into view or to the front.
+            WindowEvent::Occluded(false)
+            | WindowEvent::Focused(true)
+            | WindowEvent::ScaleFactorChanged { .. } => self.request_redraw(),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorLeft { .. } => {
                 if let Mode::Workspace(workspace) = &mut self.mode
