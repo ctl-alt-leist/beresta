@@ -3,6 +3,7 @@
 pub mod flow;
 pub mod fonts;
 pub mod pages;
+pub mod paginate;
 pub mod style;
 pub mod text;
 pub mod typography;

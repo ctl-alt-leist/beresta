@@ -119,9 +119,12 @@ files ──► project ──► format ──► model ──► resolution �
   wanting there becomes a test in `math/layout.rs` that measures the boxes.
 
 - **Layout** (`engine/document/layout`) sets the resolved document at the profile's geometry and
-  typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages,
-  with figures placed as floats by a cost the writer can read and tune. See
-  [presentation.md](presentation.md).
+  typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages.
+  `flow` sets the blocks as slices; `paginate` fills them into pages, a pure function of the slices
+  and the page's height, so its rules are tested on constructed pages. A figure with its caption is
+  a float: set where written when it fits, otherwise waiting while the text fills the page and then
+  opening the next, in order, and sent out before any hard page break. Placement by a cost the
+  writer can read and tune is still to come. See [presentation.md](presentation.md).
 
 - **Render** (`engine/document/render`) draws laid-out pages, through Vello to the screen and through
   krilla to PDF, from one description of the page.
@@ -186,7 +189,7 @@ a word, or centers as a display.
 │     │  display: the box is centered, its number at the right          │
 │     ▼                                                                 │
 │  layout/pages      pages of placed items: glyph runs, rules, images   │
-│     │              (captions kept with figures, widows and orphans)   │
+│     │              (figures float, widows and orphans kept)           │
 │     ▼                                                                 │
 │  render/pdf        write the PDF: embedded font subsets, images       │
 │                                                                       │

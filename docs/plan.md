@@ -100,15 +100,16 @@ Each step leaves the workspace building, linted, and tested.
    TeX math layout from an OpenType math font. `pinax build` on the sample is compared with the earlier
    compiler's output page by page (`tests/fidelity/`). The PDF is written beside what was compiled:
    `pinax build docs/sample` writes `docs/sample.pdf`, and a single note `x.md` writes `x.pdf`.
-   *Begun:* `pinax build` sets the sample as a 93-page PDF with its title page, chapter page,
+   *Begun:* `pinax build` sets the sample as an 87-page PDF with its title page, chapter page,
    headings, paragraphs in the profile's fonts, figures at their widths with numbered captions,
    tables, rules, equation numbers, references, and page numbers. Math is set by TeX's rules from the
    profile's OpenType math font, STIX Two Math by default, inline and displayed, with `aligned`
    rows, fractions, radicals, grown delimiters, accents, and limits; a command it does not know is
    shown in red and reported. Paragraphs are broken by total fit with English hyphenation, and
-   text takes curly quotes, dashes, and ellipses. Widows and orphans follow the profile, and a
-   caption stays with its figure. Floating figures and the fidelity comparison are still to come. The two typesetters will not agree pixel for
-   pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
+   text takes curly quotes, dashes, and ellipses. Widows and orphans follow the profile. A figure
+   and its caption float: set where written when they fit, otherwise opening the next page while the
+   text fills this one. The fidelity comparison is still to come. The two typesetters will not agree
+   pixel for pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
    side-by-side review of the pages.
 
 5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place

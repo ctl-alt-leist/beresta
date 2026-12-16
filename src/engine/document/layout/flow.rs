@@ -1,10 +1,6 @@
-//! The flow: the document's blocks set as slices, then the slices filled
-//! into pages.
-//!
-//! A slice is the smallest unit a page break may not split: a line of a
-//! paragraph, a figure's image, a table row. Space between blocks belongs
-//! to the slice after it and is dropped at the top of a page. A heading's
-//! slices keep with the slice after them, so no heading ends a page.
+//! The flow: the document's blocks set as slices, which `paginate` fills
+//! into pages. A heading's slices keep with the slice after them, so no
+//! heading ends a page; a figure and its caption are one float.
 //!
 //! Math is set by the math typesetter in the profile's math font; a
 //! command it cannot read is shown as written and reported.
@@ -13,6 +9,7 @@ use std::path::Path;
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::paginate::{Slice, paginate};
 use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
@@ -24,21 +21,6 @@ use crate::issues::Issue;
 use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};
 use crate::project::{Entry, EntryKind, Project};
-
-/// The smallest unit a page break may not split.
-enum Slice {
-    /// Content, its items placed from the slice's top.
-    Content {
-        space_before: f32,
-        height: f32,
-        items: Vec<Item>,
-        keep_with_next: bool,
-    },
-    /// A page of its own, with no page number: a title page or a divider.
-    TitlePage(Vec<Item>),
-    /// The next slice starts a page.
-    PageBreak,
-}
 
 /// Where a block is set: its left edge and its width.
 #[derive(Clone, Copy)]
@@ -603,7 +585,10 @@ impl<'a> Flow<'a> {
         let style = &self.style.figures;
         let path = find_image(image, directory, &self.project.root);
         let dimensions = path.as_ref().and_then(|path| imagesize::size(path).ok());
-        self.space(style.spacing);
+        // The figure is set as slices, then gathered into one float; the
+        // space owed to what came before waits for the text after it.
+        let owed = std::mem::take(&mut self.pending_space);
+        let first = self.slices.len();
 
         match (path, dimensions) {
             (Some(path), Some(dimensions)) => {
@@ -630,7 +615,7 @@ impl<'a> Flow<'a> {
                         origin: (left, 0.0),
                         size: (figure_width, height),
                     }],
-                    !caption.is_empty(),
+                    false,
                 );
             }
             _ => self
@@ -664,23 +649,45 @@ impl<'a> Flow<'a> {
             width: caption_width,
         };
         self.space(0.6 * look.size);
-        // A caption is read with its figure, so its lines stay together.
-        let first_line = self.slices.len();
         self.lines(
             &pieces,
             caption_frame,
             0.0,
             style.caption_align,
             style.caption_line_height,
-            true,
+            false,
         );
-        let has_caption = self.slices.len() > first_line;
-        if let (true, Some(Slice::Content { keep_with_next, .. })) =
-            (has_caption, self.slices.last_mut())
-        {
-            *keep_with_next = false;
+        self.pending_space = owed;
+        self.gather_float(first, self.style.figures.spacing);
+    }
+
+    /// Gathers the slices from `first` on into one float, stacked as they
+    /// would be set, with `space` above and below it.
+    fn gather_float(&mut self, first: usize, space: f32) {
+        let mut items = Vec::new();
+        let mut height = 0.0;
+        for (position, slice) in self.slices.drain(first..).enumerate() {
+            if let Slice::Content {
+                space_before,
+                height: slice_height,
+                items: slice_items,
+                ..
+            } = slice
+            {
+                if position > 0 {
+                    height += space_before;
+                }
+                items.extend(slice_items.into_iter().map(|item| item.moved_down(height)));
+                height += slice_height;
+            }
         }
-        self.space(style.spacing);
+        if !items.is_empty() {
+            self.slices.push(Slice::Float {
+                space,
+                height,
+                items,
+            });
+        }
     }
 
     fn code(&mut self, text: &str, frame: Frame) {
@@ -1023,62 +1030,7 @@ impl<'a> Flow<'a> {
         let page = &self.style.page;
         let top = page.margins[0];
         let bottom = page.size.1 - page.margins[1];
-        let mut pages: Vec<(Page, bool)> = Vec::new();
-        let mut current = Page::default();
-        let mut y = top;
-        let mut is_empty = true;
-        let slices = std::mem::take(&mut self.slices);
-        let kept = kept_heights(&slices);
-
-        for (slice, kept) in slices.into_iter().zip(kept) {
-            match slice {
-                Slice::TitlePage(items) => {
-                    if !is_empty {
-                        pages.push((std::mem::take(&mut current), true));
-                    }
-                    pages.push((Page { items }, false));
-                    y = top;
-                    is_empty = true;
-                }
-                Slice::PageBreak => {
-                    if !is_empty {
-                        pages.push((std::mem::take(&mut current), true));
-                        y = top;
-                        is_empty = true;
-                    }
-                }
-                Slice::Content {
-                    space_before,
-                    height,
-                    items,
-                    keep_with_next,
-                } => {
-                    // A slice kept with what follows breaks the page when the
-                    // kept run does not fit, unless no page could hold it.
-                    let run = if keep_with_next && height + kept <= bottom - top {
-                        kept
-                    } else {
-                        0.0
-                    };
-                    let space = if is_empty { 0.0 } else { space_before };
-                    if !is_empty && y + space + height + run > bottom {
-                        pages.push((std::mem::take(&mut current), true));
-                        y = top;
-                        is_empty = true;
-                    }
-                    let space = if is_empty { 0.0 } else { space_before };
-                    y += space;
-                    current
-                        .items
-                        .extend(items.into_iter().map(|item| item.moved_down(y)));
-                    y += height;
-                    is_empty = false;
-                }
-            }
-        }
-        if !is_empty {
-            pages.push((current, true));
-        }
+        let pages = paginate(std::mem::take(&mut self.slices), top, bottom);
 
         self.number_pages(pages)
     }
@@ -1188,39 +1140,6 @@ fn keeps_lines(position: usize, count: usize, orphans: usize, widows: usize) -> 
     is_inner && (position + 1 < orphans || position + widows >= count)
 }
 
-/// For each slice, the height of the slices kept with it after it: the run
-/// of content slices that each keep with the next, ending at the first that
-/// does not.
-fn kept_heights(slices: &[Slice]) -> Vec<f32> {
-    let mut kept = vec![0.0; slices.len()];
-
-    for position in (0..slices.len().saturating_sub(1)).rev() {
-        if let (
-            Slice::Content {
-                keep_with_next: true,
-                ..
-            },
-            Slice::Content {
-                space_before,
-                height,
-                ..
-            },
-        ) = (&slices[position], &slices[position + 1])
-        {
-            let following = match &slices[position + 1] {
-                Slice::Content {
-                    keep_with_next: true,
-                    ..
-                } => kept[position + 1],
-                _ => 0.0,
-            };
-            kept[position] = space_before + height + following;
-        }
-    }
-
-    kept
-}
-
 /// A set line's items, its left edge at `left`, its baseline at `baseline`.
 fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
     let mut items: Vec<Item> = line
@@ -1250,15 +1169,6 @@ fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {
 mod tests {
     use super::*;
 
-    fn content(height: f32, keep_with_next: bool) -> Slice {
-        Slice::Content {
-            space_before: 1.0,
-            height,
-            items: Vec::new(),
-            keep_with_next,
-        }
-    }
-
     fn line(text: (f32, f32), ink: (f32, f32)) -> SetLine {
         SetLine {
             text_ascent: text.0,
@@ -1285,18 +1195,6 @@ mod tests {
 
         assert!(excess > 0.0);
         assert!((tall - plain - excess).abs() < 1.0e-4, "only the top opens");
-    }
-
-    #[test]
-    fn a_kept_run_measures_to_its_end() {
-        let slices = vec![
-            content(10.0, true),
-            content(20.0, true),
-            content(30.0, false),
-            content(40.0, false),
-        ];
-
-        assert_eq!(kept_heights(&slices), [21.0 + 31.0, 31.0, 0.0, 0.0]);
     }
 
     #[test]

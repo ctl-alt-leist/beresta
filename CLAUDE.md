@@ -22,8 +22,9 @@ working here means pinax.
 
 - **Never touch `~/Notebook/`**: do not open, compile, or edit it with pinax, even to check something,
   until the writer says to convert it. Use `docs/sample/` or a scratch project in the scratchpad.
-- Work on a branch, never `main` (current: `rebuild`). Reader-sized commits, imperative subject, body
-  saying why. No push unless asked; no pull request without showing it first.
+- Work on a branch named for the work, never on `main`; merge it into `main` when it is complete,
+  tested, and linted. Fold small commits into reader-sized chunks before merging, imperative subject,
+  body saying why. No push unless asked; no pull request without showing it first.
 - **No AI attribution** in code, comments, commits, or pull requests: no Co-Authored-By lines. The one
   acknowledgment is the last line of README.md.
 - No new source-format constructs without the writer's direction.
