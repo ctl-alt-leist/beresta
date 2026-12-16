@@ -50,6 +50,21 @@ pub struct ViewLine {
     /// Whether it is a block drawn whole, as a figure or a display is, which
     /// a click enters at its start.
     pub is_block: bool,
+    /// The constructs drawn in place of their source on it, a citation, a
+    /// footnote mark, inline math, which a click anywhere on enters at
+    /// their start, as it does a block.
+    pub constructs: Vec<Construct>,
+}
+
+/// A construct drawn in place of its source, across a line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Construct {
+    /// Where it begins across.
+    pub left: f32,
+    /// Where it ends across.
+    pub right: f32,
+    /// Where its source begins.
+    pub offset: usize,
 }
 
 /// Where the cursor is drawn: a vertical bar.
@@ -129,8 +144,10 @@ impl NoteView {
         })
     }
 
-    /// The source position a click at `x`, `y` lands on: the nearest stop
-    /// of the line at that height, or of the nearest line.
+    /// The source position a click at `x`, `y` lands on: on the line at
+    /// that height, or the nearest line, the start of a block or of a
+    /// construct drawn in place of its source if the click is on one, and
+    /// otherwise the nearest stop.
     #[must_use]
     pub fn hit(&self, x: f32, y: f32) -> usize {
         let distance = |line: &ViewLine| {
@@ -147,15 +164,22 @@ impl NoteView {
             .min_by(|a, b| distance(a).total_cmp(&distance(b)));
 
         line.and_then(|line| {
+            let construct = line
+                .constructs
+                .iter()
+                .find(|construct| construct.left <= x && x < construct.right);
             if line.is_block {
-                line.stops.first()
+                line.stops.first().map(|stop| stop.offset)
+            } else if let Some(construct) = construct {
+                Some(construct.offset)
             } else {
                 line.stops
                     .iter()
                     .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+                    .map(|stop| stop.offset)
             }
         })
-        .map_or(0, |stop| stop.offset)
+        .unwrap_or(0)
     }
 
     /// The rectangles that show a selection from `from` to `to`: on each
@@ -464,7 +488,14 @@ impl Builder<'_> {
         let mut extra = Some(extra);
         for line in lines {
             let mut stops = extra.take().unwrap_or_default();
-            stops.extend(Self::stops_of(&line, left, pieces, &mut reached));
+            let mut constructs = Vec::new();
+            stops.extend(Self::stops_of(
+                &line,
+                left,
+                pieces,
+                &mut reached,
+                &mut constructs,
+            ));
             stops.sort_by(|a, b| a.x.total_cmp(&b.x));
             let (height, baseline) = line_box(&line, line_height);
             self.items.extend(line_items(line, left, self.y + baseline));
@@ -473,6 +504,7 @@ impl Builder<'_> {
                 height,
                 stops,
                 is_block: false,
+                constructs,
             });
             self.y += height;
         }
@@ -480,8 +512,15 @@ impl Builder<'_> {
 
     /// The stops of a set line, matching its runs to the text pieces and
     /// its math to the math pieces, in order, from where `reached` says the
-    /// lines before it stopped.
-    fn stops_of(line: &SetLine, left: f32, pieces: &Pieces, reached: &mut Reached) -> Vec<Stop> {
+    /// lines before it stopped. What is drawn in place of its source goes
+    /// into `constructs` too.
+    fn stops_of(
+        line: &SetLine,
+        left: f32,
+        pieces: &Pieces,
+        reached: &mut Reached,
+        constructs: &mut Vec<Construct>,
+    ) -> Vec<Stop> {
         let mut stops = Vec::new();
         for placed in &line.runs {
             let run = &placed.run;
@@ -507,6 +546,11 @@ impl Builder<'_> {
                         });
                     }
                     Origin::Atom(span) => {
+                        constructs.push(Construct {
+                            left: x,
+                            right: x + run.width(),
+                            offset: span.start,
+                        });
                         stops.push(Stop {
                             x,
                             offset: span.start,
@@ -526,6 +570,11 @@ impl Builder<'_> {
         }
         for (x, set) in &line.boxes {
             if let Some(span) = pieces.maths.get(reached.math) {
+                constructs.push(Construct {
+                    left: left + x,
+                    right: left + x + set.width,
+                    offset: span.start,
+                });
                 stops.push(Stop {
                     x: left + x,
                     offset: span.start,
@@ -549,6 +598,7 @@ impl Builder<'_> {
             height,
             stops: vec![Stop { x: left, offset }],
             is_block: false,
+            constructs: Vec::new(),
         });
         self.y += height;
     }
@@ -619,6 +669,7 @@ impl Builder<'_> {
                 top: self.y,
                 height,
                 is_block: true,
+                constructs: Vec::new(),
                 stops: vec![
                     Stop {
                         x: left,
@@ -723,6 +774,7 @@ impl Builder<'_> {
                     top: self.y,
                     height,
                     is_block: true,
+                    constructs: Vec::new(),
                     stops: vec![
                         Stop {
                             x: left,
@@ -765,6 +817,7 @@ impl Builder<'_> {
             top: self.y,
             height,
             is_block: true,
+            constructs: Vec::new(),
             stops: vec![
                 Stop {
                     x: left,
@@ -822,7 +875,13 @@ impl Builder<'_> {
             .filter(|_| self.lines.len() > first_line)
         {
             let (_, baseline) = line_box(&line, self.style.text.line_height);
-            let stops = Self::stops_of(&line, left, &marker, &mut Reached::default());
+            let stops = Self::stops_of(
+                &line,
+                left,
+                &marker,
+                &mut Reached::default(),
+                &mut Vec::new(),
+            );
             self.items
                 .extend(line_items(line, left, first_top + baseline));
             if let Some(view_line) = self.lines.get_mut(first_line) {
@@ -1140,6 +1199,24 @@ mod tests {
         assert_eq!(offsets(&view), [0, 11, 12]);
         let alone = self::view("$$\nx = 1\n$$\n", 20);
         assert!(!texts(&alone).contains("(1)"));
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_drawn_citation_or_math_enters_it_at_its_start() {
+        let text = "$$\nx = 1\n$$\n{#one}\n\nSee [@eq:one] and $a + b + c$ here.\n";
+        let drawn = view_among(text, None);
+        let line = drawn
+            .lines
+            .iter()
+            .find(|line| line.constructs.len() == 2)
+            .expect("the line with the citation and the math");
+        let middle = line.top + 0.5 * line.height;
+        for (construct, source) in line.constructs.iter().zip(["[@eq:one]", "$a + b"]) {
+            let start = text.find(source).expect("there");
+            let near_end = construct.right - 0.5;
+            assert_eq!(drawn.hit(construct.left + 0.5, middle), start);
+            assert_eq!(drawn.hit(near_end, middle), start, "{source}");
+        }
     }
 
     #[test]
