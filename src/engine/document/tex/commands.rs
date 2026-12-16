@@ -85,7 +85,15 @@ pub fn command_symbol(name: &str) -> Option<(char, Class)> {
         "natural" => ('♮', Or),
         "top" => ('⊤', Or),
         "bot" => ('⊥', Or),
-        "Box" => ('□', Or),
+        "Box" | "square" => ('□', Or),
+        "blacksquare" => ('■', Or),
+        "Diamond" | "lozenge" => ('◊', Or),
+        "blacklozenge" => ('⧫', Or),
+        "blacktriangle" => ('▴', Or),
+        "triangledown" => ('▽', Or),
+        "blacktriangledown" => ('▾', Or),
+        "diamond" => ('⋄', B),
+        "bigcirc" => ('◯', B),
         "imath" => ('ı', Or),
         "jmath" => ('ȷ', Or),
         "wp" => ('℘', Or),
@@ -286,5 +294,11 @@ mod tests {
         assert_eq!(operator_name("cos"), Some(("cos", false)));
         assert_eq!(operator_name("lim"), Some(("lim", true)));
         assert_eq!(operator_name("frac"), None);
+    }
+
+    #[test]
+    fn the_shapes_are_known() {
+        assert_eq!(command_symbol("square").map(|found| found.0), Some('□'));
+        assert_eq!(command_symbol("blacksquare").map(|found| found.0), Some('■'));
     }
 }

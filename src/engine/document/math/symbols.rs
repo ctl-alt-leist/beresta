@@ -56,7 +56,9 @@ pub enum Alphabet {
     Default,
     /// Upright: `\mathrm`, operator names.
     Roman,
-    /// `\mathbf`: bold upright.
+    /// `\mathbf`: bold upright, but lowercase Greek bold italic, as the
+    /// earlier editor's math set it, so a bold ψ keeps its shape apart from
+    /// a bold Ψ.
     Bold,
     /// `\boldsymbol`: bold, italic where the default is italic.
     BoldSymbol,
@@ -102,11 +104,10 @@ pub fn styled(character: char, alphabet: Alphabet) -> char {
         Alphabet::Bold if latin_lower => offset(0x1D41A, 'a'),
         Alphabet::Bold | Alphabet::BoldSymbol if digit => offset(0x1D7CE, '0'),
         Alphabet::Bold if greek_upper => offset(0x1D6A8, 'Α'),
-        Alphabet::Bold if greek_lower => offset(0x1D6C2, 'α'),
         Alphabet::BoldSymbol if latin_upper => offset(0x1D468, 'A'),
         Alphabet::BoldSymbol if latin_lower => offset(0x1D482, 'a'),
         Alphabet::BoldSymbol if greek_upper => offset(0x1D6A8, 'Α'),
-        Alphabet::BoldSymbol if greek_lower => offset(0x1D736, 'α'),
+        Alphabet::Bold | Alphabet::BoldSymbol if greek_lower => offset(0x1D736, 'α'),
         Alphabet::Script | Alphabet::RoundHand if latin_upper => script_upper(character),
         Alphabet::Script | Alphabet::RoundHand if latin_lower => offset(0x1D4B6, 'a'),
         Alphabet::DoubleStruck if latin_upper => double_struck_upper(character),
@@ -201,6 +202,13 @@ fn fraktur_upper(character: char) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bold_lowercase_greek_is_italic_and_bold_capitals_upright() {
+        assert_eq!(styled('ψ', Alphabet::Bold), '𝝍');
+        assert_eq!(styled('Ψ', Alphabet::Bold), '𝚿');
+        assert_eq!(styled('ψ', Alphabet::BoldSymbol), '𝝍');
+    }
 
     #[test]
     fn letters_take_their_alphabets() {
