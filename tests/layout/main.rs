@@ -234,3 +234,26 @@ fn a_rule_of_none_is_not_drawn() {
         Vec::<f32>::new()
     );
 }
+
+#[test]
+fn lines_are_spaced_by_the_line_height_times_the_size_in_any_font() {
+    let note = "word ".repeat(300);
+    let pitch = |font: &str| {
+        let profile = format!(
+            "{MARGIN}[typography]\nbase_size = \"10pt\"\nline_height = 1.5\n\
+             [typography.fonts]\nserif = [\"{font}\"]\n"
+        );
+        let mut baselines: Vec<f32> = runs(&pages(&profile, &note))
+            .into_iter()
+            .filter(|run| run.2 == "word")
+            .map(|run| run.1)
+            .collect();
+        baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+
+        baselines[2] - baselines[1]
+    };
+
+    // The two report different heights for the same size.
+    assert!((pitch("Times New Roman") - 15.0).abs() < 0.01);
+    assert!((pitch("TeX Gyre Termes") - 15.0).abs() < 0.01);
+}

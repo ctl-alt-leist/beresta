@@ -74,6 +74,9 @@ pub struct SetLine {
     pub text_ascent: f32,
     /// The descent of its text alone.
     pub text_descent: f32,
+    /// The size of its largest text, which with the line height sets the
+    /// distance between lines.
+    pub text_size: f32,
 }
 
 /// A part of a word: a raised glyph run, or set math.
@@ -351,6 +354,7 @@ impl Setter<'_> {
                         if rise == 0.0 {
                             line.text_ascent = line.text_ascent.max(loaded.ascent * run.size);
                             line.text_descent = line.text_descent.max(loaded.descent * run.size);
+                            line.text_size = line.text_size.max(run.size);
                         }
                         let run_width = run.width();
                         line.runs.push(Placed { x, rise, run });

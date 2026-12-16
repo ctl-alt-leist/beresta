@@ -1234,7 +1234,8 @@ fn words(text: &str, look: &TextLook) -> Vec<Piece> {
 }
 
 /// A line's height and its baseline from the top. Lines are spaced by
-/// their text, so baselines fall on an even grid; math or a raised mark
+/// their text, the line height times its size as CSS spaces them, whatever
+/// height the font reports, so baselines fall on an even grid; math or a raised mark
 /// that would reach past the line's share of the leading opens the line
 /// by only as much as it reaches, as TeX opens a line at its line-skip limit.
 fn line_box(line: &SetLine, line_height: f32) -> (f32, f32) {
@@ -1245,7 +1246,13 @@ fn line_box(line: &SetLine, line_height: f32) -> (f32, f32) {
         (line.ascent, line.descent)
     };
     let text = text_ascent + text_descent;
-    let natural = (line_height * text / 1.15).max(text);
+    // A line of math alone has no text size; its own extent stands in.
+    let size = if line.text_size > 0.0 {
+        line.text_size
+    } else {
+        text / 1.15
+    };
+    let natural = (line_height * size).max(text);
     let room_above = 0.5 * (natural + text_ascent - text_descent);
     let room_below = natural - room_above;
     // Beyond the line's own share, ink may reach into the empty half of the
