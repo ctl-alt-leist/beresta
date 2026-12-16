@@ -14,6 +14,12 @@ path = "main.rs"
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 pinax = { path = "../../engine" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
+
+# The command's tests run the built binary on the repository's projects.
+[[test]]
+name = "cli"
+path = "../../../tests/cli/main.rs"

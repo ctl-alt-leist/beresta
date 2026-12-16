@@ -1,0 +1,93 @@
+//! The `pinax` command, run as the writer runs it.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn repository() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn pinax(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pinax"))
+        .args(arguments)
+        .current_dir(repository())
+        .output()
+        .expect("the pinax command runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn toc_prints_the_outline_with_roles() {
+    let output = pinax(&["toc", "tests/projects/structure"]);
+    let expected = "\
+A Study of Quantum Field Theory
+
+i. Preface                                               front matter
+I. Foundations                                           part
+  1. Introduction                                        chapter
+    1. Historical Context
+    2. Motivation and Scope
+  2. Quantum Field Theory                                chapter
+    1. Mathematical Foundations
+    2. Feynman Diagrams
+II. Frontiers                                            part
+  3. Black Holes                                         chapter
+    1. Thermodynamic Properties
+    2. Information Paradox
+    3. Toy Models                                        sub-chapter
+      1. Two-Dimensional Gravity
+A. Mathematical Reference                                appendix A
+  1. Useful Integrals
+";
+
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), expected);
+}
+
+#[test]
+fn toc_depth_limits_how_deep_directories_open() {
+    let output = pinax(&["toc", "tests/projects/structure", "--depth", "1"]);
+    let lines: Vec<String> = stdout(&output).lines().skip(2).map(str::to_owned).collect();
+
+    assert_eq!(lines.len(), 4);
+    assert!(lines.iter().all(|line| !line.starts_with(' ')));
+}
+
+#[test]
+fn files_lists_the_notes_from_any_path_inside_the_project() {
+    let output = pinax(&["files", "docs/sample/9. The Gauge Principle/1. Fibers.md"]);
+    let files = stdout(&output);
+
+    assert_eq!(files.lines().count(), 11);
+    assert_eq!(
+        files.lines().next(),
+        Some("9. The Gauge Principle/1. Fibers.md")
+    );
+}
+
+#[test]
+fn check_fails_when_the_configuration_has_problems() {
+    let output = pinax(&["check", "tests/projects/structure"]);
+
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains(".pinax/book.toml: output is not read by pinax"));
+}
+
+#[test]
+fn a_path_outside_any_project_is_an_error() {
+    let output = pinax(&["toc", "/"]);
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not inside a pinax project"));
+}
+
+#[test]
+fn as_names_a_profile_that_must_exist() {
+    let output = pinax(&["profiles", "docs/sample", "--as", "journal"]);
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no profile named journal"));
+}
