@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use pinax::document::layout::pages::Item;
+use pinax::document::model::CitationStyle;
 
 use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane};
@@ -99,6 +100,10 @@ impl FieldChange {
 /// The width the status bar gives the view's switch.
 const VIEW_SLOT: f32 = 84.0;
 
+/// The width of the status bar's switch between citations by key and by
+/// number, after the view's.
+const CITE_SLOT: f32 = 108.0;
+
 /// The open note's pages, as they print, shown in place of the note.
 pub struct Paged {
     /// The fonts the pages use.
@@ -118,6 +123,8 @@ pub enum Control {
     Sidebar,
     /// The status bar's switch between the note and its pages.
     View,
+    /// The status bar's switch between citations by key and by number.
+    Citations,
 }
 
 /// Where a press began, so a drag goes on where it started.
@@ -166,6 +173,9 @@ pub struct Workspace {
     pub focus: Focus,
     /// The note's pages, while they are shown in place of the note.
     pub paged: Option<Paged>,
+    /// How citations print while editing, once chosen here; until then,
+    /// as each note's profile says.
+    pub citations: Option<CitationStyle>,
 }
 
 impl Workspace {
@@ -188,6 +198,7 @@ impl Workspace {
             search: None,
             focus: Focus::Note,
             paged: None,
+            citations: None,
         }
     }
 
@@ -212,7 +223,10 @@ impl Workspace {
         let was_paged = self.paged.take().is_some();
         let opened = NotePane::open(path.to_owned());
         match opened {
-            Ok(pane) => {
+            Ok(mut pane) => {
+                if self.citations.is_some() {
+                    pane.set_citations(self.citations);
+                }
                 self.note = Some(pane);
                 self.fit_note();
                 if was_paged {
@@ -349,18 +363,34 @@ impl Workspace {
     pub fn control_at(&self, (x, y): (f32, f32)) -> Option<Control> {
         let on_vault = !self.sidebar.is_hidden && Sidebar::vault_button().contains((x, y));
         let view_left = self.sidebar.width() + 12.0;
-        let on_view = self.note.is_some()
-            && y >= self.size.1 - STATUS
-            && x >= view_left
-            && x < view_left + VIEW_SLOT;
+        let in_status = self.note.is_some() && y >= self.size.1 - STATUS;
+        let on_view = in_status && x >= view_left && x < view_left + VIEW_SLOT;
+        let on_citations =
+            in_status && x >= view_left + VIEW_SLOT && x < view_left + VIEW_SLOT + CITE_SLOT;
         if on_vault {
             Some(Control::Vault)
         } else if self.sidebar_button().contains((x, y)) {
             Some(Control::Sidebar)
         } else if on_view {
             Some(Control::View)
+        } else if on_citations {
+            Some(Control::Citations)
         } else {
             None
+        }
+    }
+
+    /// Prints citations by number while editing if they print by key, and
+    /// by key if by number, in this note and every note opened after it.
+    /// The pages keep the profile's style, as they print.
+    pub fn toggle_citations(&mut self) {
+        if let Some(pane) = self.note.as_mut() {
+            let style = match pane.citation_style() {
+                CitationStyle::Key => CitationStyle::Numbered,
+                CitationStyle::Numbered => CitationStyle::Key,
+            };
+            self.citations = Some(style);
+            pane.set_citations(self.citations);
         }
     }
 
@@ -473,6 +503,10 @@ impl Workspace {
             }
             Target::Control(Control::View) => {
                 self.toggle_pages();
+                true
+            }
+            Target::Control(Control::Citations) => {
+                self.toggle_citations();
                 true
             }
             Target::FindBar => {
@@ -866,12 +900,29 @@ impl Workspace {
                     .label(switch, switch_look, (left + 12.0, baseline), VIEW_SLOT),
             );
         }
+        let citations = self.note.as_ref().map(|pane| match pane.citation_style() {
+            CitationStyle::Key => "cites: keys",
+            CitationStyle::Numbered => "cites: numbers",
+        });
+        if let Some(citations) = citations {
+            let citations_look = if self.hovered == Some(Control::Citations) {
+                look.in_color(ui::TEXT)
+            } else {
+                look
+            };
+            items.extend(self.ui.label(
+                citations,
+                citations_look,
+                (left + 12.0 + VIEW_SLOT, baseline),
+                CITE_SLOT,
+            ));
+        }
         let profile = self
             .note
             .as_ref()
             .map(|pane| format!("profile: {}", pane.profile));
         let left_texts: Vec<String> = profile.into_iter().chain(self.message.clone()).collect();
-        let mut from = left + 12.0 + switch.map_or(0.0, |_| VIEW_SLOT);
+        let mut from = left + 12.0 + switch.map_or(0.0, |_| VIEW_SLOT + CITE_SLOT);
         for text in &left_texts {
             let room = (x - from).max(0.0);
             let text_width = self.ui.width(text, look).min(room);
@@ -917,6 +968,7 @@ mod tests {
     use super::*;
     use crate::sidebar::{HEADER, ROW, WIDTH};
     use crate::vault::tests::vault_of;
+    use pinax::document::layout::pages::Item;
 
     fn workspace(files: &[&str]) -> (tempfile::TempDir, Workspace) {
         let root = vault_of(files);
@@ -1225,5 +1277,59 @@ mod tests {
         assert!(workspace.paged.is_some(), "another note opens in pages too");
         workspace.toggle_pages();
         assert!(workspace.paged.is_none());
+    }
+
+    #[test]
+    fn the_citation_switch_prints_works_by_number_or_by_key_in_every_note() {
+        let (root, mut workspace) =
+            workspace(&[".pinax/book.toml", "1. One.md", "2. Two.md", "works.toml"]);
+        std::fs::write(
+            root.path().join("works.toml"),
+            "[[papers]]\nhandle = \"page-1993\"\n\n[[papers]]\nhandle = \"wald-1984\"\n",
+        )
+        .expect("written");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[bibliography]\nreferences_file = \"works.toml\"\n",
+        )
+        .expect("written");
+        std::fs::write(root.path().join("1. One.md"), "First [@wald-1984].\n").expect("written");
+        std::fs::write(root.path().join("2. Two.md"), "Then [@page-1993].\n").expect("written");
+        let drawn = |workspace: &Workspace| -> String {
+            let pane = workspace.note.as_ref().expect("a note is open");
+            pane.view
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { run, .. } => Some(run.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        workspace.open(&root.path().join("2. Two.md"));
+        assert!(
+            drawn(&workspace).contains("[page-1993]"),
+            "{}",
+            drawn(&workspace)
+        );
+        let left = workspace.sidebar.width() + 14.0 + VIEW_SLOT;
+        let status = 800.0 - 0.5 * STATUS;
+        assert_eq!(
+            workspace.control_at((left, status)),
+            Some(Control::Citations)
+        );
+        workspace.press((left, status), false);
+        assert!(drawn(&workspace).contains("[2]"), "{}", drawn(&workspace));
+        workspace.open(&root.path().join("1. One.md"));
+        assert!(
+            drawn(&workspace).contains("[1]"),
+            "another note keeps the choice"
+        );
+        workspace.toggle_citations();
+        assert!(
+            drawn(&workspace).contains("[wald-1984]"),
+            "{}",
+            drawn(&workspace)
+        );
     }
 }

@@ -12,7 +12,7 @@ use crate::document::format::directives::Fence;
 use crate::document::format::settings::Settings;
 use crate::document::format::syntax::Span;
 
-pub use document::{Document, DocumentNote};
+pub use document::{CitationStyle, Document, DocumentNote};
 pub use lower::read_note;
 
 /// A note's model: its blocks, in order.

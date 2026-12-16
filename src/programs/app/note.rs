@@ -12,7 +12,7 @@ use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
-use pinax::document::model::Document;
+use pinax::document::model::{CitationStyle, Document};
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit};
 use pinax::project::Project;
@@ -159,6 +159,9 @@ pub struct NotePane {
     pub profile: String,
     /// What it is set among, when it is a note of a project.
     pub among: Option<Among>,
+    /// How its citations print in this view, when chosen here rather than
+    /// by the profile.
+    pub citations: Option<CitationStyle>,
     /// Its fonts.
     pub book: FontBook,
     /// It laid out.
@@ -197,6 +200,7 @@ impl NotePane {
             style,
             profile,
             among,
+            citations: None,
             book: FontBook::new(),
             view: NoteView::default(),
             width,
@@ -367,6 +371,26 @@ impl NotePane {
         self.relayout();
     }
 
+    /// Prints the note's citations in `style`, or as the profile says when
+    /// it is none.
+    pub fn set_citations(&mut self, style: Option<CitationStyle>) {
+        self.citations = style;
+        self.relayout();
+    }
+
+    /// How the note's citations print: as chosen for the view, else as its
+    /// profile says.
+    #[must_use]
+    pub fn citation_style(&self) -> CitationStyle {
+        let style = self.citations.unwrap_or_else(|| {
+            self.among
+                .as_ref()
+                .map_or_default(|among| CitationStyle::from_profile(&among.project.profile))
+        });
+
+        style
+    }
+
     /// Lays the note out again after a change, the document first taking
     /// in the text as edited so its numbers count what is on the page.
     pub fn relayout(&mut self) {
@@ -380,6 +404,9 @@ impl NotePane {
             if is_stale {
                 among.document.take_source(among.index, text);
             }
+            among.document.citation_style = self
+                .citations
+                .unwrap_or_else(|| CitationStyle::from_profile(&among.project.profile));
         }
         let setting = self.among.as_ref().map(|among| Setting {
             project: &among.project,

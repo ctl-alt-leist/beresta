@@ -162,6 +162,8 @@ caption_color = "#4a5568"
 
 [bibliography]
 references_file = ""                # the bibliography, relative to the project root; "" for none
+citation_style = "key"              # how a work is cited: by "key", [page-1993], or "numbered", [1], in order of first citation
+references_heading_text = "References"  # the heading over the list of works cited that closes the document
 
 [editor]
 # Read only by the editor; the compiler ignores this table.

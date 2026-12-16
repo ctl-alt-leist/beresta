@@ -13,6 +13,33 @@ use crate::project::{NotePlace, Project, ProjectError};
 /// The prefixes of keys that refer into the document rather than to the bibliography.
 const DOCUMENT_REFERENCE_PREFIXES: [&str; 2] = ["eq:", "fig:"];
 
+/// How a citation of a work in the bibliography prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CitationStyle {
+    /// By its key, as written: `[kogut-susskind-1975]`.
+    #[default]
+    Key,
+    /// By its number, in the order works are first cited: `[1]`.
+    Numbered,
+}
+
+impl CitationStyle {
+    /// The style `[bibliography] citation_style` names, "key" or
+    /// "numbered".
+    #[must_use]
+    pub fn from_profile(profile: &crate::project::Profile) -> Self {
+        let style = match profile
+            .setting("bibliography.citation_style")
+            .and_then(toml::Value::as_str)
+        {
+            Some("numbered") => Self::Numbered,
+            _ => Self::Key,
+        };
+
+        style
+    }
+}
+
 /// One note of the document.
 #[derive(Clone, Debug)]
 pub struct DocumentNote {
@@ -35,6 +62,11 @@ pub struct Document {
     pub references: BTreeMap<String, String>,
     /// How the document is numbered.
     pub numbering: NumberingSettings,
+    /// How a citation of a work prints: the profile's choice, which a view
+    /// may change for itself.
+    pub citation_style: CitationStyle,
+    /// The number of each work cited, in the order works are first cited.
+    pub citation_numbers: BTreeMap<String, usize>,
     /// References and citations that name nothing.
     pub issues: Vec<Issue>,
 }
@@ -66,10 +98,13 @@ impl Document {
         }
 
         let references = gather_references(&notes);
+        let citation_numbers = number_citations(&notes);
         let mut document = Self {
             notes,
             references,
             numbering,
+            citation_style: CitationStyle::from_profile(&project.profile),
+            citation_numbers,
             issues: Vec::new(),
         };
         document.issues = document.check_citations(project);
@@ -109,11 +144,12 @@ impl Document {
             counts = document_note.numbers.end;
         }
         self.references = gather_references(&self.notes);
+        self.citation_numbers = number_citations(&self.notes);
     }
 
     /// What a citation of `keys` prints: references into the document by
-    /// what their target prints, "Fig. 3", then bibliography keys in
-    /// brackets, as written.
+    /// what their target prints, "Fig. 3", then the works it cites in
+    /// brackets, by key as written or by number, as the style says.
     #[must_use]
     pub fn citation_text(&self, keys: &[String]) -> String {
         let references: Vec<String> = keys
@@ -121,18 +157,34 @@ impl Document {
             .filter(|key| key.contains(':'))
             .map(|key| self.reference_text(key).unwrap_or(key).to_owned())
             .collect();
-        let citations: Vec<&str> = keys
+        let works: Vec<&str> = keys
             .iter()
             .filter(|key| !key.contains(':'))
             .map(String::as_str)
             .collect();
+        let citations: Vec<String> = match self.citation_style {
+            CitationStyle::Key => works.iter().map(|key| (*key).to_owned()).collect(),
+            CitationStyle::Numbered => {
+                let mut numbers: Vec<usize> = works
+                    .iter()
+                    .filter_map(|key| self.citation_numbers.get(*key).copied())
+                    .collect();
+                numbers.sort_unstable();
+                numbers.dedup();
+                numbers.iter().map(ToString::to_string).collect()
+            }
+        };
+        let separator = match self.citation_style {
+            CitationStyle::Key => "; ",
+            CitationStyle::Numbered => ", ",
+        };
         let mut text = references.join(", ");
         if !citations.is_empty() {
             if !text.is_empty() {
                 text.push(' ');
             }
             text.push('[');
-            text.push_str(&citations.join("; "));
+            text.push_str(&citations.join(separator));
             text.push(']');
         }
 
@@ -226,6 +278,22 @@ fn cited_keys(note: &Note) -> Vec<(Span, String)> {
     keys
 }
 
+/// The number of each work the notes cite, counted in the order works are
+/// first cited; references into the document take none.
+fn number_citations(notes: &[DocumentNote]) -> BTreeMap<String, usize> {
+    let mut numbers = BTreeMap::new();
+    for document_note in notes {
+        for (_, key) in cited_keys(&document_note.note) {
+            if !key.contains(':') {
+                let next = numbers.len() + 1;
+                numbers.entry(key).or_insert(next);
+            }
+        }
+    }
+
+    numbers
+}
+
 /// What each reference key prints, from every note; the first note to name
 /// a key keeps it.
 fn gather_references(notes: &[DocumentNote]) -> BTreeMap<String, String> {
@@ -299,6 +367,34 @@ mod tests {
     }
 
     const EQUATION: &str = "$$\nx = 1\n$$\n";
+
+    #[test]
+    fn works_are_cited_by_key_or_numbered_in_the_order_first_cited() {
+        let (_root, project) = project(&[
+            ("1. One.md", "See [@b-2000], then [@a-1999; @b-2000].\n"),
+            ("2. Two.md", "Later [@c-2001] and [@a-1999].\n"),
+        ]);
+        let mut document = Document::read(&project).expect("it reads");
+        let keys =
+            |keys: &[&str]| -> Vec<String> { keys.iter().map(|key| (*key).to_owned()).collect() };
+        assert_eq!(document.citation_style, CitationStyle::Key);
+        assert_eq!(
+            document.citation_text(&keys(&["a-1999", "b-2000"])),
+            "[a-1999; b-2000]"
+        );
+        document.citation_style = CitationStyle::Numbered;
+        assert_eq!(document.citation_numbers["b-2000"], 1);
+        assert_eq!(document.citation_numbers["a-1999"], 2);
+        assert_eq!(document.citation_numbers["c-2001"], 3);
+        assert_eq!(
+            document.citation_text(&keys(&["c-2001", "a-1999"])),
+            "[2, 3]"
+        );
+        document.take_source(0, "First [@a-1999].\n");
+        assert_eq!(document.citation_numbers["a-1999"], 1);
+        assert_eq!(document.citation_numbers["c-2001"], 2);
+        assert!(!document.citation_numbers.contains_key("b-2000"));
+    }
 
     #[test]
     fn a_note_read_from_its_edited_source_numbers_the_notes_after_it_again() {

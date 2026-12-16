@@ -209,6 +209,69 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), BuildError> {
 mod tests {
     use super::*;
 
+    /// The text drawn on `pages`, run by run.
+    fn drawn_text(pages: &[crate::document::layout::pages::Page]) -> String {
+        pages
+            .iter()
+            .flat_map(|page| &page.items)
+            .filter_map(|item| match item {
+                crate::document::layout::pages::Item::Text { run, .. } => Some(run.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn the_works_cited_are_listed_at_the_end_as_they_are_cited() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
+        std::fs::write(
+            root.path().join("works.toml"),
+            "[[papers]]\nhandle = \"page-1993\"\nauthors = \"Don N. Page\"\nyear = 1993\n\
+             title = \"Information in Black Hole Radiation\"\n\
+             publication = \"Physical Review Letters 71\"\n\n\
+             [[papers]]\nhandle = \"hawking-1975\"\nauthors = \"Stephen Hawking\"\n\
+             year = 1975\ntitle = \"Particle Creation by Black Holes\"\n",
+        )
+        .expect("the bibliography");
+        let note = root.path().join("1. One.md");
+        std::fs::write(
+            &note,
+            "As shown [@page-1993], and before [@hawking-1975].\n",
+        )
+        .expect("the note");
+        let profile = |style: &str| {
+            format!(
+                "[bibliography]\nreferences_file = \"works.toml\"\ncitation_style = \"{style}\"\n"
+            )
+        };
+
+        std::fs::write(root.path().join(".pinax/book.toml"), profile("numbered"))
+            .expect("the profile");
+        let numbered = drawn_text(&lay_out(&note, None).expect("it lays out").pages);
+        assert!(numbered.contains("References"), "{numbered}");
+        assert!(
+            numbered.contains("[1]") && numbered.contains("[2]"),
+            "{numbered}"
+        );
+        let first = numbered.find("Don").expect("Page is listed");
+        let second = numbered.find("Stephen").expect("Hawking is listed");
+        assert!(first < second, "{numbered}");
+        assert!(numbered.contains("(1993)."), "{numbered}");
+        assert!(numbered.contains("71."), "{numbered}");
+
+        std::fs::write(root.path().join(".pinax/book.toml"), profile("key")).expect("the profile");
+        let by_key = drawn_text(&lay_out(&note, None).expect("it lays out").pages);
+        assert!(
+            by_key.replace(' ', "").contains("[page-1993]DonN.Page"),
+            "{by_key}"
+        );
+        let first = by_key.find("Stephen").expect("Hawking is listed");
+        let second = by_key.find("Don").expect("Page is listed");
+        assert!(first < second, "{by_key}");
+    }
+
     #[test]
     fn the_pdf_goes_beside_what_was_built() {
         let directory = tempfile::tempdir().expect("a temporary directory");

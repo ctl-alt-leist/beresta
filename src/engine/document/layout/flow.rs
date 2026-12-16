@@ -17,13 +17,15 @@ use crate::document::layout::style::{
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
-use crate::document::model::{Block, BlockKind, Document, DocumentNote, Inline, InlineKind};
+use crate::document::model::{
+    Block, BlockKind, CitationStyle, Document, DocumentNote, Inline, InlineKind,
+};
 use crate::document::tex::parse::parse;
 use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
 use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};
-use crate::project::{Entry, EntryKind, Project};
+use crate::project::{Entry, EntryKind, Project, Reference};
 
 /// Where a block is set: its left edge and its width.
 #[derive(Clone, Copy)]
@@ -43,6 +45,9 @@ pub struct Flow<'a> {
     /// Footnotes no line carries to the foot of a page, set at the end.
     footnotes: Vec<(String, Vec<Inline>)>,
     footnote_marks: Vec<String>,
+    /// The works cited so far, in the order they were first cited, for
+    /// the list of references.
+    cited: Vec<String>,
     /// The footnote definitions of the note being set, by label.
     definitions: HashMap<String, Vec<Inline>>,
     /// The numbers of the footnotes set at the foot of a page.
@@ -95,6 +100,7 @@ impl<'a> Flow<'a> {
             pending_space: 0.0,
             footnotes: Vec::new(),
             footnote_marks: Vec::new(),
+            cited: Vec::new(),
             definitions: HashMap::new(),
             footnotes_set: HashSet::new(),
             in_figure: false,
@@ -136,6 +142,7 @@ impl<'a> Flow<'a> {
         }
         self.entries(entries, false);
         self.footnote_section();
+        self.references_section();
         let pages = self.paginate();
 
         (pages, self.issues)
@@ -1024,6 +1031,83 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// The works the text cited, listed under the references heading: in
+    /// the order of their numbers when citations are numbered, else by key.
+    /// A key the bibliography does not hold is left out, as it was reported
+    /// where it was cited.
+    fn references_section(&mut self) {
+        let mut cited = std::mem::take(&mut self.cited);
+        match self.document.citation_style {
+            CitationStyle::Numbered => cited.sort_by_key(|key| {
+                self.document
+                    .citation_numbers
+                    .get(key)
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            }),
+            CitationStyle::Key => cited.sort(),
+        }
+        let listed: Vec<(String, String)> =
+            self.project
+                .bibliography
+                .as_ref()
+                .map_or_else(Vec::new, |bibliography| {
+                    cited
+                        .iter()
+                        .filter_map(|key| {
+                            bibliography
+                                .get(key)
+                                .map(|work| (self.citation_label(key), describe(work)))
+                        })
+                        .collect()
+                });
+
+        if !listed.is_empty() {
+            let heading = self
+                .project
+                .profile
+                .setting("bibliography.references_heading_text")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("References")
+                .to_owned();
+            self.heading_text(&heading, 2);
+            let look = TextLook {
+                size: self.style.footnote_size,
+                ..self.body_look()
+            };
+            let frame = self.column();
+            for (label, description) in &listed {
+                let mut pieces = words(label, &look);
+                pieces.push(Piece::Space);
+                pieces.extend(words(description, &look));
+                self.space(0.3 * look.size);
+                self.lines(
+                    &pieces,
+                    frame,
+                    0.0,
+                    self.style.text.align,
+                    self.style.footnote_line_height,
+                    false,
+                );
+            }
+        }
+    }
+
+    /// How the list of references labels the work `key`: its number or
+    /// its key, in brackets, as citations print it.
+    fn citation_label(&self, key: &str) -> String {
+        let label = match self.document.citation_style {
+            CitationStyle::Numbered => self
+                .document
+                .citation_numbers
+                .get(key)
+                .map_or_else(|| key.to_owned(), ToString::to_string),
+            CitationStyle::Key => key.to_owned(),
+        };
+
+        format!("[{label}]")
+    }
+
     fn footnote_number(&mut self, label: &str) -> usize {
         let position = self.footnote_marks.iter().position(|mark| mark == label);
 
@@ -1092,6 +1176,11 @@ impl<'a> Flow<'a> {
                 InlineKind::Cite(keys) => {
                     let accent = self.accent_look(look);
                     pieces.extend(words(&self.document.citation_text(keys), &accent));
+                    for key in keys.iter().filter(|key| !key.contains(':')) {
+                        if !self.cited.contains(key) {
+                            self.cited.push(key.clone());
+                        }
+                    }
                 }
                 InlineKind::FootnoteReference(label) => {
                     let number = self.footnote_number(label);
@@ -1559,6 +1648,29 @@ fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {
         to: (left + width, 0.0),
         style,
     }
+}
+
+/// A work as the list of references prints it: its authors and year, its
+/// title, and where it appeared, each part only when the work has it.
+fn describe(work: &Reference) -> String {
+    let mut text = work.authors.clone();
+    if let Some(year) = &work.year {
+        text.push_str(" (");
+        text.push_str(year);
+        text.push(')');
+    }
+    let parts = [Some(work.title.as_str()), work.publication.as_deref()];
+    for part in parts.into_iter().flatten().filter(|part| !part.is_empty()) {
+        if !text.is_empty() {
+            text.push_str(". ");
+        }
+        text.push_str(part.trim_end_matches('.'));
+    }
+    if !text.is_empty() {
+        text.push('.');
+    }
+
+    text
 }
 
 #[cfg(test)]
