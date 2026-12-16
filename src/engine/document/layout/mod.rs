@@ -5,4 +5,5 @@ pub mod fonts;
 pub mod pages;
 pub mod style;
 pub mod text;
+pub mod typography;
 pub mod units;

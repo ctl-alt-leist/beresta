@@ -80,7 +80,7 @@ Each step leaves the workspace building, linted, and tested.
    (CommonMark's, GitHub tables, display math with attached settings, directives, footnote
    definitions) and inlines (pandoc math, emphasis by CommonMark's delimiter rules, links, and the
    bracketed references), passing the settings, directive, and block cases and reading every note of
-   the sample whole. The environment and row-gap cases are TeX passes and come with the math in step 4.
+   the sample whole. The environment and row-gap cases are TeX passes, run against the math passes.
 
 3. **The model** (`engine/document/model`). Lowering to typed blocks and inlines, numbering by section
    and by letter in appendices, reference resolution, citations against the bibliography, and the
@@ -95,11 +95,14 @@ Each step leaves the workspace building, linted, and tested.
    TeX math layout from an OpenType math font. `pinax build` on the sample is compared with the earlier
    compiler's output page by page (`tests/fidelity/`). The PDF is written beside what was compiled:
    `pinax build docs/sample` writes `docs/sample.pdf`, and a single note `x.md` writes `x.pdf`.
-   *Begun:* `pinax build` sets the sample as a 94-page PDF with its title page, chapter page,
-   headings, paragraphs justified in the profile's fonts, figures at their widths with numbered
-   captions, tables, rules, equation numbers, references, and page numbers. Math is set as its TeX
-   source until the math typesetter replaces it; hyphenation, widows and orphans, and the fidelity
-   comparison are still to come. The two typesetters will not agree pixel for
+   *Begun:* `pinax build` sets the sample as a 90-page PDF with its title page, chapter page,
+   headings, paragraphs in the profile's fonts, figures at their widths with numbered captions,
+   tables, rules, equation numbers, references, and page numbers. Math is set by TeX's rules from the
+   profile's OpenType math font, STIX Two Math by default, inline and displayed, with `aligned`
+   rows, fractions, radicals, grown delimiters, accents, and limits; a command it does not know is
+   shown in red and reported. Paragraphs are broken by total fit with English hyphenation, and
+   text takes curly quotes, dashes, and ellipses. Widows and orphans and the fidelity comparison are
+   still to come. The two typesetters will not agree pixel for
    pixel, so fidelity means the same numbering, the same structure, figures at the same widths, and a
    side-by-side review of the pages.
 
@@ -128,8 +131,8 @@ checked early, and the math typesetter is built against the sample's equations a
 
 ## Open decisions
 
-- Which OpenType math font is the default (STIX Two Math beside Times-like text, or New Computer
-  Modern Math beside Computer Modern text), and which text faces ship with pinax.
+- Which text faces ship with pinax. The math font is STIX Two Math by default, beside Times-like
+  text, falling back to New Computer Modern Math and Latin Modern Math.
 - What becomes of the earlier compiler's other outputs: HTML, DOCX, slides, and audiobook variants.
 - The reading library (the catalog of papers that citations resolve against) and whether pinax
   organizes it, beyond reading it as a bibliography.

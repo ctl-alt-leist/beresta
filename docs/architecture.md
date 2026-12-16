@@ -97,6 +97,11 @@ files ──► project ──► format ──► model ──► resolution �
   [document-model.md](document-model.md).
 
 - **Math** (`engine/document/math`) lays out TeX math from an OpenType math font by TeX's rules.
+  `parse` reads TeX into a tree of atoms, scripts, fractions, radicals, delimited groups, accents,
+  and environments; `symbols` names the commands, the classes TeX spaces by, and the math
+  alphabets; `layout` sets the tree as a box, every distance read from the font's MATH table, with
+  delimiters and large operators grown from the font's variants and assemblies; `passes` rewrites a
+  display's TeX before it is read, as the profile's row gap does.
 
 - **Layout** (`engine/document/layout`) sets the resolved document at the profile's geometry and
   typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages,

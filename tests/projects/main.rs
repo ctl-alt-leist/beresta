@@ -216,3 +216,33 @@ fn the_sample_numbers_its_equations_by_section_and_by_letter() {
     );
     assert!(document.issues.is_empty(), "{:?}", document.issues);
 }
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the copy's directory");
+    for entry in std::fs::read_dir(from).expect("the directory copied") {
+        let path = entry.expect("an entry of the directory").path();
+        let target = to.join(path.file_name().expect("an entry's name"));
+        if path.is_dir() {
+            copy_tree(&path, &target);
+        } else if path.extension().is_none_or(|extension| extension != "pdf") {
+            std::fs::copy(&path, &target).expect("the file copied");
+        }
+    }
+}
+
+#[test]
+fn the_sample_builds_with_every_command_of_its_math_known() {
+    let parent = tempfile::tempdir().unwrap();
+    let copy = parent.path().join("sample");
+    copy_tree(&sample(), &copy);
+
+    let build = pinax::build::build(&copy, None).unwrap();
+    let issues: Vec<String> = build
+        .issues
+        .iter()
+        .map(|issue| format!("{}: {}", issue.origin, issue.message))
+        .collect();
+
+    assert!(issues.is_empty(), "{issues:#?}");
+    assert!(build.pages > 50);
+}

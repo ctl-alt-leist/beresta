@@ -3,6 +3,7 @@
 
 mod format;
 mod image_lookup;
+mod math_passes;
 
 use std::path::PathBuf;
 

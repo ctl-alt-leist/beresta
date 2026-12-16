@@ -5,9 +5,10 @@
 //! last line of a paragraph keeps its natural spacing.
 
 use crate::document::layout::fonts::{FontBook, FontId};
-use crate::document::layout::pages::{Glyph, GlyphRun};
+use crate::document::layout::pages::GlyphRun;
 use crate::document::layout::style::{Align, FontChoice};
 use crate::document::layout::units::Color;
+use crate::document::math::layout::MathBox;
 
 /// Faces tried for a character the chosen font lacks, in order.
 const FALLBACK_FAMILIES: [&str; 5] = [
@@ -36,6 +37,8 @@ pub struct TextLook {
 pub enum Piece {
     /// Text without spaces in it, or with spaces that must not break.
     Text(String, TextLook),
+    /// Set math, which never breaks, in the look of the text around it.
+    Math(MathBox, TextLook),
     /// A space a line may break at, as wide as a space of the look before it.
     Space,
     /// A line break.
@@ -58,6 +61,8 @@ pub struct Placed {
 pub struct SetLine {
     /// Its runs.
     pub runs: Vec<Placed>,
+    /// Its math, each box with its start from the line's left edge.
+    pub boxes: Vec<(f32, MathBox)>,
     /// Its width.
     pub width: f32,
     /// How far its tallest text rises above the baseline.
@@ -66,18 +71,72 @@ pub struct SetLine {
     pub descent: f32,
 }
 
-/// One unbreakable word: its runs, as they are shaped.
+/// A part of a word: a raised glyph run, or set math.
+enum Part {
+    Run(GlyphRun, f32),
+    Math(MathBox),
+}
+
+/// How a fragment of a word may end a line.
+enum Split {
+    /// It does not end inside a word.
+    None,
+    /// After a hyphen written in the word, which stays as written.
+    Explicit,
+    /// At a hyphenation point, where a hyphen is added: its run and rise.
+    Hyphen(GlyphRun, f32),
+}
+
+/// One unbreakable word, or a fragment of one between hyphenation points:
+/// its parts, as they are shaped.
 struct Word {
-    runs: Vec<(GlyphRun, f32)>,
+    runs: Vec<Part>,
     width: f32,
     space_after: f32,
     breaks_after: bool,
+    split: Split,
 }
+
+impl Word {
+    fn new() -> Self {
+        Self {
+            runs: Vec::new(),
+            width: 0.0,
+            space_after: 0.0,
+            breaks_after: false,
+            split: Split::None,
+        }
+    }
+
+    /// The width a hyphen adds when a line ends after this word.
+    fn hyphen_width(&self) -> f32 {
+        match &self.split {
+            Split::Hyphen(run, _) => run.width(),
+            Split::None | Split::Explicit => 0.0,
+        }
+    }
+}
+
+/// The badness TeX gives a line stretched or shrunk by `ratio` of what its
+/// spaces allow, capped where a line is as bad as it can be.
+fn badness(ratio: f32) -> f32 {
+    (100.0 * ratio.abs().powi(3)).min(10_000.0)
+}
+
+/// A space may grow by half its width and shrink by a third, as TeX's do.
+const STRETCH: f32 = 0.5;
+const SHRINK: f32 = 1.0 / 3.0;
+
+/// The demerits of ending a line at a hyphen, and of two such lines in a row.
+const HYPHEN_DEMERITS: f32 = 50.0 * 50.0;
+const DOUBLE_HYPHEN_DEMERITS: f32 = 3000.0;
 
 /// Shapes text and breaks it into lines, with the fonts of the document.
 pub struct Setter<'a> {
     /// The document's fonts.
     pub book: &'a mut FontBook,
+    /// Whether justified text breaks words at hyphenation points.
+    pub hyphenates: bool,
 }
 
 impl Setter<'_> {
@@ -98,13 +157,10 @@ impl Setter<'_> {
         let mut segments: Vec<(Option<FontId>, String)> = Vec::new();
 
         for character in text.chars() {
-            let has = |book: &FontBook, id: FontId| {
-                book.get(id)
-                    .face()
-                    .is_some_and(|face| face.glyph_index(character).is_some())
-            };
             let font = match primary {
-                Some(id) if has(self.book, id) || character.is_whitespace() => Some(id),
+                Some(id) if character.is_whitespace() || self.book.covers(id, character) => {
+                    Some(id)
+                }
                 _ => self.fallback(character, look).or(primary),
             };
             match segments.last_mut() {
@@ -125,51 +181,14 @@ impl Setter<'_> {
                 families: vec![(*family).to_owned()],
                 ..look.font.clone()
             };
-            self.book.resolve(&choice).filter(|id| {
-                self.book
-                    .get(*id)
-                    .face()
-                    .is_some_and(|face| face.glyph_index(character).is_some())
-            })
+            self.book
+                .resolve(&choice)
+                .filter(|id| self.book.covers(*id, character))
         })
     }
 
-    fn shape_in(&self, font: FontId, text: String, look: &TextLook) -> GlyphRun {
-        let loaded = self.book.get(font);
-        let glyphs = loaded.face().map_or_else(Vec::new, |face| {
-            let mut buffer = rustybuzz::UnicodeBuffer::new();
-            buffer.push_str(&text);
-            let shaped = rustybuzz::shape(&face, &[], buffer);
-            let units = loaded.units_per_em;
-            let clusters: Vec<usize> = shaped
-                .glyph_infos()
-                .iter()
-                .map(|info| info.cluster as usize)
-                .collect();
-            shaped
-                .glyph_infos()
-                .iter()
-                .zip(shaped.glyph_positions())
-                .enumerate()
-                .map(|(position, (info, place))| {
-                    let start = clusters[position];
-                    let end = clusters
-                        .iter()
-                        .copied()
-                        .filter(|cluster| *cluster > start)
-                        .min()
-                        .unwrap_or(text.len());
-                    #[allow(clippy::cast_precision_loss, reason = "font units are small integers")]
-                    Glyph {
-                        id: u16::try_from(info.glyph_id).unwrap_or(0),
-                        advance: place.x_advance as f32 / units,
-                        x_offset: place.x_offset as f32 / units,
-                        y_offset: place.y_offset as f32 / units,
-                        text_range: start..end,
-                    }
-                })
-                .collect()
-        });
+    fn shape_in(&mut self, font: FontId, text: String, look: &TextLook) -> GlyphRun {
+        let glyphs = self.book.glyphs(font, &text);
 
         GlyphRun {
             font,
@@ -185,50 +204,43 @@ impl Setter<'_> {
         self.shape(" ", look).iter().map(GlyphRun::width).sum()
     }
 
-    /// Sets `pieces` in lines at most `width` wide, the first indented by `indent`.
+    /// Sets `pieces` in lines at most `width` wide, the first indented by
+    /// `indent`, choosing the breaks that set the paragraph best as a whole.
     pub fn set(&mut self, pieces: &[Piece], width: f32, indent: f32, align: Align) -> Vec<SetLine> {
-        let mut lines = Vec::new();
-        let mut current: Vec<Word> = Vec::new();
-        let mut used = indent;
+        let words = self.words(pieces, align == Align::Justify);
+        let ends = breaks(&words, width, indent);
+        let mut lines = Vec::with_capacity(ends.len());
+        let mut words = words.into_iter();
+        let mut start = 0;
 
-        for word in self.words(pieces) {
-            let space = current.last().map_or(0.0, |last| last.space_after);
-            if !current.is_empty() && used + space + word.width > width {
-                let line = self.line(
-                    std::mem::take(&mut current),
-                    width,
-                    indent_for(&lines, indent),
-                    align,
-                    false,
-                );
-                lines.push(line);
-                used = 0.0;
+        for end in ends {
+            let mut line_words: Vec<Word> = words.by_ref().take(end - start).collect();
+            let is_last =
+                line_words.last().is_none_or(|word| word.breaks_after) || words.len() == 0;
+            if let Some(word) = line_words.last_mut() {
+                // A line ending at a hyphenation point shows the hyphen.
+                if let Split::Hyphen(run, rise) = std::mem::replace(&mut word.split, Split::None) {
+                    word.width += run.width();
+                    word.runs.push(Part::Run(run, rise));
+                }
+                word.space_after = 0.0;
             }
-            let space = current.last().map_or(0.0, |last| last.space_after);
-            used += space + word.width;
-            let breaks_after = word.breaks_after;
-            current.push(word);
-            if breaks_after {
-                let line = self.line(
-                    std::mem::take(&mut current),
-                    width,
-                    indent_for(&lines, indent),
-                    align,
-                    true,
-                );
-                lines.push(line);
-                used = 0.0;
-            }
-        }
-        if !current.is_empty() {
-            let line = self.line(current, width, indent_for(&lines, indent), align, true);
+            let line = self.line(
+                line_words,
+                width,
+                indent_for(&lines, indent),
+                align,
+                is_last,
+            );
             lines.push(line);
+            start = end;
         }
 
         lines
     }
 
-    fn words(&mut self, pieces: &[Piece]) -> Vec<Word> {
+    /// The words of `pieces`, cut into fragments a line may end after when `splits`.
+    fn words(&mut self, pieces: &[Piece], splits: bool) -> Vec<Word> {
         let mut words: Vec<Word> = Vec::new();
         let mut open = false;
         let mut last_look: Option<&TextLook> = None;
@@ -236,21 +248,46 @@ impl Setter<'_> {
         for piece in pieces {
             match piece {
                 Piece::Text(text, look) => {
-                    let runs = self.shape(text, look);
+                    let fragments = if splits {
+                        fragments(text, self.hyphenates)
+                    } else {
+                        vec![(text.clone(), false)]
+                    };
+                    for (fragment, splits) in fragments {
+                        if !open {
+                            words.push(Word::new());
+                            open = true;
+                        }
+                        let runs = self.shape(&fragment, look);
+                        let split = if !splits {
+                            Split::None
+                        } else if fragment.ends_with(['-', '–', '—']) {
+                            Split::Explicit
+                        } else {
+                            let hyphen = self.shape("-", look).into_iter().next();
+                            hyphen.map_or(Split::None, |run| Split::Hyphen(run, look.rise))
+                        };
+                        if let Some(word) = words.last_mut() {
+                            for run in runs {
+                                word.width += run.width();
+                                word.runs.push(Part::Run(run, look.rise));
+                            }
+                            if splits {
+                                word.split = split;
+                                open = false;
+                            }
+                        }
+                    }
+                    last_look = Some(look);
+                }
+                Piece::Math(set, look) => {
                     if !open {
-                        words.push(Word {
-                            runs: Vec::new(),
-                            width: 0.0,
-                            space_after: 0.0,
-                            breaks_after: false,
-                        });
+                        words.push(Word::new());
                         open = true;
                     }
                     if let Some(word) = words.last_mut() {
-                        for run in runs {
-                            word.width += run.width();
-                            word.runs.push((run, look.rise));
-                        }
+                        word.width += set.width;
+                        word.runs.push(Part::Math(set.clone()));
                     }
                     last_look = Some(look);
                 }
@@ -281,36 +318,45 @@ impl Setter<'_> {
         align: Align,
         is_last: bool,
     ) -> SetLine {
-        let natural: f32 = words.iter().map(|word| word.width).sum::<f32>()
-            + words[..words.len() - 1]
-                .iter()
-                .map(|word| word.space_after)
-                .sum::<f32>();
-        let slack = (width - indent - natural).max(0.0);
-        #[allow(clippy::cast_precision_loss, reason = "a line holds few words")]
-        let gaps = (words.len() - 1) as f32;
-        let (start, stretch) = match align {
-            Align::Justify if !is_last && gaps > 0.0 => (indent, slack / gaps),
-            Align::Center => (indent + 0.5 * slack, 0.0),
-            Align::Right => (indent + slack, 0.0),
+        let natural: f32 = words
+            .iter()
+            .map(|word| word.width + word.space_after)
+            .sum::<f32>();
+        let space: f32 = words.iter().map(|word| word.space_after).sum::<f32>();
+        let slack = width - indent - natural;
+        // Justified spaces stretch and shrink in proportion to their widths,
+        // and never shrink past what TeX allows.
+        let (start, scale) = match align {
+            Align::Justify if !is_last && space > 0.0 => (indent, (slack / space).max(-SHRINK)),
+            Align::Justify if slack < 0.0 && space > 0.0 => (indent, (slack / space).max(-SHRINK)),
+            Align::Center => (indent + 0.5 * slack.max(0.0), 0.0),
+            Align::Right => (indent + slack.max(0.0), 0.0),
             _ => (indent, 0.0),
         };
         let mut x = start;
         let mut line = SetLine::default();
 
-        let count = words.len();
-        for (position, word) in words.into_iter().enumerate() {
-            for (run, rise) in word.runs {
-                let loaded = self.book.get(run.font);
-                line.ascent = line.ascent.max(loaded.ascent * run.size + rise);
-                line.descent = line.descent.max(loaded.descent * run.size - rise);
-                let run_width = run.width();
-                line.runs.push(Placed { x, rise, run });
-                x += run_width;
+        for word in words {
+            for part in word.runs {
+                match part {
+                    Part::Run(run, rise) => {
+                        let loaded = self.book.get(run.font);
+                        line.ascent = line.ascent.max(loaded.ascent * run.size + rise);
+                        line.descent = line.descent.max(loaded.descent * run.size - rise);
+                        let run_width = run.width();
+                        line.runs.push(Placed { x, rise, run });
+                        x += run_width;
+                    }
+                    Part::Math(set) => {
+                        line.ascent = line.ascent.max(set.ascent);
+                        line.descent = line.descent.max(set.descent);
+                        let set_width = set.width;
+                        line.boxes.push((x, set));
+                        x += set_width;
+                    }
+                }
             }
-            if position + 1 < count {
-                x += word.space_after + stretch;
-            }
+            x += word.space_after * (1.0 + scale);
         }
         line.width = x;
 
@@ -318,7 +364,181 @@ impl Setter<'_> {
     }
 }
 
+/// `text` cut after the hyphens written in it, and at its hyphenation points
+/// when `hyphenates`, each fragment marked with whether a line may end after it.
+fn fragments(text: &str, hyphenates: bool) -> Vec<(String, bool)> {
+    let mut fragments: Vec<(String, bool)> = Vec::new();
+    let mut letters = String::new();
+    let mut current = String::new();
+
+    let flush_letters =
+        |letters: &mut String, current: &mut String, fragments: &mut Vec<(String, bool)>| {
+            let syllables: Vec<&str> = if hyphenates && letters.chars().count() >= 5 {
+                hypher::hyphenate(letters, hypher::Lang::English).collect()
+            } else {
+                vec![letters.as_str()]
+            };
+            let count = syllables.len();
+            for (position, syllable) in syllables.into_iter().enumerate() {
+                current.push_str(syllable);
+                if position + 1 < count {
+                    fragments.push((std::mem::take(current), true));
+                }
+            }
+            letters.clear();
+        };
+
+    for character in text.chars() {
+        if character.is_alphabetic() {
+            letters.push(character);
+        } else {
+            flush_letters(&mut letters, &mut current, &mut fragments);
+            current.push(character);
+            // A written hyphen between letters may end a line.
+            if matches!(character, '-' | '–' | '—')
+                && current.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            {
+                fragments.push((std::mem::take(&mut current), true));
+            }
+        }
+    }
+    flush_letters(&mut letters, &mut current, &mut fragments);
+    if !current.is_empty() {
+        fragments.push((current, false));
+    }
+    // A fragment ending a run of text is not a split: what follows decides.
+    if let Some(last) = fragments.last_mut() {
+        last.1 = false;
+    }
+
+    fragments
+}
+
+/// Where lines end, as counts of words: the breaks of least total demerits,
+/// as Knuth and Plass choose them, with every word end a candidate.
+fn breaks(words: &[Word], width: f32, indent: f32) -> Vec<usize> {
+    let count = words.len();
+    // best[n]: the least demerits of setting the first n words, and the
+    // break before the last line of that setting.
+    let mut best: Vec<Option<(f32, usize)>> = vec![None; count + 1];
+    best[0] = Some((0.0, 0));
+
+    for end in 1..=count {
+        let last = &words[end - 1];
+        let is_last = end == count || last.breaks_after;
+        let mut natural = last.width + last.hyphen_width();
+        let mut space = 0.0;
+        let mut start = end - 1;
+        loop {
+            let target = width - if start == 0 { indent } else { 0.0 };
+            let ratio = if natural <= target {
+                if is_last {
+                    0.0
+                } else if space > 0.0 {
+                    (target - natural) / (STRETCH * space)
+                } else {
+                    100.0
+                }
+            } else if space > 0.0 {
+                (target - natural) / (SHRINK * space)
+            } else {
+                -100.0
+            };
+            let fits = ratio >= -1.0;
+            // A word too wide for any line still takes a line of its own.
+            let forced = start + 1 == end && !fits;
+            if let (Some((before, _)), true) = (best[start], fits || forced) {
+                let mut demerits = (10.0 + badness(ratio.min(10.0))).powi(2);
+                if forced {
+                    demerits += 1.0e7;
+                }
+                if matches!(last.split, Split::Hyphen(..)) {
+                    demerits += HYPHEN_DEMERITS;
+                    if start > 0 && matches!(words[start - 1].split, Split::Hyphen(..)) {
+                        demerits += DOUBLE_HYPHEN_DEMERITS;
+                    }
+                }
+                let total = before + demerits;
+                if best[end].is_none_or(|(least, _)| total < least) {
+                    best[end] = Some((total, start));
+                }
+            }
+            // Earlier starts only lengthen the line; a forced break ends the search.
+            if start == 0 || ratio < -1.0 || words[start - 1].breaks_after {
+                break;
+            }
+            start -= 1;
+            natural += words[start].width + words[start].space_after;
+            space += words[start].space_after;
+        }
+    }
+
+    let mut ends = Vec::new();
+    let mut end = count;
+    while end > 0 {
+        ends.push(end);
+        end = best[end].map_or(end - 1, |(_, start)| start);
+    }
+    ends.reverse();
+
+    ends
+}
+
 /// The first line is indented; the rest are not.
 fn indent_for(lines: &[SetLine], indent: f32) -> f32 {
     if lines.is_empty() { indent } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(width: f32, space_after: f32) -> Word {
+        Word {
+            width,
+            space_after,
+            ..Word::new()
+        }
+    }
+
+    #[test]
+    fn words_split_at_hyphenation_points_and_written_hyphens() {
+        let fragments = fragments("extensive non-abelian", true);
+        let texts: Vec<&str> = fragments.iter().map(|(text, _)| text.as_str()).collect();
+
+        assert_eq!(texts, ["ex", "ten", "sive non-", "abelian"]);
+        assert_eq!(fragments.iter().filter(|(_, splits)| *splits).count(), 3);
+    }
+
+    #[test]
+    fn manual_hyphens_split_only_at_written_hyphens() {
+        let fragments = fragments("extensive non-abelian", false);
+        let texts: Vec<&str> = fragments.iter().map(|(text, _)| text.as_str()).collect();
+
+        assert_eq!(texts, ["extensive non-", "abelian"]);
+    }
+
+    #[test]
+    fn breaks_spread_the_space_over_the_paragraph() {
+        // Breaking greedily, without shrinking, ends lines after words 2 and 4
+        // and leaves both loose; shrinking the first line a little sets the
+        // second nearly at its width.
+        let words = vec![
+            word(40.0, 10.0),
+            word(40.0, 10.0),
+            word(5.0, 10.0),
+            word(40.0, 10.0),
+            word(45.0, 10.0),
+            word(5.0, 0.0),
+        ];
+
+        assert_eq!(breaks(&words, 100.0, 0.0), [3, 5, 6]);
+    }
+
+    #[test]
+    fn a_word_too_wide_takes_a_line_alone() {
+        let words = vec![word(10.0, 5.0), word(300.0, 5.0), word(10.0, 0.0)];
+
+        assert_eq!(breaks(&words, 100.0, 0.0), [1, 2, 3]);
+    }
 }

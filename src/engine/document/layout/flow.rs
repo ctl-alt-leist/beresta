@@ -6,15 +6,19 @@
 //! to the slice after it and is dropped at the top of a page. A heading's
 //! slices keep with the slice after them, so no heading ends a page.
 //!
-//! Math is set as its TeX source in italic until the math typesetter
-//! exists; everything around it, its numbers included, is final.
+//! Math is set by the math typesetter in the profile's math font; a
+//! command it cannot read is shown as written and reported.
 
 use std::path::Path;
 
-use crate::document::layout::fonts::FontBook;
+use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
 use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
+use crate::document::layout::typography::smart_punctuation;
+use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
+use crate::document::math::parse::parse;
+use crate::document::math::passes::apply_row_gap;
 use crate::document::model::{Block, BlockKind, Document, DocumentNote, Inline, InlineKind};
 use crate::issues::Issue;
 use crate::project::images::find_image;
@@ -53,6 +57,9 @@ pub struct Flow<'a> {
     pending_space: f32,
     footnotes: Vec<(String, Vec<Inline>)>,
     footnote_marks: Vec<String>,
+    math_font: Option<FontId>,
+    /// The note being set, as the writer knows it, for issues found in it.
+    origin: String,
     /// Problems found while setting, such as a figure whose image is missing.
     pub issues: Vec<Issue>,
 }
@@ -66,16 +73,30 @@ impl<'a> Flow<'a> {
         project: &'a Project,
         document: &'a Document,
     ) -> Self {
+        let math_font = book.resolve(&style.math.font);
+        let mut issues = Vec::new();
+        if math_font.is_none() {
+            issues.push(Issue::new(
+                style.math.font.families.join(", "),
+                "no math font in this stack is installed, so math is shown as written",
+            ));
+        }
+
         Self {
             style,
-            setter: Setter { book },
+            setter: Setter {
+                book,
+                hyphenates: style.text.hyphenates,
+            },
             project,
             document,
             slices: Vec::new(),
             pending_space: 0.0,
             footnotes: Vec::new(),
             footnote_marks: Vec::new(),
-            issues: Vec::new(),
+            math_font,
+            origin: String::new(),
+            issues,
         }
     }
 
@@ -213,6 +234,7 @@ impl<'a> Flow<'a> {
             self.slices.push(Slice::PageBreak);
             self.pending_space = 0.0;
         }
+        self.origin = note.place.relative.display().to_string();
         let directory = note.place.relative.parent().unwrap_or(Path::new(""));
         let note_directory = self.project.root.join(directory);
         let frame = self.body();
@@ -467,45 +489,96 @@ impl<'a> Flow<'a> {
 
     fn equation(&mut self, equations: &[String], label: Option<&str>, frame: Frame) {
         let style = self.style;
-        let look = TextLook {
-            font: style.text.font.italic(),
-            size: style.math.display_size,
-            color: style.text.color,
-            rise: 0.0,
-        };
+        let size = style.math.display_size;
         self.space(style.math.spacing);
-        let number_room = label.map_or(0.0, |_| 4.0 * look.size);
-        let inner = Frame {
-            left: frame.left + number_room,
-            width: frame.width - 2.0 * number_room,
-        };
-        let tex = equations.join("   ");
-        let first_slice = self.slices.len();
-        self.lines(
-            &words(&tex, &look),
-            inner,
-            0.0,
-            Align::Center,
-            style.text.line_height,
-            false,
-        );
-        if let Some(label) = label {
+        let number = label.map(|label| {
             let upright = TextLook {
                 font: style.text.font.clone(),
-                ..look
+                size: style.text.size,
+                color: style.text.color,
+                rise: 0.0,
             };
-            let lines = self
-                .setter
-                .set(&words(label, &upright), frame.width, 0.0, Align::Left);
-            if let (Some(line), Some(Slice::Content { items, height, .. })) =
-                (lines.into_iter().next(), self.slices.get_mut(first_slice))
-            {
-                let x = frame.left + frame.width - style.math.number_inset.max(0.0) - line.width;
-                let baseline = 0.5 * *height + 0.3 * look.size;
-                items.extend(line_items(line, x, baseline));
+            self.setter
+                .set(&words(label, &upright), frame.width, 0.0, Align::Left)
+        });
+        let number = number.and_then(|lines| lines.into_iter().next());
+        let count = equations.len();
+
+        for (position, tex) in equations.iter().enumerate() {
+            let set = self.math(tex, size, true);
+            let mut height = set.ascent + set.descent;
+            let ascent = set.ascent;
+            let axis = 0.25 * size;
+            let x = frame.left + 0.5 * (frame.width - set.width).max(0.0);
+            let right = x + set.width;
+            let mut items = set.page_items(x, ascent);
+            // The number goes beside the last equation, centered on its axis,
+            // or on its own line below when the equation leaves it no room.
+            if let (Some(line), true) = (number.as_ref(), position + 1 == count) {
+                let number_x =
+                    frame.left + frame.width - style.math.number_inset.max(0.0) - line.width;
+                let baseline = if number_x - right >= size {
+                    ascent - axis + 0.5 * (line.ascent - line.descent)
+                } else {
+                    height += line.ascent + line.descent;
+                    height - line.descent
+                };
+                items.extend(line_items(line.clone(), number_x, baseline));
+            }
+            self.push(height, items, false);
+            if position + 1 < count {
+                self.space(0.5 * style.math.spacing);
             }
         }
         self.space(style.math.spacing);
+    }
+
+    /// TeX math set as a box at `size`, its errors reported against the note.
+    fn math(&mut self, tex: &str, size: f32, is_display: bool) -> MathBox {
+        let tex = apply_row_gap(tex, &self.style.math.row_gap);
+        let set = if let Some(math_font) = self.math_font {
+            let settings = MathSettings {
+                math_font,
+                text_font: self.style.text.font.clone(),
+                size,
+                color: self.style.text.color,
+            };
+            let mut typesetter = Typesetter::new(&mut *self.setter.book, &settings);
+            let set = typesetter.set(&parse(&tex), is_display);
+            let errors = typesetter.errors;
+            for error in errors {
+                self.issues.push(Issue::new(self.origin.clone(), error));
+            }
+            set
+        } else {
+            let look = TextLook {
+                font: self.style.text.font.italic(),
+                size,
+                color: self.style.text.color,
+                rise: 0.0,
+            };
+            let lines = self.setter.set(
+                &[Piece::Text(tex.clone(), look)],
+                f32::MAX,
+                0.0,
+                Align::Left,
+            );
+            let mut set = MathBox::default();
+            for line in lines {
+                set.width = set.width.max(line.width);
+                set.ascent = set.ascent.max(line.ascent);
+                set.descent = set.descent.max(line.descent);
+                set.items
+                    .extend(line.runs.into_iter().map(|placed| MathItem::Run {
+                        x: placed.x,
+                        y: placed.rise,
+                        run: placed.run,
+                    }));
+            }
+            set
+        };
+
+        set
     }
 
     fn figure(
@@ -774,7 +847,15 @@ impl<'a> Flow<'a> {
 
         for inline in inlines {
             match &inline.kind {
-                InlineKind::Text(text) => pieces.extend(words(text, look)),
+                InlineKind::Text(text) => {
+                    let before = match pieces.last() {
+                        Some(Piece::Text(word, _)) => word.chars().last(),
+                        Some(Piece::Math(..)) => Some('x'),
+                        Some(Piece::Space | Piece::Break) => Some(' '),
+                        None => None,
+                    };
+                    pieces.extend(words(&smart_punctuation(text, before), look));
+                }
                 InlineKind::Emphasis(content) => {
                     let inner = TextLook {
                         font: FontChoice {
@@ -806,12 +887,9 @@ impl<'a> Flow<'a> {
                     pieces.push(Piece::Text(text.clone(), code));
                 }
                 InlineKind::Math { tex, .. } => {
-                    let math = TextLook {
-                        font: self.style.text.font.italic(),
-                        size: look.size * self.style.math.inline_size / self.style.text.size,
-                        ..look.clone()
-                    };
-                    pieces.extend(words(tex, &math));
+                    let size = look.size * self.style.math.inline_size / self.style.text.size;
+                    let set = self.math(tex, size, false);
+                    pieces.push(Piece::Math(set, look.clone()));
                 }
                 InlineKind::Cite(keys) => pieces.extend(words(&self.citation_text(keys), look)),
                 InlineKind::FootnoteReference(label) => {
@@ -1050,13 +1128,19 @@ fn words(text: &str, look: &TextLook) -> Vec<Piece> {
 
 /// A set line's items, its left edge at `left`, its baseline at `baseline`.
 fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
-    line.runs
+    let mut items: Vec<Item> = line
+        .runs
         .into_iter()
         .map(|placed| Item::Text {
             origin: (left + placed.x, baseline - placed.rise),
             run: placed.run,
         })
-        .collect()
+        .collect();
+    for (x, set) in line.boxes {
+        items.extend(set.page_items(left + x, baseline));
+    }
+
+    items
 }
 
 fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {

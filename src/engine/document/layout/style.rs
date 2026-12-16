@@ -118,6 +118,8 @@ pub struct TextStyle {
     pub paragraph_indent: f32,
     /// Justified or ragged.
     pub align: Align,
+    /// Whether words break at hyphenation points, or only at written hyphens.
+    pub hyphenates: bool,
     /// The color.
     pub color: Color,
 }
@@ -163,6 +165,10 @@ pub struct CodeStyle {
 /// Math and display equations.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MathStyle {
+    /// The math font, which must carry an OpenType MATH table.
+    pub font: FontChoice,
+    /// The gap a doubled row break makes, as written; empty sets it as written.
+    pub row_gap: String,
     /// Inline math's size.
     pub inline_size: f32,
     /// Display math's size.
@@ -388,6 +394,8 @@ impl Reader<'_> {
             page: self.page_style(),
             code: self.code_style(base),
             math: MathStyle {
+                font: self.font("math.math_font", 400, false),
+                row_gap: self.text("math.row_gap"),
                 inline_size: base * self.number("math.inline_scale", 1.0),
                 display_size: base * self.number("math.display_scale", 1.0),
                 spacing: self.length("layout.spacing.equation_spacing", base, base),
@@ -457,6 +465,7 @@ impl Reader<'_> {
             paragraph_spacing: self.length("typography.paragraph_spacing", base, 0.0),
             paragraph_indent: self.length("typography.paragraph_indent", base, 0.0),
             align: self.align("typography.text_align", Align::Justify),
+            hyphenates: self.text("typography.hyphens") != "manual",
             color: self.color("styling.text_color"),
         }
     }

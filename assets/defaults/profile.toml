@@ -29,6 +29,7 @@ widows = 2                          # in print, the fewest lines carried to the 
 serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"]
 sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
 mono = ["Menlo", "Consolas", "Monaco", "Courier New", "monospace"]
+math = ["STIX Two Math", "New Computer Modern Math", "Latin Modern Math"]  # OpenType math fonts, with a MATH table
 
 [typography.headings]
 heading_font = "sans"               # stack for headings
@@ -75,6 +76,7 @@ block_size = "0.84em"               # code blocks
 block_line_height = 1.5
 
 [math]
+math_font = "math"                  # stack for math, from [typography.fonts]; it must be an OpenType math font
 inline_scale = 1.1                  # inline math size relative to the text
 display_scale = 1.1                 # display math size relative to the text, as inline math by default
 display_align = "center"            # "center" or "left" (space around is layout.spacing.equation_spacing)

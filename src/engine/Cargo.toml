@@ -17,6 +17,7 @@ workspace = true
 
 [dependencies]
 fontdb = "0.24.0"
+hypher = { version = "0.1", default-features = false, features = ["alloc", "english"] }
 imagesize = "0.15.0"
 krilla = "0.8"
 rustybuzz = "0.20"

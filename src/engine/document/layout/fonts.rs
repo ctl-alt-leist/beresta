@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use fontdb::{Database, Family, Query, Stretch, Style as Slant, Weight};
 
+use crate::document::layout::pages::Glyph;
 use crate::document::layout::style::FontChoice;
 
 /// A loaded face, by its place in the book.
@@ -42,6 +43,10 @@ pub struct FontBook {
     fonts: Vec<LoadedFont>,
     by_face: HashMap<fontdb::ID, FontId>,
     by_choice: HashMap<FontChoice, Option<FontId>>,
+    // Shaping builds a face from the font's tables, which is slow; the
+    // words of a document repeat, so each word is shaped once per font.
+    coverage: HashMap<(FontId, char), bool>,
+    shapes: HashMap<(FontId, String), Vec<Glyph>>,
 }
 
 impl Default for FontBook {
@@ -51,6 +56,26 @@ impl Default for FontBook {
 }
 
 impl FontBook {
+    /// Whether `font` has a glyph for `character`.
+    pub fn covers(&mut self, font: FontId, character: char) -> bool {
+        let fonts = &self.fonts;
+        *self.coverage.entry((font, character)).or_insert_with(|| {
+            rustybuzz::ttf_parser::Face::parse(&fonts[font.0].data, fonts[font.0].index)
+                .is_ok_and(|face| face.glyph_index(character).is_some())
+        })
+    }
+
+    /// `text` shaped in `font`, its advances and offsets in ems.
+    pub fn glyphs(&mut self, font: FontId, text: &str) -> Vec<Glyph> {
+        let key = (font, text.to_owned());
+        let fonts = &self.fonts;
+
+        self.shapes
+            .entry(key)
+            .or_insert_with(|| shape(&fonts[font.0], text))
+            .clone()
+    }
+
     /// A book of the fonts installed on this machine.
     #[must_use]
     pub fn new() -> Self {
@@ -60,6 +85,8 @@ impl FontBook {
         Self {
             database,
             fonts: Vec::new(),
+            coverage: HashMap::new(),
+            shapes: HashMap::new(),
             by_face: HashMap::new(),
             by_choice: HashMap::new(),
         }
@@ -144,4 +171,42 @@ fn generic(name: &str) -> Family<'_> {
         "fantasy" => Family::Fantasy,
         _ => Family::Name(name),
     }
+}
+
+/// `text` shaped by `loaded`, its glyphs' advances in ems.
+fn shape(loaded: &LoadedFont, text: &str) -> Vec<Glyph> {
+    loaded.face().map_or_else(Vec::new, |face| {
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        let shaped = rustybuzz::shape(&face, &[], buffer);
+        let units = loaded.units_per_em;
+        let clusters: Vec<usize> = shaped
+            .glyph_infos()
+            .iter()
+            .map(|info| info.cluster as usize)
+            .collect();
+        shaped
+            .glyph_infos()
+            .iter()
+            .zip(shaped.glyph_positions())
+            .enumerate()
+            .map(|(position, (info, place))| {
+                let start = clusters[position];
+                let end = clusters
+                    .iter()
+                    .copied()
+                    .filter(|cluster| *cluster > start)
+                    .min()
+                    .unwrap_or(text.len());
+                #[allow(clippy::cast_precision_loss, reason = "font units are small integers")]
+                Glyph {
+                    id: u16::try_from(info.glyph_id).unwrap_or(0),
+                    advance: place.x_advance as f32 / units,
+                    x_offset: place.x_offset as f32 / units,
+                    y_offset: place.y_offset as f32 / units,
+                    text_range: start..end,
+                }
+            })
+            .collect()
+    })
 }
