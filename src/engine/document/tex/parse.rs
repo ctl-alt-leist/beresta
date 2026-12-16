@@ -19,7 +19,20 @@ enum Token {
     Ampersand,
     RowBreak,
     Prime,
+    /// The braced argument of a text command, as written, spaces kept.
+    Text(String),
 }
+
+/// Commands whose argument is text, where spaces count.
+const TEXT_COMMANDS: [&str; 7] = [
+    "text",
+    "textrm",
+    "textup",
+    "mbox",
+    "textnormal",
+    "textit",
+    "textbf",
+];
 
 fn tokenize(tex: &str) -> Vec<Token> {
     let characters: Vec<char> = tex.chars().collect();
@@ -45,11 +58,17 @@ fn tokenize(tex: &str) -> Vec<Token> {
                         position += 1;
                     }
                 }
+                let is_text = TEXT_COMMANDS.contains(&name.as_str());
                 tokens.push(if name == "\\" {
                     Token::RowBreak
                 } else {
                     Token::Command(name)
                 });
+                if is_text && characters.get(position) == Some(&'{') {
+                    let (text, end) = braced_text(&characters, position);
+                    tokens.push(Token::Text(text));
+                    position = end;
+                }
             }
             '{' => tokens.push(Token::Open),
             '}' => tokens.push(Token::Close),
@@ -69,6 +88,41 @@ fn tokenize(tex: &str) -> Vec<Token> {
     }
 
     tokens
+}
+
+/// The text inside the braces opening at `open`, as written, and the
+/// position after the closing brace. Braces nest; an escaped brace is text.
+fn braced_text(characters: &[char], open: usize) -> (String, usize) {
+    let mut text = String::new();
+    let mut depth = 0;
+    let mut position = open;
+    while position < characters.len() {
+        let character = characters[position];
+        position += 1;
+        match character {
+            '\\' if matches!(characters.get(position), Some('{' | '}')) => {
+                text.push(character);
+                text.push(characters[position]);
+                position += 1;
+            }
+            '{' => {
+                depth += 1;
+                if depth > 1 {
+                    text.push(character);
+                }
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+                text.push(character);
+            }
+            _ => text.push(character),
+        }
+    }
+
+    (text, position)
 }
 
 /// Reads TeX math into its nodes.
@@ -225,7 +279,10 @@ impl Parser {
     /// The raw text of a braced argument, as `\text` and `\begin` take.
     fn raw_argument(&mut self) -> String {
         let mut text = String::new();
-        if self.peek() == Some(&Token::Open) {
+        if let Some(Token::Text(written)) = self.peek() {
+            text.clone_from(written);
+            self.position += 1;
+        } else if self.peek() == Some(&Token::Open) {
             self.position += 1;
             let mut depth = 1;
             while let Some(token) = self.next() {
@@ -252,6 +309,7 @@ impl Parser {
                     Token::Ampersand => text.push('&'),
                     Token::Prime => text.push('\''),
                     Token::RowBreak => text.push_str("\\\\"),
+                    Token::Text(written) => text.push_str(&written),
                 }
             }
         }
@@ -301,6 +359,8 @@ impl Parser {
                 Node::Group(nodes)
             }
             Token::Command(name) => self.command(&name),
+            // Text with no command before it is set as text.
+            Token::Text(text) => Node::Text(text),
             Token::Close
             | Token::Superscript
             | Token::Subscript
@@ -648,6 +708,18 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn text_keeps_its_spaces() {
+        assert_eq!(
+            parse("x \\quad \\text{in } \\mathbf{f}")[2],
+            Node::Text("in ".to_owned())
+        );
+        assert_eq!(
+            parse("\\text{ for {all} \\{x\\}}"),
+            vec![Node::Text(" for {all} \\{x\\}".to_owned())]
+        );
     }
 
     #[test]
