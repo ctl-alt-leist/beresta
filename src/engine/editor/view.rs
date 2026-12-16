@@ -303,10 +303,12 @@ impl Builder<'_> {
         }
     }
 
+    /// The look of revealed source standing in for text `size` big: the
+    /// code font, scaled to sit with the text.
     fn source_look(&self, size: f32) -> TextLook {
         TextLook {
             font: self.style.code.font.clone(),
-            size,
+            size: size * self.style.source_scale,
             color: SOURCE,
             rise: 0.0,
         }
@@ -603,15 +605,31 @@ impl Builder<'_> {
         self.y += height;
     }
 
-    /// Each source line of `span` set as written, in the source look.
-    fn source_lines(&mut self, span: Span, left: f32, width: f32) {
-        let size = self.style.code.block_size;
+    /// Each source line of `span` set as written, in the source look; with
+    /// `flows`, as for a directive's caption, a run of lines of prose is set
+    /// as one paragraph wrapped to the width, its fence lines kept apart.
+    fn source_lines(&mut self, span: Span, left: f32, width: f32, flows: bool) {
+        let look = self.source_look(self.style.code.block_size);
+        let size = look.size;
         let line_height = self.style.code.block_line_height;
-        let look = self.source_look(size);
         let lines: Vec<text::Line> = text::lines(self.text)
             .filter(|line| line.to >= span.start && line.from <= span.end)
             .collect();
+        // Each piece to set: a line alone, or a run of prose lines joined,
+        // from the first's start to the last's end.
+        let is_prose = |line: &text::Line| {
+            let trimmed = line.text(self.text).trim();
+            flows && !trimmed.is_empty() && !trimmed.starts_with(":::")
+        };
+        let mut runs: Vec<text::Line> = Vec::new();
         for line in lines {
+            let joins = is_prose(&line) && runs.last().is_some_and(&is_prose);
+            match runs.last_mut().filter(|_| joins) {
+                Some(last) => last.to = line.to,
+                None => runs.push(line),
+            }
+        }
+        for line in runs {
             let indent = line.text(self.text).len() - line.text(self.text).trim_start().len();
             let mut pieces = Pieces::default();
             self.source_text(line.from + indent, line.to, &look, &mut pieces);
@@ -811,7 +829,7 @@ impl Builder<'_> {
                 });
                 self.y += height;
             }
-            _ => self.source_lines(span, left, width),
+            _ => self.source_lines(span, left, width, node.kind == SyntaxKind::Directive),
         }
     }
 
@@ -1021,6 +1039,62 @@ mod tests {
         let mut book = FontBook::new();
 
         editor.lay_out(&style(), &mut book)
+    }
+
+    #[test]
+    fn a_revealed_caption_flows_in_the_column_however_its_source_breaks() {
+        // Written a few words to a source line, as a narrow wrap leaves it.
+        let caption = "One block of a link taken alone, the directions at each end drawn as a \
+            circle standing at its point, and the state of the two ends drawn as threads \
+            joining each direction at $x$ to the direction at $y$ it is paired with, \
+            ***Left*** and ***Right***. The bottom of each circle is the reference at that end."
+            .split(' ')
+            .collect::<Vec<_>>()
+            .chunks(4)
+            .map(|words| words.join(" "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = format!("Text.\n\n::: figure a.png\n\n{caption}\n\n:::{{width = 0.5}}\n\nMore.");
+        let start = text.find("One").expect("the caption");
+        let shown = view(&text, start);
+        let right = shown.width;
+        let caption_lines: Vec<&ViewLine> = shown
+            .lines
+            .iter()
+            .filter(|line| {
+                line.stops
+                    .iter()
+                    .any(|stop| (start..start + caption.len()).contains(&stop.offset))
+            })
+            .collect();
+        let widest = caption_lines
+            .iter()
+            .flat_map(|line| line.stops.iter().map(|stop| stop.x))
+            .fold(0.0, f32::max);
+        assert!(widest <= right + 0.01, "{widest} past {right}");
+        // In the code font, scaled down to sit with the text.
+        let style = style();
+        let sizes: Vec<f32> = shown
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. } if run.text.contains("circle") => Some(run.size),
+                _ => None,
+            })
+            .collect();
+        let scaled = style.code.block_size * style.source_scale;
+        assert!(style.source_scale < 1.0);
+        assert!(
+            !sizes.is_empty() && sizes.iter().all(|size| (size - scaled).abs() < 1e-4),
+            "{sizes:?}"
+        );
+        // Its source lines are set as one paragraph, filling each line.
+        let source_lines = caption.lines().count();
+        assert!(
+            caption_lines.len() < source_lines / 2,
+            "{} set lines for {source_lines} source lines",
+            caption_lines.len()
+        );
     }
 
     #[test]

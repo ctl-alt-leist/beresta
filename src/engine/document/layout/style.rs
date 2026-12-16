@@ -319,6 +319,10 @@ pub struct Style {
     pub footnote_line_height: f32,
     /// Quotations.
     pub quotes: QuoteStyle,
+    /// The size of source the editor reveals, as a fraction of the size
+    /// it stands in for: a monospaced face looks larger than the text at
+    /// the same size.
+    pub source_scale: f32,
 }
 
 /// Quotations.
@@ -582,6 +586,7 @@ impl Reader<'_> {
             list_spacing: self.length("layout.lists.item_spacing", base, 0.0),
             footnote_size: self.length("layout.footnotes.font_size", base, base),
             footnote_line_height: self.number("layout.footnotes.line_height", 1.4),
+            source_scale: self.number("editor.source_scale", 0.85),
             quotes: QuoteStyle {
                 rule: self.rule("layout.quotes.rule"),
                 indent: self.length("layout.quotes.indent", base, base),
