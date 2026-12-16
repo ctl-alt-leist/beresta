@@ -1,8 +1,11 @@
 //! A specimen sheet of math, for looking at where the typesetter puts things.
 //!
 //! ```text
-//! cargo run --example specimen -- formulas.txt specimen.pdf [size]
+//! cargo run --example specimen -- formulas.txt specimen.pdf [size] [math font]
 //! ```
+//!
+//! The math font is TeX Gyre Termes Math unless named; STIX Two Math takes
+//! its display integrals from STIX Integrals D, as a profile may.
 //!
 //! Each line of the formulas file is one formula, set in display style; a
 //! line starting `inline:` is set in text style, and `#` starts a comment.
@@ -73,13 +76,23 @@ fn text_items(
     (items, width)
 }
 
-/// The math font, and the integral font when it is installed, as the
-/// default profile names them.
-fn math_fonts(book: &mut FontBook) -> Result<(FontId, Option<FontId>), &'static str> {
+/// The math font named by the fourth argument, TeX Gyre Termes Math when
+/// none is, and for STIX Two Math the integral font when it is installed.
+fn math_fonts(
+    book: &mut FontBook,
+    arguments: &[String],
+) -> Result<(FontId, Option<FontId>), String> {
+    let family = arguments
+        .get(3)
+        .map_or("TeX Gyre Termes Math", String::as_str);
     let math_font = book
-        .resolve(&font("STIX Two Math", false))
-        .ok_or("STIX Two Math is not installed")?;
-    let integral_font = book.resolve(&font("STIXIntegralsD", false));
+        .resolve(&font(family, false))
+        .ok_or_else(|| format!("{family} is not installed"))?;
+    let integral_font = if family == "STIX Two Math" {
+        book.resolve(&font("STIXIntegralsD", false))
+    } else {
+        None
+    };
 
     Ok((math_font, integral_font))
 }
@@ -91,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size: f32 = arguments.get(2).map_or(Ok(24.0), |size| size.parse())?;
     let text = std::fs::read_to_string(&source)?;
     let mut book = FontBook::new();
-    let (math_font, integral_font) = math_fonts(&mut book)?;
+    let (math_font, integral_font) = math_fonts(&mut book, &arguments)?;
     let text_font = font("Times New Roman", false);
     let label_look = TextLook {
         font: font("Menlo", false),

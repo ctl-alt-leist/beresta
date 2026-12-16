@@ -273,7 +273,9 @@ impl Pager {
             figure.written_at = figure.written_at.min(self.placed.len());
             let parent = figure.level.saturating_sub(1);
             let has_parent = figure.level > 0;
-            if figure.level < level {
+            // A figure behind one still waiting waits too, so none is ever
+            // set before a figure written before it.
+            if figure.level < level || !self.waiting.is_empty() {
                 // Its section runs on, so it may still move later.
                 self.waiting.push_back(figure);
             } else if let Some(at) = self.room_before(&figure, figure.level) {
@@ -312,16 +314,20 @@ impl Pager {
                 _ => None,
             })
             .map_or(0, |at| at.min(figure.written_at));
-        // Nor before a figure written earlier.
-        let after_figures = self.placed[..figure.written_at]
-            .iter()
-            .rposition(|placed| matches!(placed.slice, Slice::Float { .. }))
-            .map_or(0, |last| last + 1);
-        let at = at.max(after_figures);
+        // Nor before a figure written earlier: any in the column is.
+        let at = at.max(self.after_figures());
         let top = self.height_to(at);
         let space = if at == 0 { 0.0 } else { figure.space };
 
         (top + space + figure.height <= self.area.bottom).then_some(at)
+    }
+
+    /// The place in the open column after the last figure in it.
+    fn after_figures(&self) -> usize {
+        self.placed
+            .iter()
+            .rposition(|placed| matches!(placed.slice, Slice::Float { .. }))
+            .map_or(0, |last| last + 1)
     }
 
     /// How far down the column the slice at `at` would start.
@@ -366,7 +372,7 @@ impl Pager {
     /// Ends the column where `figure` was written, leaving the rest of it
     /// empty, and opens the next with it.
     fn leave_gap(&mut self, figure: Waiting) -> Vec<(Slice, f32)> {
-        let after = self.reopen(figure.written_at);
+        let after = self.reopen(figure.written_at.max(self.after_figures()));
         self.next_column();
         self.place(
             Slice::Float {
@@ -835,5 +841,104 @@ mod tests {
         );
 
         assert_eq!(heights(&pages), [vec![50.0, 45.0], vec![60.0, 10.0]]);
+    }
+
+    /// A slice whose marker carries `id` as its left edge, so it can be
+    /// followed through pagination.
+    fn tagged(slice: Slice, id: usize) -> Slice {
+        #[allow(clippy::cast_precision_loss, reason = "ids are small")]
+        let tag = |items: Vec<Item>| {
+            items
+                .into_iter()
+                .map(|item| item.moved(id as f32, 0.0))
+                .collect()
+        };
+        match slice {
+            Slice::Content {
+                space_before,
+                height,
+                items,
+                keep_with_next,
+            } => Slice::Content {
+                space_before,
+                height,
+                items: tag(items),
+                keep_with_next,
+            },
+            Slice::Float {
+                space,
+                height,
+                items,
+            } => Slice::Float {
+                space,
+                height,
+                items: tag(items),
+            },
+            other => other,
+        }
+    }
+
+    #[test]
+    fn figures_keep_their_order_and_no_slice_is_lost() {
+        // A small linear congruential generator, so the cases repeat.
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+
+        for _ in 0..3000 {
+            let mut slices = Vec::new();
+            let mut figures = Vec::new();
+            let mut contents = Vec::new();
+            for id in 1..=(10 + next(40)) {
+                #[allow(clippy::cast_possible_truncation, reason = "ids are small")]
+                let id = id as usize;
+                #[allow(clippy::cast_precision_loss, reason = "heights are small")]
+                let slice = match next(10) {
+                    0 => Slice::Section {
+                        level: 1 + usize::try_from(next(3)).unwrap_or(0),
+                        heading: 0,
+                    },
+                    1 | 2 => {
+                        figures.push(id);
+                        float(5.0 + next(110) as f32)
+                    }
+                    3 => Slice::PageBreak,
+                    _ => {
+                        contents.push(id);
+                        content(2.0 + next(40) as f32, next(3) == 0)
+                    }
+                };
+                slices.push(tagged(slice, id));
+            }
+            let pages = paginate(slices, area(100.0));
+            #[allow(clippy::cast_possible_truncation, reason = "ids are small")]
+            #[allow(clippy::cast_sign_loss, reason = "ids are positive")]
+            let order: Vec<usize> = pages
+                .iter()
+                .flat_map(|(page, _)| &page.items)
+                .filter_map(|item| match item {
+                    Item::Fill { origin, .. } => Some(origin.0.round() as usize),
+                    _ => None,
+                })
+                .collect();
+            let placed_figures: Vec<usize> = order
+                .iter()
+                .copied()
+                .filter(|id| figures.contains(id))
+                .collect();
+            let mut placed_contents: Vec<usize> = order
+                .iter()
+                .copied()
+                .filter(|id| contents.contains(id))
+                .collect();
+            placed_contents.sort_unstable();
+
+            assert_eq!(placed_figures, figures);
+            assert_eq!(placed_contents, contents);
+        }
     }
 }

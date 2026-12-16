@@ -103,7 +103,7 @@ Each step leaves the workspace building, linted, and tested.
    *Begun:* `pinax build` sets the sample as an 87-page PDF with its title page, chapter page,
    headings, paragraphs in the profile's fonts, figures at their widths with numbered captions,
    tables, rules, equation numbers, references, and page numbers. Math is set by TeX's rules from the
-   profile's OpenType math font, STIX Two Math by default, inline and displayed, with `aligned`
+   profile's OpenType math font, TeX Gyre Termes Math by default, inline and displayed, with `aligned`
    rows, fractions, radicals, grown delimiters, accents, and limits; a command it does not know is
    shown in red and reported. Paragraphs are broken by total fit with English hyphenation, and
    text takes curly quotes, dashes, and ellipses. Widows and orphans follow the profile. A figure
@@ -151,11 +151,9 @@ checked early, and the math typesetter is built against the sample's equations a
 
 ## Open decisions
 
-- Which text faces ship with pinax. The math font is STIX Two Math by default, beside Times-like
-  text, falling back to New Computer Modern Math and Latin Modern Math. Display integrals come from
-  STIX Integrals D, installed with macOS, because STIX Two Math's are wide with a large loop on the
-  closed integral; a Times-matched math font such as TeX Gyre Termes Math would make that separate
-  font unnecessary, and it is not yet decided whether to ship one.
+- Which fonts ship with pinax rather than being installed beside it. Seven math fonts are supported
+  and documented in [presentation.md](presentation.md); TeX Gyre Termes Math is the default, with
+  STIX Two Math, which comes with macOS, as the fallback.
 - What becomes of the earlier compiler's other outputs: HTML, DOCX, slides, and audiobook variants.
 - The reading library (the catalog of papers that citations resolve against) and whether pinax
   organizes it, beyond reading it as a bibliography.

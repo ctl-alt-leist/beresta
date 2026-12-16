@@ -62,6 +62,38 @@ hierarchy comes from size and color rather than from case, weight, and number, i
 separated twice, and its math is scaled up against Times because the math face did not match the text.
 Its defaults reproduce it exactly, and the presets show the alternatives.
 
+## Math fonts
+
+Math is set from an OpenType math font, one carrying a MATH table, named by the `math` stack of
+`[typography.fonts]`. The default stack is TeX Gyre Termes Math, then STIX Two Math, XITS Math,
+NewComputerModern Math, and Latin Modern Math, so the first installed is used. Each pairs with a text
+face, and a profile sets both:
+
+| Math font (family name) | Text face to pair it with | Look |
+| --- | --- | --- |
+| `TeX Gyre Termes Math` | `TeX Gyre Termes`, or `Times New Roman` | Times; slim display integrals; the default |
+| `STIX Two Math` | `Times New Roman` | Times, heavier; wide integrals, so `integral_font = "integrals"` takes STIX Integrals D |
+| `XITS Math` | `XITS` | the earlier STIX design, lighter than STIX Two |
+| `Libertinus Math` | `Libertinus Serif` | Linux Libertine: warm, a book face |
+| `TeX Gyre Pagella Math` | `TeX Gyre Pagella` | Palatino: open and classical |
+| `Garamond-Math` | `EB Garamond` | old-style Garamond; the thinnest coverage of symbols |
+| `NewComputerModern Math` | `NewComputerModern` | Computer Modern, the look of LaTeX |
+
+STIX Two Math and STIX Integrals D come with macOS. The others are free (the GUST Font License or the
+SIL Open Font License) and are installed from CTAN, `mirrors.ctan.org/fonts/`: `tex-gyre-math/opentype/`
+holds the two TeX Gyre math fonts, `tex-gyre/opentype/` their text faces, `xits/` XITS,
+`libertinus-fonts/otf/` Libertinus, `garamond-math/` and `ebgaramond/opentype/` the Garamonds, and
+`newcomputermodern/otf/` New Computer Modern. A profile chooses a pairing:
+
+```toml
+[typography.fonts]
+serif = ["Libertinus Serif"]
+math = ["Libertinus Math"]
+```
+
+Bold math (`\mathbf`, `\boldsymbol`) is drawn from the math font's own bold alphabets, so no bold
+math font is needed.
+
 ## What owning the typesetter makes possible
 
 The earlier compiler printed through a browser and could not reach several things a journal page has.
