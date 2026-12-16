@@ -1,5 +1,5 @@
 //! History and sync: a revision store on git's model, scanned from the folder,
-//! merged three ways, and synced through any storage. See `docs/sync.md`.
+//! merged three ways, and synced through any storage. See `docs/8. History and Sync.md`.
 //!
 //! [`History`] is the whole of it as a program uses it: record what the folder
 //! holds, name a revision, list and restore, and sync with other devices.

@@ -40,7 +40,7 @@ fn reference() -> Reference {
 }
 
 fn pages() -> Vec<Page> {
-    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/sample");
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample");
 
     lay_out(&sample, None).expect("the sample lays out").pages
 }

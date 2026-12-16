@@ -11,8 +11,8 @@ working here means pinax.
 
 ## Orientation
 
-- `docs/plan.md`: decisions, constraints, the order of work, and the current milestone. Read it first.
-- `docs/architecture.md`: the engine and the repository. `docs/README.md` indexes the rest.
+- `docs/1. Plan.md`: decisions, constraints, the order of work, and the current milestone. Read it first.
+- `docs/2. Architecture.md`: the engine and the repository. `docs/README.md` indexes the rest.
 - The earlier editor (`~/Repository/doctor-rs/`, branch `sync-design`) is the last and best statement of
   the behavior. Its TypeScript in `src/` is the specification to port into Rust, and its tests in
   `tests/e2e/` list the behaviors. Where the earlier compiler and the earlier editor disagree, the editor
@@ -21,7 +21,7 @@ working here means pinax.
 ## Constraints
 
 - **Never touch `~/Notebook/`**: do not open, compile, or edit it with pinax, even to check something,
-  until the writer says to convert it. Use `docs/sample/` or a scratch project in the scratchpad.
+  until the writer says to convert it. Use `docs/+sample/` or a scratch project in the scratchpad.
 - Work on a branch named for the work, never on `main`; merge it into `main` when it is complete,
   tested, and linted. Fold small commits into reader-sized chunks before merging, imperative subject,
   body saying why. No push unless asked; no pull request without showing it first.
@@ -44,7 +44,7 @@ module is built by maturin through `uv sync`, not by plain `cargo build`; the Ma
 
 ## Conventions
 
-`docs/code-standards.md` is binding. In brief: Python naming in every language; returns at the bottom
+`docs/9. Code Standards.md` is binding. In brief: Python naming in every language; returns at the bottom
 with no early returns; second minus first; indices `k`, `m`, `n`, never `i`, `j`, or `idx`; comments
 say why; `thiserror`, no `unwrap` on user data or I/O, no `unsafe`, no `.clone()` to please the borrow
 checker, `///` on every public item. Nothing is done until it is tested, and a test is confirmed to fail

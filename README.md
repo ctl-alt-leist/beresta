@@ -8,12 +8,12 @@ cannot disagree. It runs on macOS and Linux, and on the iPad after.
   appendices, front matter) comes from the names in its file tree, and `+document.toml` says what the
   document is. Any program can edit the files, and pinax sees the change at once.
 - **The source format** is Markdown with math, figures, numbered equations, references, and citations.
-  See [docs/source-format.md](docs/source-format.md).
+  See [docs/4. Source Format.md](docs/4.%20Source%20Format.md).
 - **Profiles** set every visual value in TOML, from the notebook's look to journal presets.
 - **History and sync** are built in, over a synced folder, an S3 bucket, or WebDAV, with no server
   required.
 
-pinax is being built; [docs/plan.md](docs/plan.md) has the order of work and where it stands, and
+pinax is being built; [docs/1. Plan.md](docs/1.%20Plan.md) has the order of work and where it stands, and
 [docs/](docs/README.md) the rest of the design.
 
 ## Building

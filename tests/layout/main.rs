@@ -145,7 +145,7 @@ fn links_and_footnote_marks_take_the_accent_color() {
 #[test]
 fn a_short_caption_is_centered_when_asked() {
     let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sample/9. The Gauge Principle");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample/9. The Gauge Principle");
     let image = std::fs::read_dir(root.join("+figures"))
         .expect("the sample has figures")
         .filter_map(Result::ok)
@@ -347,7 +347,7 @@ fn running_heads_name_the_chapter_and_the_section_of_each_page() {
 #[test]
 fn a_figure_spanning_the_page_is_as_wide_as_both_columns() {
     let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sample/9. The Gauge Principle");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample/9. The Gauge Principle");
     let image = root.join("+figures/field-torus.png");
     let width = |settings: &str| {
         let profile = format!("{MARGIN}[layout]\ncolumns = 2\n[layout.figures]\nwidth = 0.5\n");

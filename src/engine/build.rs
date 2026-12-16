@@ -1,5 +1,5 @@
 //! Building: a project, or a directory or note inside it, compiled to a PDF
-//! written beside it. `docs/sample` builds `docs/sample.pdf`; a chapter
+//! written beside it. `docs/+sample` builds `docs/+sample.pdf`; a chapter
 //! directory builds the chapter beside its directory; `x.md` builds `x.pdf`.
 //!
 //! A part of a project is numbered as it is in the whole, so a chapter

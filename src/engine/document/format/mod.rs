@@ -2,7 +2,7 @@
 //!
 //! The parser keeps every character, marks included, with its span, because
 //! the editor hides and reveals markup in place. The format is specified in
-//! `docs/source-format.md` and pinned by `tests/conformance/`.
+//! `docs/4. Source Format.md` and pinned by `tests/conformance/`.
 
 pub mod blocks;
 pub mod directives;

@@ -58,7 +58,7 @@ fn toc_depth_limits_how_deep_directories_open() {
 
 #[test]
 fn files_lists_the_notes_from_any_path_inside_the_project() {
-    let output = pinax(&["files", "docs/sample/9. The Gauge Principle/1. Fibers.md"]);
+    let output = pinax(&["files", "docs/+sample/9. The Gauge Principle/1. Fibers.md"]);
     let files = stdout(&output);
 
     assert_eq!(files.lines().count(), 11);
@@ -70,7 +70,7 @@ fn files_lists_the_notes_from_any_path_inside_the_project() {
 
 #[test]
 fn check_passes_on_a_clean_project() {
-    let output = pinax(&["check", "docs/sample"]);
+    let output = pinax(&["check", "docs/+sample"]);
 
     assert!(output.status.success());
 }
@@ -118,7 +118,7 @@ fn a_path_outside_any_project_is_an_error() {
 
 #[test]
 fn as_names_a_profile_that_must_exist() {
-    let output = pinax(&["profiles", "docs/sample", "--as", "journal"]);
+    let output = pinax(&["profiles", "docs/+sample", "--as", "journal"]);
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no profile named journal"));

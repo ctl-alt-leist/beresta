@@ -10,7 +10,7 @@ fn repository() -> PathBuf {
 }
 
 fn sample() -> PathBuf {
-    repository().join("docs/sample")
+    repository().join("docs/+sample")
 }
 
 fn structure() -> PathBuf {

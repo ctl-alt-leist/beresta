@@ -4,7 +4,7 @@
 //! spans), `model` (typed blocks and inlines, numbering, references,
 //! citations), `tex` (LaTeX math read into a math tree), `math` (math
 //! layout), `layout` (lines, figures, tables, pages), and `render` (the
-//! screen and PDF). See `docs/document-model.md`.
+//! screen and PDF). See `docs/5. Document Model.md`.
 
 pub mod format;
 pub mod layout;

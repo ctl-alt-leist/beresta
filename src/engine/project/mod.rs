@@ -5,7 +5,7 @@
 //! ([`paths`]); what the document is comes from `+document.toml`
 //! ([`document_info`]); how it is set comes from its profile ([`profile`]);
 //! and its citations from the bibliography the profile names
-//! ([`bibliography`]). See `docs/projects.md`.
+//! ([`bibliography`]). See `docs/3. Projects.md`.
 
 pub mod bibliography;
 pub mod document_info;

@@ -5,8 +5,8 @@
 //! editor and the printed document cannot disagree. The same engine keeps a
 //! project's history and syncs it between devices.
 //!
-//! The architecture and the order of work are in `docs/architecture.md` and
-//! `docs/plan.md`.
+//! The architecture and the order of work are in `docs/2. Architecture.md` and
+//! `docs/1. Plan.md`.
 
 pub mod build;
 pub mod defaults;

@@ -6,7 +6,7 @@ printed width. It is read from a PDF the earlier compiler made, with
 poppler's pdftotext and pdftohtml, and written as reference.json beside
 this script. See README.md for how the PDF is made.
 
-    python tests/fidelity/extract_reference.py reference.pdf docs/sample
+    python tests/fidelity/extract_reference.py reference.pdf docs/+sample
 """
 
 import json
