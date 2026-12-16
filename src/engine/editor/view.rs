@@ -47,6 +47,9 @@ pub struct ViewLine {
     pub height: f32,
     /// Where a cursor can stand on it, left to right.
     pub stops: Vec<Stop>,
+    /// Whether it is a block drawn whole, as a figure or a display is, which
+    /// a click enters at its start.
+    pub is_block: bool,
 }
 
 /// Where the cursor is drawn: a vertical bar.
@@ -144,9 +147,13 @@ impl NoteView {
             .min_by(|a, b| distance(a).total_cmp(&distance(b)));
 
         line.and_then(|line| {
-            line.stops
-                .iter()
-                .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+            if line.is_block {
+                line.stops.first()
+            } else {
+                line.stops
+                    .iter()
+                    .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+            }
         })
         .map_or(0, |stop| stop.offset)
     }
@@ -465,6 +472,7 @@ impl Builder<'_> {
                 top: self.y,
                 height,
                 stops,
+                is_block: false,
             });
             self.y += height;
         }
@@ -540,6 +548,7 @@ impl Builder<'_> {
             top: self.y,
             height,
             stops: vec![Stop { x: left, offset }],
+            is_block: false,
         });
         self.y += height;
     }
@@ -609,6 +618,7 @@ impl Builder<'_> {
             self.lines.push(ViewLine {
                 top: self.y,
                 height,
+                is_block: true,
                 stops: vec![
                     Stop {
                         x: left,
@@ -712,6 +722,7 @@ impl Builder<'_> {
                 self.lines.push(ViewLine {
                     top: self.y,
                     height,
+                    is_block: true,
                     stops: vec![
                         Stop {
                             x: left,
@@ -753,6 +764,7 @@ impl Builder<'_> {
         self.lines.push(ViewLine {
             top: self.y,
             height,
+            is_block: true,
             stops: vec![
                 Stop {
                     x: left,
@@ -927,6 +939,21 @@ mod tests {
         let mut book = FontBook::new();
 
         editor.lay_out(&style(), &mut book)
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_drawn_display_enters_it_at_its_start() {
+        let text = "Text.\n\n$$\nx = 1\n$$\n\nMore.";
+        let shown = view(text, text.len());
+        let display = shown
+            .lines
+            .iter()
+            .find(|line| line.is_block)
+            .expect("the display is drawn whole");
+        let start = text.find("$$").expect("there");
+        let middle = display.top + 0.5 * display.height;
+        assert_eq!(shown.hit(1000.0, middle), start);
+        assert_eq!(shown.hit(0.0, middle), start);
     }
 
     fn offsets(view: &NoteView) -> Vec<usize> {

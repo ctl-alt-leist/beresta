@@ -15,7 +15,7 @@ use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
 use pinax::editor::view::{NoteView, Setting, measure};
-use pinax::editor::{Command, Editor, Unit};
+use pinax::editor::{Command, Editor, Unit, text};
 use pinax::project::Project;
 use pinax::project::profile::Profile;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -264,6 +264,25 @@ impl NotePane {
     /// Does what a key asks at `now`; true when the note changed or moved.
     pub fn key(&mut self, action: Action, now: Instant) -> bool {
         self.tell_time(now);
+        // With no cursor, keys that would move or edit wait for a click.
+        let is_without_cursor = matches!(
+            action,
+            Action::Run(
+                Command::Undo | Command::Redo | Command::SelectAll | Command::PutCursorDown
+            ) | Action::Save
+                | Action::Copy
+                | Action::Cut
+                | Action::Paste
+                | Action::Nothing
+        );
+        let action = if self.editor.has_cursor() || is_without_cursor {
+            action
+        } else {
+            Action::Nothing
+        };
+        if matches!(action, Action::Run(Command::SelectAll)) {
+            self.editor.set_has_cursor(true);
+        }
         let before = self.editor.text().to_owned();
         let is_vertical = matches!(
             action,
@@ -343,18 +362,25 @@ impl NotePane {
 
     /// Cuts the selection, or the cursor's line, and gives what was cut.
     pub fn cut(&mut self, now: Instant) -> String {
-        self.tell_time(now);
-        let cut = self.editor.cut();
-        self.changed(now);
+        let cut = if self.editor.has_cursor() {
+            self.tell_time(now);
+            let cut = self.editor.cut();
+            self.changed(now);
+            cut
+        } else {
+            String::new()
+        };
 
         cut
     }
 
     /// Pastes `pasted` where the selection is.
     pub fn paste(&mut self, pasted: &str, now: Instant) {
-        self.tell_time(now);
-        self.editor.paste(pasted);
-        self.changed(now);
+        if self.editor.has_cursor() {
+            self.tell_time(now);
+            self.editor.paste(pasted);
+            self.changed(now);
+        }
     }
 
     /// Reads the note again after it changed on disk. An edit made
@@ -453,17 +479,72 @@ impl NotePane {
         is_due
     }
 
-    /// A click at `x`, `y` in the column's points: the cursor goes there and
-    /// is taken up.
-    pub fn click(&mut self, x: f32, y: f32, extend: bool) {
-        let offset = self.view.hit(x, y);
-        let anchor = if extend {
-            self.editor.selection().main().anchor
-        } else {
-            offset
+    /// A press at `(x, y)` in the column, the `count`th of quick presses
+    /// there, the first of which landed at `first`. One places the cursor,
+    /// or with `extend` takes the selection to it; two take the word, or
+    /// with `extend` everything touching it up to whitespace; three take
+    /// the sentence, or with `extend` the paragraph. While the button is
+    /// held the note keeps the look it had, so nothing moves under the
+    /// pointer, and no cursor is drawn until it is let go. Gives where the
+    /// press landed.
+    pub fn press(
+        &mut self,
+        x: f32,
+        y: f32,
+        extend: bool,
+        count: u8,
+        first: Option<usize>,
+    ) -> usize {
+        self.editor.set_pointer_down(true);
+        let offset = first.unwrap_or_else(|| self.view.hit(x, y));
+        let text = self.editor.text();
+        let (anchor, head) = match (count, extend) {
+            (0 | 1, true) if self.editor.has_cursor() => {
+                (self.editor.selection().main().anchor, offset)
+            }
+            (0 | 1, _) => (offset, offset),
+            (2, is_whole) => {
+                let word = text::word_or_token_at(text, offset, is_whole);
+                (word.start, word.end)
+            }
+            (_, false) => {
+                let sentence = text::sentence_at(text, offset);
+                (sentence.start, sentence.end)
+            }
+            (_, true) => {
+                let paragraph = text::paragraph_at(text, offset);
+                (paragraph.start, paragraph.end)
+            }
         };
-        self.editor.select(anchor, offset);
+        self.editor.select(anchor, head);
+        self.relayout();
+
+        offset
+    }
+
+    /// The pointer, held, moved to `(x, y)`: the selection runs from where
+    /// it began to there.
+    pub fn drag(&mut self, x: f32, y: f32) {
+        let head = self.view.hit(x, y);
+        let anchor = self.editor.selection().main().anchor;
+        self.editor.select(anchor, head);
+        self.relayout();
+    }
+
+    /// The button was let go: the cursor is drawn, and the note shows what
+    /// the selection reveals.
+    pub fn release(&mut self) {
+        self.editor.set_pointer_down(false);
         self.editor.set_has_cursor(true);
+        self.relayout();
+    }
+
+    /// Takes the cursor away, as a click outside the text does: nothing is
+    /// selected, nothing revealed, and keys wait for a click.
+    pub fn put_cursor_away(&mut self) {
+        let head = self.editor.selection().main().head;
+        self.editor.select(head, head);
+        self.editor.set_has_cursor(false);
         self.relayout();
     }
 
@@ -666,7 +747,9 @@ mod tests {
         std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile is written");
         let path = root.path().join("Note.md");
         std::fs::write(&path, text).expect("the note is written");
-        let pane = NotePane::open(path).expect("the note opens");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        // As a click would.
+        pane.editor.set_has_cursor(true);
 
         (root, pane)
     }
@@ -714,6 +797,69 @@ mod tests {
         pane.key(down(false), Instant::now());
         let head = pane.editor.selection().main().head;
         assert!((26..=30).contains(&head), "{head}");
+    }
+
+    #[test]
+    fn a_note_opens_without_a_cursor_and_keys_wait_for_a_click() {
+        let (_root, mut pane) = pane("one two");
+        pane.put_cursor_away();
+        let opened = NotePane::open(pane.path.clone()).expect("it opens");
+        assert!(!opened.editor.has_cursor());
+        pane.key(Action::Type("x".to_owned()), Instant::now());
+        pane.key(down(false), Instant::now());
+        pane.paste("pasted", Instant::now());
+        assert_eq!(pane.editor.text(), "one two");
+        assert!(!pane.editor.has_cursor());
+        pane.press(0.0, 0.0, false, 1, None);
+        assert!(
+            !pane.editor.has_cursor(),
+            "no cursor while the button is held"
+        );
+        pane.release();
+        assert!(pane.editor.has_cursor());
+        pane.key(Action::Type("x".to_owned()), Instant::now());
+        assert_eq!(pane.editor.text(), "xone two");
+    }
+
+    #[test]
+    fn what_a_press_reveals_waits_for_the_button_to_be_let_go() {
+        let text = "Some **bold** words.";
+        // The cursor stands at the start, away from the bold.
+        let (_root, mut pane) = pane(text);
+        let drawn = |pane: &NotePane| -> String {
+            pane.view
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { run, .. } => Some(run.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        pane.press(0.0, 0.0, false, 1, Some(text.find("bold").expect("there")));
+        assert!(!drawn(&pane).contains("**"), "{}", drawn(&pane));
+        pane.release();
+        assert!(drawn(&pane).contains("**"), "{}", drawn(&pane));
+    }
+
+    #[test]
+    fn quick_presses_take_the_word_the_token_the_sentence_and_the_paragraph() {
+        let text = "A half-baked plan. It works.\n\nNext.";
+        let (_root, mut pane) = pane(text);
+        let at = text.find("baked").expect("there") + 1;
+        let selected = |pane: &NotePane| {
+            let range = pane.editor.selection().main();
+            pane.editor.text()[range.from()..range.to()].to_owned()
+        };
+        pane.press(0.0, 0.0, false, 2, Some(at));
+        assert_eq!(selected(&pane), "baked");
+        pane.press(0.0, 0.0, true, 2, Some(at));
+        assert_eq!(selected(&pane), "half-baked");
+        pane.press(0.0, 0.0, false, 3, Some(at));
+        assert_eq!(selected(&pane), "A half-baked plan.");
+        pane.press(0.0, 0.0, true, 3, Some(at));
+        assert_eq!(selected(&pane), "A half-baked plan. It works.");
+        pane.release();
     }
 
     #[test]
@@ -890,6 +1036,7 @@ mod tests {
         let mut pane = NotePane::open(path).expect("the note opens");
         assert_eq!(pane.line_length(), 12);
         pane.editor.select(7, 7);
+        pane.editor.set_has_cursor(true);
         let now = Instant::now();
         for character in " three four".chars() {
             pane.key(Action::Type(character.to_string()), now);

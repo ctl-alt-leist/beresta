@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pinax::document::layout::pages::Item;
 use pinax::document::model::CitationStyle;
@@ -127,6 +127,28 @@ pub enum Control {
     Citations,
 }
 
+/// How long apart, and how far, two presses may be to count as one double
+/// or triple click.
+const CLICK_INTERVAL: Duration = Duration::from_millis(500);
+const CLICK_DISTANCE: f32 = 4.0;
+
+/// How far the pointer must move, held, before it drags a selection, so a
+/// click that shakes a little stays a click.
+const DRAG_DISTANCE: f32 = 3.0;
+
+/// The presses on the note in quick succession.
+#[derive(Clone, Copy, Debug)]
+struct Clicks {
+    /// When the last was.
+    time: Instant,
+    /// Where the last was.
+    point: (f32, f32),
+    /// How many there have been: 1, 2, or 3.
+    count: u8,
+    /// Where in the text the first landed.
+    offset: usize,
+}
+
 /// Where a press began, so a drag goes on where it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {
@@ -176,6 +198,13 @@ pub struct Workspace {
     /// How citations print while editing, once chosen here; until then,
     /// as each note's profile says.
     pub citations: Option<CitationStyle>,
+    /// The presses on the note in quick succession, for double and triple
+    /// clicks.
+    clicks: Option<Clicks>,
+    /// Whether the press held now has moved far enough to drag.
+    is_dragging: bool,
+    /// Whether the press held now landed on the note's text.
+    is_pressing_note: bool,
 }
 
 impl Workspace {
@@ -199,6 +228,9 @@ impl Workspace {
             focus: Focus::Note,
             paged: None,
             citations: None,
+            clicks: None,
+            is_dragging: false,
+            is_pressing_note: false,
         }
     }
 
@@ -450,6 +482,12 @@ impl Workspace {
     /// changed. With the quick open panel up, a press on a note opens it
     /// and one beside the panel closes it.
     pub fn press(&mut self, point: (f32, f32), extend: bool) -> bool {
+        self.press_at(point, extend, Instant::now())
+    }
+
+    /// A press at `point` at the time `now`, which tells a double click
+    /// from two clicks.
+    pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
         let panel = self
             .quick_open
             .as_ref()
@@ -460,7 +498,7 @@ impl Workspace {
             Some(quick_open::Hit::Panel) | None => {}
         }
 
-        panel.is_some() || self.press_beneath(point, extend)
+        panel.is_some() || self.press_beneath(point, extend, now)
     }
 
     /// What a press at `point` lands on.
@@ -488,9 +526,19 @@ impl Workspace {
         }
     }
 
-    fn press_beneath(&mut self, point: (f32, f32), extend: bool) -> bool {
+    fn press_beneath(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
         self.pressed = Some(self.region_at(point));
+        self.is_dragging = false;
+        self.is_pressing_note = false;
         let column = self.in_column(point);
+        let in_margin = self
+            .note
+            .as_ref()
+            .is_some_and(|pane| column.0 < 0.0 || column.0 > pane.measure());
+        let follows = self.clicks.filter(|clicks| {
+            now.saturating_duration_since(clicks.time) < CLICK_INTERVAL
+                && (clicks.point.0 - point.0).hypot(clicks.point.1 - point.1) < CLICK_DISTANCE
+        });
 
         match self.target_at(point) {
             Target::Control(Control::Vault) => {
@@ -528,16 +576,33 @@ impl Workspace {
                 }
                 true
             }
-            Target::Note => {
+            Target::Note if in_margin => {
                 self.focus = Focus::Note;
+                self.clicks = None;
+                self.pressed = None;
                 self.paged.is_none()
                     && self.note.as_mut().is_some_and(|pane| {
-                        pane.click(column.0, column.1, extend);
-                        // While the button is held the preview stays as it
-                        // was, so nothing moves under the pointer.
-                        pane.editor.set_pointer_down(true);
+                        pane.put_cursor_away();
                         true
                     })
+            }
+            Target::Note => {
+                self.focus = Focus::Note;
+                let count = follows.map_or(1, |clicks| (clicks.count % 3) + 1);
+                let first = follows.filter(|_| count > 1).map(|clicks| clicks.offset);
+                let pressed = self
+                    .note
+                    .as_mut()
+                    .filter(|_| self.paged.is_none())
+                    .map(|pane| pane.press(column.0, column.1, extend, count, first));
+                self.clicks = pressed.map(|offset| Clicks {
+                    time: now,
+                    point,
+                    count,
+                    offset,
+                });
+                self.is_pressing_note = pressed.is_some();
+                pressed.is_some()
             }
             Target::Nothing => false,
         }
@@ -658,11 +723,18 @@ impl Workspace {
     /// anything changed.
     pub fn drag(&mut self, point: (f32, f32)) -> bool {
         let column = self.in_column(point);
-        let on_desk = self.pressed == Some(Region::Desk);
+        let on_desk = self.is_pressing_note;
+        let is_single = self.clicks.is_some_and(|clicks| clicks.count == 1);
+        let moved = self.clicks.is_some_and(|clicks| {
+            (clicks.point.0 - point.0).hypot(clicks.point.1 - point.1) >= DRAG_DISTANCE
+        });
+        self.is_dragging = self.is_dragging || moved;
 
         on_desk
+            && is_single
+            && self.is_dragging
             && self.note.as_mut().is_some_and(|pane| {
-                pane.click(column.0, column.1, true);
+                pane.drag(column.0, column.1);
                 true
             })
     }
@@ -688,11 +760,12 @@ impl Workspace {
 
     /// The button was let go.
     pub fn release(&mut self) {
-        if let Some(pane) = self.note.as_mut() {
-            pane.editor.set_pointer_down(false);
-            pane.relayout();
+        if let Some(pane) = self.note.as_mut().filter(|_| self.is_pressing_note) {
+            pane.release();
         }
         self.pressed = None;
+        self.is_dragging = false;
+        self.is_pressing_note = false;
     }
 
     /// Scrolls what is under `point` by `amount`.
@@ -994,10 +1067,55 @@ mod tests {
     }
 
     #[test]
+    fn quick_presses_count_and_a_press_in_the_margin_takes_the_cursor_away() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        std::fs::write(root.path().join("One.md"), "Some words here.").expect("written");
+        workspace.open(&root.path().join("One.md"));
+        let (x, y) = workspace.column_origin();
+        let on_text = (
+            x + 40.0,
+            y + 2.0 + workspace.note.as_ref().expect("a note").top(),
+        );
+        let start = Instant::now();
+        workspace.press_at(on_text, false, start);
+        workspace.release();
+        let pane = workspace.note.as_ref().expect("a note");
+        assert!(pane.editor.has_cursor() && pane.editor.selection().main().is_empty());
+        workspace.press_at(on_text, false, start + Duration::from_millis(150));
+        workspace.release();
+        let range = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main();
+        assert!(!range.is_empty(), "a double click selects a word");
+        workspace.press_at(on_text, false, start + Duration::from_secs(2));
+        workspace.drag((on_text.0 + 1.0, on_text.1));
+        assert!(!workspace.is_dragging, "a shake is no drag");
+        workspace.drag((on_text.0 + 30.0, on_text.1));
+        assert!(workspace.is_dragging);
+        workspace.drag((on_text.0 + 1.0, on_text.1));
+        let range = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main();
+        assert!(range.is_empty(), "a slower press is a click");
+        workspace.press_at((x - 10.0, on_text.1), false, start + Duration::from_secs(4));
+        workspace.release();
+        assert!(!workspace.note.as_ref().expect("a note").editor.has_cursor());
+    }
+
+    #[test]
     fn opening_another_note_saves_the_one_before() {
         let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
         workspace.open(&root.path().join("One.md"));
         let pane = workspace.note.as_mut().expect("a note");
+        pane.editor.set_has_cursor(true);
         pane.key(crate::note::Action::Type("!".to_owned()), Instant::now());
         workspace.open(&root.path().join("Two.md"));
         let written = std::fs::read_to_string(root.path().join("One.md")).expect("it reads");

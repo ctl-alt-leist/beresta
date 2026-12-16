@@ -133,6 +133,109 @@ pub fn word_at(text: &str, position: usize) -> Option<Range<usize>> {
     (start < end).then_some(start..end)
 }
 
+/// The run of characters around `position` that `is_part` takes in,
+/// within its line; empty at `position` when none touches it.
+fn run_at(text: &str, position: usize, is_part: impl Fn(char) -> bool) -> Range<usize> {
+    let line = line_at(text, position);
+    let start = text[line.from..position]
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| is_part(*character))
+        .last()
+        .map_or(position, |(at, _)| line.from + at);
+    let end = text[position..line.to]
+        .char_indices()
+        .find(|(_, character)| !is_part(*character))
+        .map_or(line.to, |(at, _)| position + at);
+
+    start..end
+}
+
+/// What a double click at `position` selects: the word it touches, or,
+/// when `is_whole`, everything touching it up to whitespace, so that
+/// `half-baked` or `[@page-1993]` is taken whole. Off a word, the run of
+/// characters of the kind it is on.
+#[must_use]
+pub fn word_or_token_at(text: &str, position: usize, is_whole: bool) -> Range<usize> {
+    let after = text[position..].chars().next();
+    let before = text[..position].chars().next_back();
+    let on = after
+        .filter(|character| !character.is_whitespace() || before.is_none_or(char::is_whitespace))
+        .or(before)
+        .map_or(CharKind::Space, kind);
+    let range = if is_whole && on != CharKind::Space {
+        run_at(text, position, |character| !character.is_whitespace())
+    } else {
+        run_at(text, position, |character| kind(character) == on)
+    };
+
+    range
+}
+
+/// The paragraph around `position`: its lines between blank lines, without
+/// the line break that ends the last.
+#[must_use]
+pub fn paragraph_at(text: &str, position: usize) -> Range<usize> {
+    let here = line_at(text, position);
+    let mut from = here;
+    let mut to = here;
+    while let Some(previous) = from
+        .from
+        .checked_sub(1)
+        .map(|end| line_at(text, end))
+        .filter(|line| !line.is_blank(text) && !here.is_blank(text))
+    {
+        from = previous;
+    }
+    while let Some(next) = (to.to < text.len())
+        .then(|| line_at(text, to.to + 1))
+        .filter(|line| !line.is_blank(text) && !here.is_blank(text))
+    {
+        to = next;
+    }
+
+    from.from..to.to
+}
+
+/// Whether the sentence ends after the character ending at `at`: a
+/// terminator, then any closing marks, then whitespace or the end.
+fn ends_sentence(text: &str, at: usize) -> Option<usize> {
+    let ending = text[..at].chars().next_back()?;
+    let closes = text[at..]
+        .char_indices()
+        .find(|(_, character)| !matches!(character, ')' | '"' | '\'' | '’' | '”' | ']'))
+        .map_or(text.len() - at, |(offset, _)| offset);
+    let after = text[at + closes..].chars().next();
+    let ends = matches!(ending, '.' | '!' | '?') && after.is_none_or(char::is_whitespace);
+
+    ends.then_some(at + closes)
+}
+
+/// The sentence around `position`, within its paragraph: from after the
+/// sentence before it ends to the end of its own closing mark.
+#[must_use]
+pub fn sentence_at(text: &str, position: usize) -> Range<usize> {
+    let paragraph = paragraph_at(text, position);
+    let starts: Vec<usize> = text[paragraph.start..position]
+        .char_indices()
+        .map(|(at, character)| paragraph.start + at + character.len_utf8())
+        .filter_map(|at| ends_sentence(text, at))
+        .filter(|end| *end <= position)
+        .collect();
+    let after_last = starts.last().copied().unwrap_or(paragraph.start);
+    let start = text[after_last..paragraph.end]
+        .char_indices()
+        .find(|(_, character)| !character.is_whitespace())
+        .map_or(after_last, |(at, _)| after_last + at);
+    let end = text[position..paragraph.end]
+        .char_indices()
+        .map(|(at, character)| position + at + character.len_utf8())
+        .find_map(|at| ends_sentence(text, at))
+        .map_or(paragraph.end, |end| end.min(paragraph.end));
+
+    start.min(position)..end
+}
+
 /// The kind of a character, for moving and deleting by word: a run of one
 /// kind is one step.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -209,6 +312,41 @@ pub fn word_step(text: &str, position: usize, forward: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_takes_the_word_or_with_shift_the_whole_token() {
+        let text = "a half-baked idea [@page-1993].";
+        let at = text.find("baked").expect("there") + 2;
+        assert_eq!(&text[word_or_token_at(text, at, false)], "baked");
+        assert_eq!(&text[word_or_token_at(text, at, true)], "half-baked");
+        let cite = text.find("page").expect("there");
+        assert_eq!(&text[word_or_token_at(text, cite, true)], "[@page-1993].");
+        assert_eq!(&text[word_or_token_at(text, 1, false)], "a");
+        assert_eq!(&"a   b"[word_or_token_at("a   b", 2, false)], "   ");
+    }
+
+    #[test]
+    fn a_triple_click_takes_the_sentence_or_with_shift_the_paragraph() {
+        let text = "# Title\n\nOne sentence here. Then a second,\nwrapped one (with 0.5 in it). Last!\n\nNext.";
+        let at = text.find("wrapped").expect("there");
+        assert_eq!(
+            &text[sentence_at(text, at)],
+            "Then a second,\nwrapped one (with 0.5 in it)."
+        );
+        assert_eq!(
+            &text[sentence_at(text, text.find("One").expect("there") + 1)],
+            "One sentence here."
+        );
+        assert_eq!(
+            &text[sentence_at(text, text.find("Last").expect("there"))],
+            "Last!"
+        );
+        assert_eq!(
+            &text[paragraph_at(text, at)],
+            "One sentence here. Then a second,\nwrapped one (with 0.5 in it). Last!"
+        );
+        assert_eq!(&text[paragraph_at(text, 2)], "# Title");
+    }
 
     #[test]
     fn lines_are_found_by_position_and_by_number() {
