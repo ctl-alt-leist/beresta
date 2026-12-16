@@ -223,7 +223,7 @@ impl Setter<'_> {
     /// `indent`, choosing the breaks that set the paragraph best as a whole.
     pub fn set(&mut self, pieces: &[Piece], width: f32, indent: f32, align: Align) -> Vec<SetLine> {
         let words = self.words(pieces, align == Align::Justify);
-        let ends = breaks(&words, width, indent);
+        let ends = breaks(&words, width, indent, align == Align::Justify);
         let mut lines = Vec::with_capacity(ends.len());
         let mut words = words.into_iter();
         let mut start = 0;
@@ -446,8 +446,10 @@ fn fragments(text: &str, hyphenates: bool) -> Vec<(String, bool)> {
 }
 
 /// Where lines end, as counts of words: the breaks of least total demerits,
-/// as Knuth and Plass choose them, with every word end a candidate.
-fn breaks(words: &[Word], width: f32, indent: f32) -> Vec<usize> {
+/// as Knuth and Plass choose them, with every word end a candidate. A line
+/// may be set tighter than its natural width only when `can_shrink`, since
+/// only a justified line shrinks its spaces to fit.
+fn breaks(words: &[Word], width: f32, indent: f32, can_shrink: bool) -> Vec<usize> {
     let count = words.len();
     // best[n]: the least demerits of setting the first n words, and the
     // break before the last line of that setting.
@@ -470,7 +472,7 @@ fn breaks(words: &[Word], width: f32, indent: f32) -> Vec<usize> {
                 } else {
                     100.0
                 }
-            } else if space > 0.0 {
+            } else if space > 0.0 && can_shrink {
                 (target - natural) / (SHRINK * space)
             } else {
                 -100.0
@@ -563,13 +565,13 @@ mod tests {
             word(5.0, 0.0),
         ];
 
-        assert_eq!(breaks(&words, 100.0, 0.0), [3, 5, 6]);
+        assert_eq!(breaks(&words, 100.0, 0.0, true), [3, 5, 6]);
     }
 
     #[test]
     fn a_word_too_wide_takes_a_line_alone() {
         let words = vec![word(10.0, 5.0), word(300.0, 5.0), word(10.0, 0.0)];
 
-        assert_eq!(breaks(&words, 100.0, 0.0), [1, 2, 3]);
+        assert_eq!(breaks(&words, 100.0, 0.0, true), [1, 2, 3]);
     }
 }
