@@ -1,0 +1,903 @@
+//! The editor's layout: the note set block by block as the live preview
+//! decides, rendered or as source, at the printed text width, in the
+//! profile's typography. Every glyph keeps the source position it came
+//! from, so the view can say where the cursor is drawn, which text a click
+//! lands on, and what a selection covers.
+//!
+//! The layout is a column with its top-left corner at the origin, in
+//! points; the window places and scales it. Each line of the column has
+//! *stops*: the places a cursor can stand on it, each an x and a source
+//! position, which every query reads.
+
+use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
+use crate::document::layout::flow::{MathFonts, line_box, line_items, set_math};
+use crate::document::layout::fonts::FontBook;
+use crate::document::layout::pages::Item;
+use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style};
+use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
+use crate::document::layout::units::Color;
+use crate::editor::Editor;
+use crate::editor::preview::{Look, Preview};
+use crate::editor::text;
+
+/// The color of revealed markup and source.
+pub const SOURCE: Color = Color {
+    red: 0x7a,
+    green: 0x80,
+    blue: 0x8c,
+};
+
+/// A place on a line where the cursor can stand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    /// How far across, in points.
+    pub x: f32,
+    /// The source position a cursor there is at.
+    pub offset: usize,
+}
+
+/// A line of the column.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewLine {
+    /// Where its top is.
+    pub top: f32,
+    /// How tall it is.
+    pub height: f32,
+    /// Where a cursor can stand on it, left to right.
+    pub stops: Vec<Stop>,
+}
+
+/// Where the cursor is drawn: a vertical bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    /// How far across.
+    pub x: f32,
+    /// Where its top is.
+    pub top: f32,
+    /// How tall it is.
+    pub height: f32,
+}
+
+/// The laid-out note.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteView {
+    /// What is drawn.
+    pub items: Vec<Item>,
+    /// The lines, top to bottom.
+    pub lines: Vec<ViewLine>,
+    /// The column's width.
+    pub width: f32,
+    /// The column's height.
+    pub height: f32,
+}
+
+impl NoteView {
+    /// The line and stop a cursor at `offset` stands at: the stop at that
+    /// position, or else the nearest before it, or the first; at a line's
+    /// wrap, the earlier line.
+    fn locate(&self, offset: usize) -> Option<(&ViewLine, Stop)> {
+        let exact = self.lines.iter().find_map(|line| {
+            line.stops
+                .iter()
+                .find(|stop| stop.offset == offset)
+                .map(|stop| (line, *stop))
+        });
+
+        let all = || {
+            self.lines
+                .iter()
+                .flat_map(|line| line.stops.iter().map(move |stop| (line, *stop)))
+        };
+
+        exact
+            .or_else(|| {
+                all()
+                    .filter(|(_, stop)| stop.offset <= offset)
+                    .max_by_key(|(_, stop)| stop.offset)
+            })
+            .or_else(|| all().min_by_key(|(_, stop)| stop.offset))
+    }
+
+    /// Where a cursor at `offset` is drawn.
+    #[must_use]
+    pub fn caret(&self, offset: usize) -> Option<Caret> {
+        self.locate(offset).map(|(line, stop)| Caret {
+            x: stop.x,
+            top: line.top,
+            height: line.height,
+        })
+    }
+
+    /// The source position a click at `x`, `y` lands on: the nearest stop
+    /// of the line at that height, or of the nearest line.
+    #[must_use]
+    pub fn hit(&self, x: f32, y: f32) -> usize {
+        let distance = |line: &ViewLine| {
+            if y < line.top {
+                line.top - y
+            } else {
+                (y - (line.top + line.height)).max(0.0)
+            }
+        };
+        let line = self
+            .lines
+            .iter()
+            .filter(|line| !line.stops.is_empty())
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)));
+
+        line.and_then(|line| {
+            line.stops
+                .iter()
+                .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+        })
+        .map_or(0, |stop| stop.offset)
+    }
+
+    /// The rectangles that show a selection from `from` to `to`: on each
+    /// line, from its first stop in the range to its last, as `(x, top,
+    /// width, height)`.
+    #[must_use]
+    pub fn selection(&self, from: usize, to: usize) -> Vec<(f32, f32, f32, f32)> {
+        self.lines
+            .iter()
+            .filter_map(|line| {
+                let inside: Vec<f32> = line
+                    .stops
+                    .iter()
+                    .filter(|stop| stop.offset >= from && stop.offset <= to)
+                    .map(|stop| stop.x)
+                    .collect();
+                let left = inside.iter().copied().reduce(f32::min)?;
+                let right = inside.iter().copied().reduce(f32::max)?;
+                (right > left || inside.len() > 1).then_some((
+                    left,
+                    line.top,
+                    right - left,
+                    line.height,
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Where each text piece's glyphs come from in the source.
+#[derive(Clone, Copy)]
+enum Origin {
+    /// The piece is the source from this position on, byte for byte.
+    Verbatim(usize),
+    /// The piece stands for this span as a whole, as a bullet for its mark.
+    Atom(Span),
+}
+
+/// Pieces of a paragraph with where each came from: an origin for each
+/// text piece and a span for each piece of math, in order.
+#[derive(Default)]
+struct Pieces {
+    list: Vec<Piece>,
+    texts: Vec<(String, Origin)>,
+    maths: Vec<Span>,
+}
+
+impl Pieces {
+    fn text(&mut self, text: &str, look: &TextLook, origin: Origin) {
+        if !text.is_empty() {
+            self.list.push(Piece::Text(text.to_owned(), look.clone()));
+            self.texts.push((text.to_owned(), origin));
+        }
+    }
+
+    fn space(&mut self) {
+        let after_space = matches!(self.list.last(), None | Some(Piece::Space | Piece::Break));
+        if !after_space {
+            self.list.push(Piece::Space);
+        }
+    }
+}
+
+/// How far through a paragraph's pieces its set lines have reached: the
+/// text piece, the bytes of it already placed, and the math piece.
+#[derive(Default)]
+struct Reached {
+    text: usize,
+    consumed: usize,
+    math: usize,
+}
+
+struct Builder<'a> {
+    text: &'a str,
+    preview: Preview,
+    style: &'a Style,
+    setter: Setter<'a>,
+    fonts: MathFonts,
+    width: f32,
+    y: f32,
+    items: Vec<Item>,
+    lines: Vec<ViewLine>,
+    in_quote: bool,
+}
+
+impl Builder<'_> {
+    fn body_look(&self) -> TextLook {
+        TextLook {
+            font: self.style.text.font.clone(),
+            size: self.style.text.size,
+            color: self.style.text.color,
+            rise: 0.0,
+        }
+    }
+
+    fn source_look(&self, size: f32) -> TextLook {
+        TextLook {
+            font: self.style.code.font.clone(),
+            size,
+            color: SOURCE,
+            rise: 0.0,
+        }
+    }
+
+    fn marks_look(look: &TextLook) -> TextLook {
+        TextLook {
+            color: SOURCE,
+            ..look.clone()
+        }
+    }
+
+    fn with_font(look: &TextLook, font: FontChoice) -> TextLook {
+        TextLook {
+            font,
+            ..look.clone()
+        }
+    }
+
+    // ========================================================================
+    // Pieces
+    // ========================================================================
+
+    /// The visible source from `from` to `to` as words and spaces: hidden
+    /// markup is left out, and a line break with the indentation after it,
+    /// and in a quote its `>` marks, becomes one space.
+    fn source_text(&self, from: usize, to: usize, look: &TextLook, out: &mut Pieces) {
+        let mut position = from;
+        let mut line_start = false;
+        while position < to {
+            let character = self.text[position..].chars().next().unwrap_or(' ');
+            let width = character.len_utf8();
+            let hidden = self
+                .preview
+                .hidden
+                .iter()
+                .find(|range| range.start <= position && position < range.end);
+            if let Some(range) = hidden {
+                position = range.end.min(to).max(position + width);
+            } else if character == '\n' {
+                out.space();
+                line_start = true;
+                position += width;
+            } else if character.is_whitespace() || (line_start && self.in_quote && character == '>')
+            {
+                if !line_start {
+                    out.space();
+                }
+                position += width;
+            } else {
+                let end = self.text[position..to]
+                    .char_indices()
+                    .find(|(at, c)| {
+                        let at = position + at;
+                        c.is_whitespace()
+                            || self
+                                .preview
+                                .hidden
+                                .iter()
+                                .any(|range| range.start <= at && at < range.end)
+                    })
+                    .map_or(to, |(at, _)| position + at)
+                    // Each step takes at least the character it stands on.
+                    .max(position + width);
+                out.text(&self.text[position..end], look, Origin::Verbatim(position));
+                line_start = false;
+                position = end;
+            }
+        }
+    }
+
+    /// The pieces of an inline container: the source between its children,
+    /// and each child as what it is.
+    fn inline(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
+        let mut position = node.span.start;
+        for child in &node.children {
+            self.source_text(position, child.span.start, look, out);
+            self.inline_node(child, look, out);
+            position = child.span.end.max(position);
+        }
+        self.source_text(position, node.span.end, look, out);
+    }
+
+    fn inline_node(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
+        let span = node.span;
+        match node.kind {
+            kind if kind.is_mark() => {
+                self.source_text(span.start, span.end, &Self::marks_look(look), out);
+            }
+            SyntaxKind::Emphasis => {
+                self.inline(node, &Self::with_font(look, look.font.italic()), out);
+            }
+            SyntaxKind::Strong => self.inline(node, &Self::with_font(look, look.font.bold()), out),
+            SyntaxKind::InlineCode => {
+                let code = TextLook {
+                    font: self.style.code.font.clone(),
+                    size: self.style.code.inline_size,
+                    ..look.clone()
+                };
+                self.inline(node, &code, out);
+            }
+            SyntaxKind::Link | SyntaxKind::WikiLink => {
+                let accent = TextLook {
+                    color: self.style.text.accent,
+                    ..look.clone()
+                };
+                self.inline(node, &accent, out);
+            }
+            SyntaxKind::InlineMath
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered) =>
+            {
+                let width = node
+                    .child(SyntaxKind::MathMark)
+                    .map_or(1, |mark| mark.span.end - mark.span.start);
+                let tex = text::slice(
+                    self.text,
+                    span.start + width,
+                    span.end.saturating_sub(width),
+                );
+                let (set, _) = set_math(
+                    &mut self.setter,
+                    self.style,
+                    self.fonts,
+                    tex,
+                    self.style.math.inline_size,
+                    false,
+                );
+                out.list.push(Piece::Math(set, look.clone()));
+                out.maths.push(span);
+            }
+            SyntaxKind::Strikethrough | SyntaxKind::Escape => self.inline(node, look, out),
+            SyntaxKind::HardBreak => out.list.push(Piece::Break),
+            _ => {
+                let source = self.source_look(look.size);
+                self.source_text(span.start, span.end, &source, out);
+            }
+        }
+    }
+
+    // ========================================================================
+    // Lines
+    // ========================================================================
+
+    /// Sets `pieces` as lines from `left`, `width` wide, adding their items
+    /// and their lines with stops. `extra` stops go on the first line.
+    fn set(
+        &mut self,
+        pieces: &Pieces,
+        left: f32,
+        width: f32,
+        align: Align,
+        line_height: f32,
+        extra: Vec<Stop>,
+    ) {
+        let lines = self.setter.set(&pieces.list, width, 0.0, align);
+        let mut reached = Reached::default();
+        let mut extra = Some(extra);
+        for line in lines {
+            let mut stops = extra.take().unwrap_or_default();
+            stops.extend(Self::stops_of(&line, left, pieces, &mut reached));
+            stops.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let (height, baseline) = line_box(&line, line_height);
+            self.items.extend(line_items(line, left, self.y + baseline));
+            self.lines.push(ViewLine {
+                top: self.y,
+                height,
+                stops,
+            });
+            self.y += height;
+        }
+    }
+
+    /// The stops of a set line, matching its runs to the text pieces and
+    /// its math to the math pieces, in order, from where `reached` says the
+    /// lines before it stopped.
+    fn stops_of(line: &SetLine, left: f32, pieces: &Pieces, reached: &mut Reached) -> Vec<Stop> {
+        let mut stops = Vec::new();
+        for placed in &line.runs {
+            let run = &placed.run;
+            let current = pieces.texts.get(reached.text);
+            let matches = current
+                .is_some_and(|(piece, _)| piece[reached.consumed..].starts_with(run.text.as_str()));
+            if let (Some((piece, origin)), true) = (current, matches) {
+                let x = left + placed.x;
+                match origin {
+                    Origin::Verbatim(start) => {
+                        let base = start + reached.consumed;
+                        let mut pen = x;
+                        for glyph in &run.glyphs {
+                            stops.push(Stop {
+                                x: pen,
+                                offset: base + glyph.text_range.start,
+                            });
+                            pen += glyph.advance * run.size;
+                        }
+                        stops.push(Stop {
+                            x: pen,
+                            offset: base + run.text.len(),
+                        });
+                    }
+                    Origin::Atom(span) => {
+                        stops.push(Stop {
+                            x,
+                            offset: span.start,
+                        });
+                        stops.push(Stop {
+                            x: x + run.width(),
+                            offset: span.end,
+                        });
+                    }
+                }
+                reached.consumed += run.text.len();
+                if reached.consumed >= piece.len() {
+                    reached.text += 1;
+                    reached.consumed = 0;
+                }
+            }
+        }
+        for (x, set) in &line.boxes {
+            if let Some(span) = pieces.maths.get(reached.math) {
+                stops.push(Stop {
+                    x: left + x,
+                    offset: span.start,
+                });
+                stops.push(Stop {
+                    x: left + x + set.width,
+                    offset: span.end,
+                });
+            }
+            reached.math += 1;
+        }
+
+        stops
+    }
+
+    /// A line holding nothing, `height` tall, a cursor at `offset` standing
+    /// at `left`.
+    fn empty_line(&mut self, left: f32, height: f32, offset: usize) {
+        self.lines.push(ViewLine {
+            top: self.y,
+            height,
+            stops: vec![Stop { x: left, offset }],
+        });
+        self.y += height;
+    }
+
+    /// Each source line of `span` set as written, in the source look.
+    fn source_lines(&mut self, span: Span, left: f32, width: f32) {
+        let size = self.style.code.block_size;
+        let line_height = self.style.code.block_line_height;
+        let look = self.source_look(size);
+        let lines: Vec<text::Line> = text::lines(self.text)
+            .filter(|line| line.to >= span.start && line.from <= span.end)
+            .collect();
+        for line in lines {
+            let indent = line.text(self.text).len() - line.text(self.text).trim_start().len();
+            let mut pieces = Pieces::default();
+            self.source_text(line.from + indent, line.to, &look, &mut pieces);
+            let shift = left + 0.5 * size * f32::from(u16::try_from(indent).unwrap_or(u16::MAX));
+            if pieces.list.is_empty() {
+                self.empty_line(left, size * line_height, line.to);
+            } else {
+                let start = Stop {
+                    x: left,
+                    offset: line.from,
+                };
+                self.set(
+                    &pieces,
+                    shift,
+                    width - (shift - left),
+                    Align::Left,
+                    line_height,
+                    vec![start],
+                );
+            }
+        }
+    }
+
+    // ========================================================================
+    // Blocks
+    // ========================================================================
+
+    fn block(&mut self, node: &SyntaxNode, left: f32, width: f32) {
+        let span = node.span;
+        match node.kind {
+            SyntaxKind::Paragraph => {
+                let mut pieces = Pieces::default();
+                let look = self.body_look();
+                self.inline(node, &look, &mut pieces);
+                self.set(
+                    &pieces,
+                    left,
+                    width,
+                    self.style.text.align,
+                    self.style.text.line_height,
+                    Vec::new(),
+                );
+            }
+            SyntaxKind::AtxHeading(level) | SyntaxKind::SetextHeading(level) => {
+                let level = usize::from(level.clamp(1, 6));
+                let headings = &self.style.headings;
+                let look = TextLook {
+                    font: headings.levels[level - 1].font.clone(),
+                    size: headings.levels[level - 1].size,
+                    color: headings.color,
+                    rise: 0.0,
+                };
+                let (align, line_height) = (headings.levels[level - 1].align, headings.line_height);
+                let (before, after) = (headings.space_before, headings.space_after);
+                self.y += before;
+                let mut pieces = Pieces::default();
+                self.inline(node, &look, &mut pieces);
+                self.set(&pieces, left, width, align, line_height, Vec::new());
+                self.y += after;
+            }
+            SyntaxKind::BlockMath
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered) =>
+            {
+                self.display(node, left, width);
+            }
+            SyntaxKind::BulletList | SyntaxKind::OrderedList => {
+                for item in node.children_of(SyntaxKind::ListItem) {
+                    self.list_item(item, left, width);
+                }
+            }
+            SyntaxKind::Blockquote => {
+                let indent = self.style.list_indent;
+                let was = self.in_quote;
+                self.in_quote = true;
+                for child in node.children.iter().filter(|child| !child.kind.is_mark()) {
+                    self.block(child, left + indent, width - indent);
+                }
+                self.in_quote = was;
+            }
+            SyntaxKind::Rule
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered) =>
+            {
+                let height = self.style.text.size * self.style.text.line_height;
+                let middle = self.y + 0.5 * height;
+                self.items.push(Item::Rule {
+                    from: (left, middle),
+                    to: (left + width, middle),
+                    style: RuleStyle {
+                        width: 0.5,
+                        color: SOURCE,
+                    },
+                });
+                self.lines.push(ViewLine {
+                    top: self.y,
+                    height,
+                    stops: vec![
+                        Stop {
+                            x: left,
+                            offset: span.start,
+                        },
+                        Stop {
+                            x: left + width,
+                            offset: span.end,
+                        },
+                    ],
+                });
+                self.y += height;
+            }
+            _ => self.source_lines(span, left, width),
+        }
+    }
+
+    /// A display equation, set centered and numbered by nothing yet; the
+    /// cursor stands at its two ends.
+    fn display(&mut self, node: &SyntaxNode, left: f32, width: f32) {
+        let span = node.span;
+        let marks: Vec<&SyntaxNode> = node.children_of(SyntaxKind::MathMark).collect();
+        let inner_from = marks.first().map_or(span.start, |mark| mark.span.end);
+        let inner_to = marks.get(1).map_or(span.end, |mark| mark.span.start);
+        let tex = text::slice(self.text, inner_from, inner_to).trim();
+        let spacing = self.style.math.spacing;
+        let (set, _) = set_math(
+            &mut self.setter,
+            self.style,
+            self.fonts,
+            tex,
+            self.style.math.display_size,
+            true,
+        );
+        let x = left + 0.5 * (width - set.width).max(0.0);
+        let height = spacing + set.ascent + set.descent + spacing;
+        let baseline = self.y + spacing + set.ascent;
+        self.items.extend(set.page_items(x, baseline));
+        self.lines.push(ViewLine {
+            top: self.y,
+            height,
+            stops: vec![
+                Stop {
+                    x: left,
+                    offset: span.start,
+                },
+                Stop {
+                    x: left + width,
+                    offset: span.end,
+                },
+            ],
+        });
+        self.y += height;
+    }
+
+    /// A list item: its mark at `left` on the first line, a bullet when
+    /// rendered, and its content indented beside it.
+    fn list_item(&mut self, item: &SyntaxNode, left: f32, width: f32) {
+        let indent = self.style.list_indent;
+        let mark = item.child(SyntaxKind::ListMark);
+        let mut marker = Pieces::default();
+        if let Some(mark) = mark {
+            let rendered =
+                self.preview.look_at(SyntaxKind::ListMark, mark.span.start) == Some(Look::Rendered);
+            let look = self.body_look();
+            if rendered {
+                marker.text("•", &look, Origin::Atom(mark.span));
+            } else {
+                let source = Self::marks_look(&look);
+                self.source_text(mark.span.start, mark.span.end, &source, &mut marker);
+            }
+        }
+        let first_line = self.lines.len();
+        let first_top = self.y;
+        let content: Vec<&SyntaxNode> = item
+            .children
+            .iter()
+            .filter(|child| child.kind != SyntaxKind::ListMark)
+            .collect();
+        if content.is_empty() {
+            let end = item.span.end;
+            self.empty_line(
+                left + indent,
+                self.style.text.size * self.style.text.line_height,
+                end,
+            );
+        }
+        for child in content {
+            self.block(child, left + indent, width - indent);
+        }
+        // The mark is set alone and placed on the first line's baseline.
+        let lines = self.setter.set(&marker.list, indent, 0.0, Align::Left);
+        if let Some(line) = lines
+            .into_iter()
+            .next()
+            .filter(|_| self.lines.len() > first_line)
+        {
+            let (_, baseline) = line_box(&line, self.style.text.line_height);
+            let stops = Self::stops_of(&line, left, &marker, &mut Reached::default());
+            self.items
+                .extend(line_items(line, left, first_top + baseline));
+            if let Some(view_line) = self.lines.get_mut(first_line) {
+                view_line.stops.splice(0..0, stops);
+            }
+        }
+    }
+
+    // ========================================================================
+    // The note
+    // ========================================================================
+
+    /// Sets the note's blocks in source order, with the blank lines between
+    /// them, collapsed or not as the preview says.
+    fn note(&mut self, tree: &SyntaxNode) {
+        let mut blocks = tree.children.iter().peekable();
+        let blank_lines: Vec<text::Line> = text::lines(self.text)
+            .filter(|line| line.is_blank(self.text))
+            .filter(|line| {
+                !tree
+                    .children
+                    .iter()
+                    .any(|block| block.span.start <= line.from && line.from < block.span.end)
+            })
+            .collect();
+        let width = self.width;
+        for line in blank_lines {
+            while let Some(block) = blocks.next_if(|block| block.span.start < line.from) {
+                self.block(block, 0.0, width);
+            }
+            let collapsed = self.preview.collapsed.contains(&line.from);
+            let height = if collapsed {
+                self.style.text.paragraph_spacing
+            } else {
+                self.style.text.size * self.style.text.line_height
+            };
+            self.empty_line(0.0, height, line.from);
+        }
+        // An empty note is one blank line, so it too has a line for the
+        // cursor.
+        for block in blocks {
+            self.block(block, 0.0, width);
+        }
+    }
+}
+
+impl Editor {
+    /// The note laid out in `style` for editing, with fonts from `book`.
+    pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
+        let fonts = MathFonts::of(style, book);
+        let [_, _, left, right] = style.page.margins;
+        let width = style.page.size.0 - left - right;
+        let mut builder = Builder {
+            text: self.text(),
+            preview: self.preview(),
+            style,
+            setter: Setter {
+                book,
+                // A word broken at a hyphen the source does not hold would
+                // leave the cursor nowhere to stand.
+                hyphenates: false,
+            },
+            fonts,
+            width,
+            y: 0.0,
+            items: Vec::new(),
+            lines: Vec::new(),
+            in_quote: false,
+        };
+        builder.note(self.tree());
+
+        NoteView {
+            items: builder.items,
+            lines: builder.lines,
+            width,
+            height: builder.y,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::testing::editor_at;
+    use crate::project::profile::Profile;
+
+    /// The default style, as a project with an empty profile has it.
+    fn style() -> Style {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let anchor = root.path().join(".pinax");
+        std::fs::create_dir(&anchor).expect("the anchor is made");
+        std::fs::write(anchor.join("book.toml"), "").expect("the profile is written");
+        let mut issues = Vec::new();
+        let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");
+
+        Style::from_profile(&profile).0
+    }
+
+    fn view(text: &str, cursor: usize) -> NoteView {
+        let editor = editor_at(text, cursor);
+        let mut book = FontBook::new();
+
+        editor.lay_out(&style(), &mut book)
+    }
+
+    fn offsets(view: &NoteView) -> Vec<usize> {
+        view.lines
+            .iter()
+            .flat_map(|line| line.stops.iter().map(|stop| stop.offset))
+            .collect()
+    }
+
+    fn x(view: &NoteView, offset: usize) -> f32 {
+        view.caret(offset).map_or(f32::NAN, |caret| caret.x)
+    }
+
+    #[test]
+    fn every_position_of_plain_text_is_a_stop_a_click_finds_again() {
+        let text = "one two three";
+        let view = view(text, 0);
+        for offset in 0..=text.len() {
+            let caret = view.caret(offset).expect("a caret");
+            assert_eq!(view.hit(caret.x, caret.top + 0.5 * caret.height), offset);
+        }
+        assert!(x(&view, 0) < x(&view, 3) && x(&view, 3) < x(&view, 4));
+    }
+
+    #[test]
+    fn hidden_marks_hold_no_stops_until_the_cursor_reveals_them() {
+        let away = view("**bold** x", 10);
+        assert!(!offsets(&away).contains(&1));
+        assert_eq!(x(&away, 0), x(&away, 2));
+        let near = view("**bold** x", 0);
+        assert!(offsets(&near).contains(&1));
+        assert!(x(&near, 0) < x(&near, 2));
+    }
+
+    #[test]
+    fn rendered_math_is_one_step_and_revealed_math_is_text() {
+        let away = view("a $x$ b", 7);
+        assert!(offsets(&away).contains(&2) && offsets(&away).contains(&5));
+        assert!(!offsets(&away).contains(&3));
+        let near = view("a $x$ b", 3);
+        assert!(offsets(&near).contains(&3));
+    }
+
+    #[test]
+    fn a_long_paragraph_wraps_onto_lines_below() {
+        let text = "word ".repeat(120);
+        let view = view(text.trim_end(), 0);
+        assert!(view.lines.len() > 3);
+        let first = view.caret(0).expect("a caret");
+        let last = view.caret(text.trim_end().len()).expect("a caret");
+        assert!(last.top > first.top);
+        assert!(view.height >= last.top + last.height);
+    }
+
+    #[test]
+    fn a_blank_line_collapses_unless_the_cursor_is_on_it() {
+        let style = style();
+        let collapsed = view("one\n\ntwo", 9);
+        let blank = collapsed
+            .lines
+            .iter()
+            .find(|line| line.stops[0].offset == 4)
+            .expect("the blank line");
+        assert!((blank.height - style.text.paragraph_spacing).abs() < 1e-3);
+        let open = view("one\n\ntwo", 4);
+        let blank = open
+            .lines
+            .iter()
+            .find(|line| line.stops[0].offset == 4)
+            .expect("the blank line");
+        assert!((blank.height - style.text.size * style.text.line_height).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_rendered_display_is_one_line_with_a_stop_at_each_end() {
+        let mut editor = editor_at("$$\nx^2\n$$", 0);
+        editor.set_has_cursor(false);
+        let view = editor.lay_out(&style(), &mut FontBook::new());
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(offsets(&view), [0, 9]);
+        assert_ne!(view.items.len(), 0);
+        let editing = self::view("$$\nx^2\n$$", 4);
+        assert_eq!(editing.lines.len(), 3);
+    }
+
+    #[test]
+    fn a_bullet_stands_for_its_mark_and_the_text_is_indented() {
+        let style = style();
+        let view = view("- one\n\nx", 8);
+        assert_eq!(view.lines[0].stops[0], Stop { x: 0.0, offset: 0 });
+        // The bullet is one step, ending where its mark ends.
+        assert!(x(&view, 1) > 0.0 && x(&view, 1) < x(&view, 2));
+        assert!((x(&view, 2) - style.list_indent).abs() < 1e-3);
+    }
+
+    #[test]
+    fn heading_marks_hide_and_the_title_starts_at_the_left() {
+        let view = view("# Title\n\nx", 10);
+        assert!(!offsets(&view).contains(&0));
+        assert!(x(&view, 2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_selection_is_shown_on_each_line_it_covers() {
+        let text = "one two three";
+        let view = view(text, 0);
+        let shown = view.selection(4, 7);
+        assert_eq!(shown.len(), 1);
+        assert!((shown[0].0 - x(&view, 4)).abs() < 1e-3);
+        assert!((shown[0].2 - (x(&view, 7) - x(&view, 4))).abs() < 1e-3);
+    }
+
+    #[test]
+    fn an_empty_note_has_a_line_for_the_cursor() {
+        let view = view("", 0);
+        assert_eq!(view.lines.len(), 1);
+        assert!(view.caret(0).is_some());
+    }
+}

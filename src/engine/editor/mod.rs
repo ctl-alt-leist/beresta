@@ -18,6 +18,7 @@ mod input;
 pub mod preview;
 pub mod selection;
 pub mod text;
+pub mod view;
 
 use std::time::Instant;
 

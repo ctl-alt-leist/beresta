@@ -1,76 +1,151 @@
-//! The pinax app. It now shows a project's pages as they print, in a column
-//! that scrolls and zooms; the editor and the reader come next.
+//! The pinax app. Given a note it opens it for editing, drawn as the page
+//! prints with the source of whatever the cursor touches revealed; given a
+//! project or a folder it shows the pages as they print, in a column that
+//! scrolls and zooms. The file tree and the reader come next.
 
 mod gpu;
+mod note;
 mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use pinax::build::{LaidOut, lay_out};
 use pinax::document::layout::fonts::FontBook;
-use pinax::document::render::screen::Painter;
+use pinax::document::layout::pages::Item;
+use pinax::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use gpu::Gpu;
+use note::{MARGIN, NotePane};
 use view::{DESK, LINE, PageView};
+
+/// What the window shows.
+enum Mode {
+    /// A document's pages.
+    Pages {
+        /// The fonts the pages use.
+        book: Box<FontBook>,
+        /// The page's size in points, as layout gives it.
+        page_size: (f32, f32),
+        /// The pages and where the window looks at them.
+        view: PageView,
+    },
+    /// A note being edited.
+    Note(Box<NotePane>),
+}
 
 /// The app before and after its window opens.
 struct App {
     title: String,
-    /// The page's size in points, as layout gives it.
-    page_size: (f32, f32),
-    book: FontBook,
-    view: PageView,
+    mode: Mode,
+    /// The window's size in logical pixels.
+    window_size: (f64, f64),
     painter: Painter,
     scene: Scene,
     modifiers: ModifiersState,
+    /// Where the pointer is, in logical pixels.
+    pointer: (f64, f64),
+    pointer_down: bool,
     window: Option<(Arc<Window>, Gpu)>,
     failure: Option<String>,
 }
 
 impl App {
-    fn new(laid_out: LaidOut) -> Self {
-        let size = laid_out.style.page.size;
-        let page_size = (f64::from(size.0), f64::from(size.1));
-        let window = (page_size.0 + 2.0 * view::GAP, 900.0);
-
+    fn with_mode(title: String, mode: Mode, window_size: (f64, f64)) -> Self {
         Self {
-            title: laid_out.title,
-            page_size: size,
-            book: laid_out.book,
-            view: PageView::new(laid_out.pages, page_size, window),
+            title,
+            mode,
+            window_size,
             painter: Painter::new(),
             scene: Scene::new(),
             modifiers: ModifiersState::default(),
+            pointer: (0.0, 0.0),
+            pointer_down: false,
             window: None,
             failure: None,
         }
     }
 
-    /// Builds the scene of the pages in view, in physical pixels.
+    fn pages(laid_out: LaidOut) -> Self {
+        let size = laid_out.style.page.size;
+        let page_size = (f64::from(size.0), f64::from(size.1));
+        let window = (page_size.0 + 2.0 * view::GAP, 900.0);
+        let mode = Mode::Pages {
+            book: Box::new(laid_out.book),
+            page_size: size,
+            view: PageView::new(laid_out.pages, page_size, window),
+        };
+
+        Self::with_mode(laid_out.title, mode, window)
+    }
+
+    fn note(pane: NotePane) -> Self {
+        let width = f64::from(pane.view.width) + 4.0 * MARGIN;
+        let title = pane.title();
+
+        Self::with_mode(title, Mode::Note(Box::new(pane)), (width, 900.0))
+    }
+
+    /// Where the note's column starts across the window, in logical pixels.
+    fn column_left(&self, column_width: f64) -> f64 {
+        (0.5 * (self.window_size.0 - column_width)).max(MARGIN)
+    }
+
+    /// Builds the scene of what is in view, in physical pixels.
     fn compose(&mut self, scale: f64) {
         self.scene.reset();
-        let page_size = self.page_size;
-        for n in self.view.visible() {
-            let origin = self.view.page_origin(n);
-            let transform =
-                Affine::scale(scale) * Affine::translate(origin) * Affine::scale(self.view.zoom);
-            self.painter.draw_page(
-                &mut self.scene,
-                &self.view.pages[n],
+        match &self.mode {
+            Mode::Pages {
+                book,
                 page_size,
-                &self.book,
-                transform,
-            );
+                view,
+            } => {
+                for n in view.visible() {
+                    let origin = view.page_origin(n);
+                    let transform =
+                        Affine::scale(scale) * Affine::translate(origin) * Affine::scale(view.zoom);
+                    self.painter.draw_page(
+                        &mut self.scene,
+                        &view.pages[n],
+                        *page_size,
+                        book,
+                        transform,
+                    );
+                }
+            }
+            Mode::Note(pane) => {
+                let column = f64::from(pane.view.width);
+                let left = self.column_left(column);
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "a column is a few thousand points tall"
+                )]
+                let paper = Item::Fill {
+                    origin: (0.0, 0.0),
+                    size: (
+                        (column + 2.0 * MARGIN) as f32,
+                        pane.column_height().max(self.window_size.1) as f32,
+                    ),
+                    color: PAPER,
+                };
+                let sheet = Affine::scale(scale) * Affine::translate((left - MARGIN, -pane.scroll));
+                self.painter
+                    .draw_item(&mut self.scene, &paper, &pane.book, sheet);
+                let text = sheet * Affine::translate((MARGIN, MARGIN));
+                for item in pane.items() {
+                    self.painter
+                        .draw_item(&mut self.scene, &item, &pane.book, text);
+                }
+            }
         }
     }
 
@@ -93,29 +168,77 @@ impl App {
         }
     }
 
-    /// What a key does in the paged view; false when it does nothing.
+    fn resize(&mut self, size: (f64, f64)) {
+        self.window_size = size;
+        match &mut self.mode {
+            Mode::Pages { view, .. } => view.resize(size),
+            Mode::Note(pane) => pane.reveal_cursor(size.1),
+        }
+    }
+
+    fn scroll_by(&mut self, points: f64) {
+        let height = self.window_size.1;
+        match &mut self.mode {
+            Mode::Pages { view, .. } => view.scroll_by(points),
+            Mode::Note(pane) => {
+                let most = (pane.column_height() - height).max(0.0);
+                pane.scroll = (pane.scroll + points).clamp(0.0, most);
+            }
+        }
+    }
+
+    /// The pointer's place in the note's column, in points.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a window is a few thousand points across"
+    )]
+    fn in_column(&self, pane: &NotePane) -> (f32, f32) {
+        let left = self.column_left(f64::from(pane.view.width));
+        let x = self.pointer.0 - left;
+        let y = self.pointer.1 + pane.scroll - MARGIN;
+
+        (x as f32, y as f32)
+    }
+
+    /// What a key does; false when it does nothing.
     fn key(&mut self, event: &KeyEvent) -> bool {
-        let command = self.modifiers.super_key() || self.modifiers.control_key();
-        let page = self.view.window.1 / self.view.zoom - 2.0 * LINE;
-        let mut handled = true;
-        match (&event.logical_key, command) {
-            (Key::Character(text), true) if text == "=" || text == "+" => {
-                self.view.zoom_step(true);
+        let modifiers = self.modifiers;
+        let height = self.window_size.1;
+        let handled = match &mut self.mode {
+            Mode::Pages { view, .. } => page_key(view, &event.logical_key, modifiers),
+            Mode::Note(pane) => {
+                let action = note::action(&event.logical_key, event.text.as_deref(), modifiers);
+                let handled = pane.key(action);
+                pane.reveal_cursor(height);
+                handled
             }
-            (Key::Character(text), true) if text == "-" => self.view.zoom_step(false),
-            (Key::Named(NamedKey::ArrowDown), false) => self.view.scroll_by(LINE),
-            (Key::Named(NamedKey::ArrowUp), false) => self.view.scroll_by(-LINE),
-            (Key::Named(NamedKey::PageDown | NamedKey::Space), false) => {
-                self.view.scroll_by(page);
-            }
-            (Key::Named(NamedKey::PageUp), false) => self.view.scroll_by(-page),
-            (Key::Named(NamedKey::Home), _) => self.view.scroll = 0.0,
-            (Key::Named(NamedKey::End), _) => self.view.scroll = self.view.max_scroll(),
-            _ => handled = false,
+        };
+        if let (Mode::Note(pane), Some((window, _))) = (&self.mode, &self.window) {
+            window.set_title(&pane.title());
         }
 
         handled
     }
+}
+
+/// What a key does in the paged view; false when it does nothing.
+fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
+    let command = modifiers.super_key() || modifiers.control_key();
+    let page = view.window.1 / view.zoom - 2.0 * LINE;
+    let mut handled = true;
+    match (key, command) {
+        (Key::Character(text), true) if text == "=" || text == "+" => view.zoom_step(true),
+        (Key::Character(text), true) if text == "-" => view.zoom_step(false),
+        (Key::Named(NamedKey::ArrowDown), false) => view.scroll_by(LINE),
+        (Key::Named(NamedKey::ArrowUp), false) => view.scroll_by(-LINE),
+        (Key::Named(NamedKey::PageDown | NamedKey::Space), false) => view.scroll_by(page),
+        (Key::Named(NamedKey::PageUp), false) => view.scroll_by(-page),
+        (Key::Named(NamedKey::Home), _) => view.scroll = 0.0,
+        (Key::Named(NamedKey::End), _) => view.scroll = view.max_scroll(),
+        _ => handled = false,
+    }
+
+    handled
 }
 
 impl ApplicationHandler for App {
@@ -123,7 +246,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let attributes = Window::default_attributes()
                 .with_title(&self.title)
-                .with_inner_size(LogicalSize::new(self.view.window.0, self.view.window.1));
+                .with_inner_size(LogicalSize::new(self.window_size.0, self.window_size.1));
             let opened = event_loop
                 .create_window(attributes)
                 .map_err(|error| error.to_string())
@@ -136,7 +259,7 @@ impl ApplicationHandler for App {
             match opened {
                 Ok((window, gpu)) => {
                     let size = window.inner_size().to_logical(window.scale_factor());
-                    self.view.resize((size.width, size.height));
+                    self.resize((size.width, size.height));
                     window.request_redraw();
                     self.window = Some((window, gpu));
                 }
@@ -150,12 +273,19 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                if let Mode::Note(pane) = &mut self.mode
+                    && pane.dirty
+                {
+                    pane.save();
+                }
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 if let Some((window, gpu)) = self.window.as_mut() {
                     gpu.resize(size.width, size.height);
                     let logical = size.to_logical(window.scale_factor());
-                    self.view.resize((logical.width, logical.height));
+                    self.resize((logical.width, logical.height));
                 }
                 self.request_redraw();
             }
@@ -163,9 +293,46 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 let points = match delta {
                     MouseScrollDelta::LineDelta(_, lines) => -f64::from(lines) * LINE,
-                    MouseScrollDelta::PixelDelta(position) => -position.y / self.view.zoom,
+                    MouseScrollDelta::PixelDelta(position) => -position.y,
                 };
-                self.view.scroll_by(points);
+                self.scroll_by(points);
+                self.request_redraw();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self
+                    .window
+                    .as_ref()
+                    .map_or(1.0, |(window, _)| window.scale_factor());
+                self.pointer = (position.x / scale, position.y / scale);
+                if self.pointer_down
+                    && let Mode::Note(pane) = &self.mode
+                {
+                    let (x, y) = self.in_column(pane);
+                    if let Mode::Note(pane) = &mut self.mode {
+                        pane.click(x, y, true);
+                    }
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.pointer_down = state == ElementState::Pressed;
+                if let Mode::Note(pane) = &self.mode {
+                    let (x, y) = self.in_column(pane);
+                    let extend = self.modifiers.shift_key();
+                    if let Mode::Note(pane) = &mut self.mode {
+                        if self.pointer_down {
+                            pane.click(x, y, extend);
+                        }
+                        // While the button is held the preview stays as it
+                        // was, so nothing moves under the pointer.
+                        pane.editor.set_pointer_down(self.pointer_down);
+                        pane.relayout();
+                    }
+                }
                 self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -197,8 +364,8 @@ fn snapshot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         reason = "a window is a few thousand pixels across"
     )]
     let size = (
-        (app.view.window.0 * SNAPSHOT_SCALE).round() as u32,
-        (app.view.window.1 * SNAPSHOT_SCALE).round() as u32,
+        (app.window_size.0 * SNAPSHOT_SCALE).round() as u32,
+        (app.window_size.1 * SNAPSHOT_SCALE).round() as u32,
     );
     let pixels = gpu::render_to_pixels(&app.scene, DESK, size.0, size.1)
         .map_err(|error| error.to_string())?;
@@ -206,31 +373,58 @@ fn snapshot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The app for `target`: a note to edit, or a project's pages.
+fn open(target: &Path) -> Result<App, String> {
+    let is_note = target
+        .extension()
+        .is_some_and(|extension| extension == "md")
+        && target.is_file();
+
+    if is_note {
+        NotePane::open(target.to_owned()).map(App::note)
+    } else {
+        lay_out(target, None)
+            .map(App::pages)
+            .map_err(|error| error.to_string())
+    }
+}
+
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     let mut target = PathBuf::from(".");
     let mut snapshot_path = None;
+    let mut cursor = None;
     while let Some(argument) = arguments.next() {
         if argument == "--snapshot" {
             snapshot_path = arguments.next().map(PathBuf::from);
+        } else if argument == "--cursor" {
+            cursor = arguments
+                .next()
+                .and_then(|value| value.to_str().and_then(|value| value.parse::<usize>().ok()));
         } else {
             target = PathBuf::from(argument);
         }
     }
-    let result = lay_out(&target, None)
-        .map_err(|error| error.to_string())
-        .and_then(|laid_out| {
-            let mut app = App::new(laid_out);
-            if let Some(path) = &snapshot_path {
-                snapshot(&mut app, path)
-            } else {
-                let event_loop = EventLoop::new().map_err(|error| error.to_string())?;
-                event_loop
-                    .run_app(&mut app)
-                    .map_err(|error| error.to_string())?;
-                app.failure.map_or(Ok(()), Err)
-            }
-        });
+    let result = open(&target).and_then(|mut app| {
+        // A cursor placed from the command line, for a snapshot of what
+        // it reveals.
+        if let (Some(offset), Mode::Note(pane)) = (cursor, &mut app.mode) {
+            pane.editor.select(offset, offset);
+            pane.editor.set_has_cursor(true);
+            pane.relayout();
+            let height = app.window_size.1;
+            pane.reveal_cursor(height);
+        }
+        if let Some(path) = &snapshot_path {
+            snapshot(&mut app, path)
+        } else {
+            let event_loop = EventLoop::new().map_err(|error| error.to_string())?;
+            event_loop
+                .run_app(&mut app)
+                .map_err(|error| error.to_string())?;
+            app.failure.map_or(Ok(()), Err)
+        }
+    });
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -265,19 +459,13 @@ mod tests {
                 },
             }],
         };
-        let mut view = PageView::new(vec![page], (100.0, 100.0), (148.0, 148.0));
-        view.scroll = 0.0;
-        let mut app = App {
-            title: String::new(),
+        let view = PageView::new(vec![page], (100.0, 100.0), (148.0, 148.0));
+        let mode = Mode::Pages {
+            book: Box::new(FontBook::new()),
             page_size: (100.0, 100.0),
-            book: FontBook::new(),
             view,
-            painter: Painter::new(),
-            scene: Scene::new(),
-            modifiers: ModifiersState::default(),
-            window: None,
-            failure: None,
         };
+        let mut app = App::with_mode(String::new(), mode, (148.0, 148.0));
         app.compose(1.0);
         match gpu::render_to_pixels(&app.scene, DESK, 148, 148) {
             Ok(pixels) => {

@@ -671,49 +671,14 @@ impl<'a> Flow<'a> {
 
     /// TeX math set as a box at `size`, its errors reported against the note.
     fn math(&mut self, tex: &str, size: f32, is_display: bool) -> MathBox {
-        let tex = apply_row_gap(tex, &self.style.math.row_gap);
-        let set = if let Some(math_font) = self.math_font {
-            let settings = MathSettings {
-                math_font,
-                integral_font: self.integral_font,
-                text_font: self.style.text.font.clone(),
-                size,
-                color: self.style.text.color,
-            };
-            let mut typesetter = Typesetter::new(&mut *self.setter.book, &settings);
-            let set = typesetter.set(&parse(&tex), is_display);
-            let errors = typesetter.errors;
-            for error in errors {
-                self.issues.push(Issue::new(self.origin.clone(), error));
-            }
-            set
-        } else {
-            let look = TextLook {
-                font: self.style.text.font.italic(),
-                size,
-                color: self.style.text.color,
-                rise: 0.0,
-            };
-            let lines = self.setter.set(
-                &[Piece::Text(tex.clone(), look)],
-                f32::MAX,
-                0.0,
-                Align::Left,
-            );
-            let mut set = MathBox::default();
-            for line in lines {
-                set.width = set.width.max(line.width);
-                set.ascent = set.ascent.max(line.ascent);
-                set.descent = set.descent.max(line.descent);
-                set.items
-                    .extend(line.runs.into_iter().map(|placed| MathItem::Run {
-                        x: placed.x,
-                        y: placed.rise,
-                        run: placed.run,
-                    }));
-            }
-            set
+        let fonts = MathFonts {
+            math: self.math_font,
+            integral: self.integral_font,
         };
+        let (set, errors) = set_math(&mut self.setter, self.style, fonts, tex, size, is_display);
+        for error in errors {
+            self.issues.push(Issue::new(self.origin.clone(), error));
+        }
 
         set
     }
@@ -1432,7 +1397,86 @@ fn words(text: &str, look: &TextLook) -> Vec<Piece> {
 /// height the font reports, so baselines fall on an even grid; math or a raised mark
 /// that would reach past the line's share of the leading opens the line
 /// by only as much as it reaches, as TeX opens a line at its line-skip limit.
-fn line_box(line: &SetLine, line_height: f32) -> (f32, f32) {
+/// The faces math is set in, when installed.
+#[derive(Clone, Copy)]
+pub(crate) struct MathFonts {
+    /// The math font.
+    pub math: Option<FontId>,
+    /// The font of display integrals.
+    pub integral: Option<FontId>,
+}
+
+impl MathFonts {
+    /// The faces `style` names, as installed in `book`.
+    pub(crate) fn of(style: &Style, book: &mut FontBook) -> Self {
+        Self {
+            math: book.resolve(&style.math.font),
+            integral: style
+                .math
+                .integral_font
+                .as_ref()
+                .and_then(|choice| book.resolve(choice)),
+        }
+    }
+}
+
+/// TeX math set as a box at `size`, with the errors found in it. Without a
+/// math font the TeX is shown as written, in italics.
+pub(crate) fn set_math(
+    setter: &mut Setter<'_>,
+    style: &Style,
+    fonts: MathFonts,
+    tex: &str,
+    size: f32,
+    is_display: bool,
+) -> (MathBox, Vec<String>) {
+    let tex = apply_row_gap(tex, &style.math.row_gap);
+    let mut errors = Vec::new();
+    let set = if let Some(math_font) = fonts.math {
+        let settings = MathSettings {
+            math_font,
+            integral_font: fonts.integral,
+            text_font: style.text.font.clone(),
+            size,
+            color: style.text.color,
+        };
+        let mut typesetter = Typesetter::new(&mut *setter.book, &settings);
+        let set = typesetter.set(&parse(&tex), is_display);
+        errors = typesetter.errors;
+        set
+    } else {
+        let look = TextLook {
+            font: style.text.font.italic(),
+            size,
+            color: style.text.color,
+            rise: 0.0,
+        };
+        let lines = setter.set(
+            &[Piece::Text(tex.clone(), look)],
+            f32::MAX,
+            0.0,
+            Align::Left,
+        );
+        let mut set = MathBox::default();
+        for line in lines {
+            set.width = set.width.max(line.width);
+            set.ascent = set.ascent.max(line.ascent);
+            set.descent = set.descent.max(line.descent);
+            set.items
+                .extend(line.runs.into_iter().map(|placed| MathItem::Run {
+                    x: placed.x,
+                    y: placed.rise,
+                    run: placed.run,
+                }));
+        }
+        set
+    };
+
+    (set, errors)
+}
+
+/// A set line's height and where its baseline falls within it.
+pub(crate) fn line_box(line: &SetLine, line_height: f32) -> (f32, f32) {
     // A line with no plain text, such as one of math alone, is spaced by what it holds.
     let (text_ascent, text_descent) = if line.text_ascent + line.text_descent > 0.0 {
         (line.text_ascent, line.text_descent)
@@ -1472,7 +1516,7 @@ fn keeps_lines(position: usize, count: usize, orphans: usize, widows: usize) -> 
 }
 
 /// A set line's items, its left edge at `left`, its baseline at `baseline`.
-fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
+pub(crate) fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
     let mut items: Vec<Item> = line
         .runs
         .into_iter()
