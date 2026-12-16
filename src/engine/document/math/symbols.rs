@@ -126,6 +126,27 @@ pub fn styled(character: char, alphabet: Alphabet) -> char {
     found.unwrap_or(character)
 }
 
+/// The letter a math letter is drawn from in a text font, and whether it
+/// is the italic one: an italic Latin or Greek letter of the default
+/// alphabet, or an upright Greek capital, as math sets them. None for
+/// anything else, which the math font draws.
+#[must_use]
+pub fn plain_letter(character: char) -> Option<(char, bool)> {
+    let is_upright_capital = ('Α'..='Ω').contains(&character) && character != '\u{3a2}';
+    let italic = ('A'..='Z')
+        .chain('a'..='z')
+        .chain('α'..='ω')
+        .chain(['ϵ', 'ϑ', 'ϕ', 'ϱ', 'ϖ'])
+        .find(|plain| styled(*plain, Alphabet::Default) == character && *plain != character);
+    let found = if is_upright_capital {
+        Some((character, false))
+    } else {
+        italic.map(|plain| (plain, true))
+    };
+
+    found
+}
+
 fn italic_latin(character: char, is_upper: bool) -> Option<char> {
     let found = if is_upper {
         char::from_u32(0x1D434 + u32::from(character) - u32::from('A'))
@@ -207,6 +228,18 @@ mod tests {
         assert_eq!(styled('ψ', Alphabet::Bold), '𝝍');
         assert_eq!(styled('Ψ', Alphabet::Bold), '𝚿');
         assert_eq!(styled('ψ', Alphabet::BoldSymbol), '𝝍');
+    }
+
+    #[test]
+    fn a_math_letter_goes_back_to_the_letter_a_text_font_draws() {
+        assert_eq!(plain_letter('𝜓'), Some(('ψ', true)));
+        assert_eq!(plain_letter('ℎ'), Some(('h', true)));
+        assert_eq!(plain_letter('𝑥'), Some(('x', true)));
+        assert_eq!(plain_letter('𝜑'), Some(('φ', true)));
+        assert_eq!(plain_letter('Ψ'), Some(('Ψ', false)));
+        assert_eq!(plain_letter('ℋ'), None);
+        assert_eq!(plain_letter('+'), None);
+        assert_eq!(plain_letter('x'), None);
     }
 
     #[test]

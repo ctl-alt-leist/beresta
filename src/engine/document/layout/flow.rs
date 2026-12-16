@@ -1560,6 +1560,7 @@ pub(crate) fn set_math(
             math_font,
             integral_font: fonts.integral,
             text_font: style.text.font.clone(),
+            letter_font: style.math.letter_font.clone(),
             size,
             color: style.text.color,
         };

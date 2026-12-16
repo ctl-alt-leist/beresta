@@ -134,6 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             math_font,
             integral_font,
             text_font: text_font.clone(),
+            letter_font: None,
             size,
             color: BLACK,
         };

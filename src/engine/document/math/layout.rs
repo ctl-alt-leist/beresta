@@ -11,7 +11,7 @@ use crate::document::layout::pages::{Glyph, GlyphRun, Item};
 use crate::document::layout::style::{FontChoice, RuleStyle};
 use crate::document::layout::text::{Setter, TextLook};
 use crate::document::layout::units::{Color, Length};
-use crate::document::math::symbols::{Class, takes_limits};
+use crate::document::math::symbols::{Class, plain_letter, takes_limits};
 use crate::document::math::tree::{Node, StyleChoice, TableKind};
 
 /// The space between a large operator's ink and a script beside it, in
@@ -411,6 +411,10 @@ pub struct MathSettings {
     pub integral_font: Option<FontId>,
     /// The font of `\text`.
     pub text_font: FontChoice,
+    /// The font the letters are drawn from, the italic Latin and Greek
+    /// letters in its italic and the Greek capitals upright, so they match
+    /// the text; none draws them from the math font.
+    pub letter_font: Option<FontChoice>,
     /// The size of text-style math, in points.
     pub size: f32,
     /// The color.
@@ -627,13 +631,76 @@ impl Setting<'_, '_, '_> {
         }
     }
 
-    /// A character as a box: from the math font, or from the text font when
-    /// the math font lacks it.
+    /// A character as a box: a letter from the letter font when one is set
+    /// and has it, anything else from the math font, or from the text font
+    /// when the math font lacks it.
     fn character(&mut self, character: char, mode: Mode) -> MathBox {
-        match self.font.face.glyph_index(character) {
-            Some(id) => self.glyph_box(id, character.to_string(), mode),
-            None => self.text(&character.to_string(), mode, self.typesetter.settings.color),
+        let letter = self.letter(character, mode);
+        match (letter, self.font.face.glyph_index(character)) {
+            (Some(letter), _) => letter,
+            (None, Some(id)) => self.glyph_box(id, character.to_string(), mode),
+            (None, None) => self.text(&character.to_string(), mode, self.typesetter.settings.color),
         }
+    }
+
+    /// A math letter drawn from the letter font, its height and depth from
+    /// its ink, and its italic correction how far its ink leans past its
+    /// advance, since a text font carries no such table. None when no letter
+    /// font is set, the character is not a letter it draws, or it lacks it.
+    fn letter(&mut self, character: char, mode: Mode) -> Option<MathBox> {
+        let choice = self.typesetter.settings.letter_font.as_ref()?;
+        let (plain, is_italic) = plain_letter(character)?;
+        let choice = if is_italic {
+            choice.italic()
+        } else {
+            choice.clone()
+        };
+        let id = self.typesetter.book.resolve(&choice)?;
+        let loaded = self.typesetter.book.get(id);
+        let face = Face::parse(&loaded.data, loaded.index).ok()?;
+        let glyph = face.glyph_index(plain)?;
+        let size = self.size(mode);
+        let scale = size / f32::from(face.units_per_em());
+        let advance = f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale;
+        let bounds = face.glyph_bounding_box(glyph);
+        let (ascent, descent, right) = bounds.map_or((0.0, 0.0, advance), |bounds| {
+            (
+                f32::from(bounds.y_max) * scale,
+                -f32::from(bounds.y_min) * scale,
+                f32::from(bounds.x_max) * scale,
+            )
+        });
+        let text = plain.to_string();
+        let run = GlyphRun {
+            font: id,
+            size,
+            color: self.typesetter.settings.color,
+            glyphs: vec![Glyph {
+                id: glyph.0,
+                advance: advance / size,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                text_range: 0..text.len(),
+            }],
+            text,
+        };
+
+        Some(MathBox {
+            width: advance,
+            ascent,
+            descent,
+            italic: if is_italic {
+                (right - advance).max(0.0)
+            } else {
+                0.0
+            },
+            items: vec![MathItem::Run {
+                x: 0.0,
+                y: 0.0,
+                run,
+            }],
+            ink: None,
+        })
     }
 
     /// A script letter in its round-hand form: the font's first stylistic
@@ -1877,12 +1944,16 @@ mod tests {
 
     /// `test` run on a setting in STIX Two Math, the default math font, at 10 points.
     fn with_setting<T>(test: impl FnOnce(&mut Setting) -> T) -> T {
-        with_fonts(None, test)
+        with_fonts(None, None, test)
     }
 
     /// A setting in STIX Two Math, with display integrals from the named
     /// font when there is one.
-    fn with_fonts<T>(integrals: Option<&str>, test: impl FnOnce(&mut Setting) -> T) -> T {
+    fn with_fonts<T>(
+        integrals: Option<&str>,
+        letters: Option<&str>,
+        test: impl FnOnce(&mut Setting) -> T,
+    ) -> T {
         let mut book = FontBook::new();
         let choice = |family: &str| FontChoice {
             families: vec![family.to_owned()],
@@ -1904,6 +1975,11 @@ mod tests {
                 weight: 400,
                 italic: false,
             },
+            letter_font: letters.map(|family| FontChoice {
+                families: vec![family.to_owned()],
+                weight: 400,
+                italic: false,
+            }),
             size: 10.0,
             color: BLACK,
         };
@@ -1989,7 +2065,7 @@ mod tests {
         // integral font's has none, so only its ink can say where the
         // stroke ends.
         for integrals in [None, Some("STIXIntegralsD")] {
-            with_fonts(integrals, |setting| {
+            with_fonts(integrals, None, |setting| {
                 let integral = setting.large_operator('∮', Mode::DISPLAY);
                 let ink = integral.ink.expect("a large operator keeps its ink");
                 let attached = setting.list(&parse("\\oint_C"), Mode::DISPLAY);
@@ -2013,8 +2089,46 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_font_draws_the_letters_and_the_math_font_the_rest() {
+        let font_of = |set: &MathBox| {
+            set.items.iter().find_map(|item| match item {
+                MathItem::Run { run, .. } => Some((run.font, run.text.clone())),
+                _ => None,
+            })
+        };
+        with_fonts(None, Some("Times New Roman"), |setting| {
+            let math_font = setting.typesetter.settings.math_font;
+            let psi = setting.character('𝜓', Mode::TEXT);
+            let (font, text) = font_of(&psi).expect("a run");
+            assert_ne!(font, math_font);
+            assert_eq!(text, "ψ");
+            assert!(
+                psi.ascent > 0.0 && psi.descent > 0.0,
+                "ψ rises and descends"
+            );
+            let f = setting.character('𝑓', Mode::TEXT);
+            assert!(f.italic > 0.0, "an italic f leans past its advance");
+            let capital = setting.character('Ψ', Mode::TEXT);
+            assert_ne!(font_of(&capital).map(|(font, _)| font), Some(math_font));
+            for symbol in ['ℋ', '+', '='] {
+                let set = setting.character(symbol, Mode::TEXT);
+                assert_eq!(
+                    font_of(&set).map(|(font, _)| font),
+                    Some(math_font),
+                    "{symbol}"
+                );
+            }
+        });
+        with_fonts(None, None, |setting| {
+            let psi = setting.character('𝜓', Mode::TEXT);
+            let font = font_of(&psi).map(|(font, _)| font);
+            assert_eq!(font, Some(setting.typesetter.settings.math_font));
+        });
+    }
+
+    #[test]
     fn a_named_integral_font_draws_display_integrals() {
-        with_fonts(Some("STIXIntegralsD"), |setting| {
+        with_fonts(Some("STIXIntegralsD"), None, |setting| {
             let integral = setting.large_operator('∮', Mode::DISPLAY);
             let font = integral.items.iter().find_map(|item| match item {
                 MathItem::Run { run, .. } => Some(run.font),

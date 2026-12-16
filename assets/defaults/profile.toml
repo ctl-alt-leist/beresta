@@ -79,6 +79,7 @@ block_line_height = 1.5
 [math]
 math_font = "math"                  # stack for math, from [typography.fonts]; it must be an OpenType math font
 integral_font = "integrals"         # stack for display integrals; "" uses the math font's own
+letter_font = "serif"               # stack the italic and Greek letters come from, to match the text; "" uses the math font's
 inline_scale = 1.0                  # inline math size relative to the text
 display_scale = 1.0                 # display math size relative to the text
 display_align = "center"            # "center" or "left" (space around is layout.spacing.equation_spacing)

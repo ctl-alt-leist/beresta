@@ -233,6 +233,9 @@ pub struct MathStyle {
     /// The font of display integrals, when one is named; otherwise the
     /// math font draws them.
     pub integral_font: Option<FontChoice>,
+    /// The font math letters are drawn from, to match the text, when one is
+    /// named; otherwise the math font draws them.
+    pub letter_font: Option<FontChoice>,
     /// The gap a doubled row break makes, as written; empty sets it as written.
     pub row_gap: String,
     /// Inline math's size.
@@ -548,6 +551,8 @@ impl Reader<'_> {
                 font: self.font("math.math_font", 400, false),
                 integral_font: (!self.text("math.integral_font").is_empty())
                     .then(|| self.font("math.integral_font", 400, false)),
+                letter_font: (!self.text("math.letter_font").is_empty())
+                    .then(|| self.font("math.letter_font", 400, false)),
                 row_gap: self.text("math.row_gap"),
                 inline_size: base * self.number("math.inline_scale", 1.0),
                 display_size: base * self.number("math.display_scale", 1.0),
