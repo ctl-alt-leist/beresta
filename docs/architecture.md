@@ -130,7 +130,13 @@ files ──► project ──► format ──► model ──► resolution �
 - **Render** (`engine/document/render`) draws laid-out pages, through Vello to the screen and through
   krilla to PDF, from one description of the page.
 
-- **History** (`engine/history`) keeps the project's revisions and syncs them. See [sync.md](sync.md).
+- **History** (`engine/history`) keeps the project's revisions and syncs them, in four parts and the
+  `History` that joins them. `store` holds immutable objects named by their BLAKE3 hash (blobs,
+  snapshots, revisions) and each device's log; `scan` reads the folder into a snapshot against an
+  index, asking the path rule which files are shared; `merge` joins two snapshots against their
+  common ancestor, path by path and text by line; `storage` is the narrow interface to a provider,
+  with the synced-folder adapter. `History` records, names, lists, restores, and syncs, and every
+  program reaches the history through it. See [sync.md](sync.md).
 
 - **Editor** (`engine/editor`) is the text editor as state: the buffer, the selection, undo, input,
   the editing aids, and the rules of the live preview. It draws through the same layout and render as
@@ -198,6 +204,54 @@ a word, or centers as a display.
         │
         ▼
  the PDF, written beside what was built
+```
+
+### Keeping history and syncing
+
+`pinax sync`, and the app when it syncs, runs one pass through the history. The folder is read before
+anything is written into it, every object reaches the store only after everything it names, and each
+device writes only its own log, so two devices never write the same file in storage.
+
+```
+ project folder  ◄── the editor, Helix, scripts, Finder all write here
+        │
+        ▼
+┌─ pinax engine: history/ ──────────────────────────────────────────────┐
+│                                                                       │
+│  scan/          walk the folder; project/paths says what is shared    │
+│     │           (content, + paths, profiles; never _ or hidden);      │
+│     │           size and time against the index pick the files to     │
+│     │           read; changed files are hashed into blobs             │
+│     ▼                                                                 │
+│  History::record   a snapshot of every path's blob; a revision        │
+│     │              naming it and its parent, appended to this         │
+│     │              device's log, or joined to the open revision       │
+│     │              when the last is recent, unnamed, and unsent       │
+│     ▼                                                                 │
+│  store/          .pinax/history/: objects/, logs/, index, sent,       │
+│     │            conflicts, device.toml, settings.toml                │
+│     │                                                                 │
+│     │  receive ◄──── storage/: every other device's log, then the     │
+│     │                objects its revisions need, children first       │
+│     ▼                                                                 │
+│  History::take   per other device's head:                             │
+│     │              already ours → nothing                             │
+│     │              ahead of ours → take its state                     │
+│     │              apart from ours → merge/: common ancestor,         │
+│     │                path by path, moves followed, text by line;      │
+│     │                overlaps keep the local text, as conflicts       │
+│     ▼                                                                 │
+│  History::apply  write what changed into the folder, each file        │
+│     │            atomically; a file changed since the scan is         │
+│     │            merged with what arrives, never replaced             │
+│     ▼                                                                 │
+│  send ────────►  storage/: revisions not yet sent, parents first,     │
+│                  with the blobs their parents lacked; then the log    │
+│                                                                       │
+└───────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+ storage: objects/ab/cdef…  logs/<device>   (a synced folder today)
 ```
 
 ## Seams

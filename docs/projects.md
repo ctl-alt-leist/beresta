@@ -168,7 +168,15 @@ its project by walking up. Every command takes `--as <profile>`.
 | `pinax files [target]` | list exactly the notes that compile, in order, one path per line |
 | `pinax profiles [target]` | show the profile in force, where its settings come from, the document's information, and the bibliography |
 | `pinax check [target]` | report problems, and exit with a failure when there are any |
+| `pinax build [target]` | compile the project, or a directory or note in it, to a PDF beside it |
+| `pinax history [target] [--file f]` | record the folder, then list its revisions, latest first, or only those that changed `f` |
+| `pinax history --name <name>` | record the folder and name the revision it stands at |
+| `pinax history --show <revision>` | list what a revision added, changed, and removed |
+| `pinax restore <revision> [files…]` | bring back the files, or the whole project, as they were; the state replaced stays in the history |
+| `pinax sync [target] [--to folder]` | record, take in other devices' changes, and send this device's; `--to` sets the folder to sync through |
+| `pinax sync --status`, `--resolve f` | list the conflicts left to settle, or mark the one at `f` settled |
+| `pinax sync --every n` | keep syncing, `n` seconds apart, for a login agent |
 
-Planned: `pinax build [target] [--output path]` to build the PDF, and `pinax history` and
-`pinax sync` (see [sync.md](sync.md)). `pinax check` grows with the model: unknown references and
-citations, and missing images.
+A revision is named by a name the writer gave it or by the start of its id. `pinax check` grows with
+the model: unknown references and citations, and missing images. See [sync.md](sync.md) for the
+history.

@@ -151,3 +151,55 @@ fn build_writes_the_pdf_beside_the_directory_built() {
     assert!(project.join("1. Start.pdf").is_file());
     assert!(!project.join("1. Start.pdf.partial").exists());
 }
+
+fn pinax_in(directory: &std::path::Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pinax"))
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .expect("the pinax command runs")
+}
+
+#[test]
+fn history_names_restores_and_syncs_a_project() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let desk = place.path().join("desk");
+    let pad = place.path().join("pad");
+    let cloud = place.path().join("cloud");
+    for root in [&desk, &pad] {
+        std::fs::create_dir_all(root.join(".pinax")).expect("a project");
+    }
+    let note = desk.join("1. Fibers.md");
+    std::fs::write(&note, "Draft.\n").expect("written");
+
+    let named = pinax_in(&desk, &["history", "--name", "first draft"]);
+    assert!(stdout(&named).starts_with("named "), "{}", stdout(&named));
+
+    std::fs::write(&note, "Rewritten.\n").expect("written");
+    let restored = pinax_in(&desk, &["restore", "first draft", "1. Fibers.md"]);
+    assert_eq!(
+        stdout(&restored).lines().nth(1),
+        Some("  1. Fibers.md"),
+        "{}",
+        stdout(&restored)
+    );
+    assert_eq!(std::fs::read_to_string(&note).expect("read"), "Draft.\n");
+
+    let listed = stdout(&pinax_in(&desk, &["history", "--file", "1. Fibers.md"]));
+    assert_eq!(listed.lines().count(), 3, "{listed}");
+    assert!(listed.contains("\"first draft\""), "{listed}");
+
+    let cloud_text = cloud.to_string_lossy().into_owned();
+    let sent = pinax_in(&desk, &["sync", "--to", &cloud_text]);
+    assert!(sent.status.success(), "{}", stdout(&sent));
+    let received = pinax_in(&pad, &["sync", "--to", &cloud_text]);
+    assert!(
+        stdout(&received).contains("wrote 1 files"),
+        "{}",
+        stdout(&received)
+    );
+    assert_eq!(
+        std::fs::read_to_string(pad.join("1. Fibers.md")).expect("read"),
+        "Draft.\n"
+    );
+}

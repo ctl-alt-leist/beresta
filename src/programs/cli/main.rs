@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use pinax::document::model::Document;
+use pinax::history::History;
 use pinax::project::{Project, ProjectError};
 
 /// Organizes, compiles, versions, and syncs pinax projects.
@@ -50,6 +51,54 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Record the project as it stands and list its revisions, latest
+    /// first; or name the revision it stands at, or show what one changed.
+    History {
+        /// A file or directory inside the project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Name the revision the project now stands at.
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["show", "file"])]
+        name: Option<String>,
+        /// Show what a revision changed, by its name or the start of its id.
+        #[arg(long, value_name = "REVISION", conflicts_with = "file")]
+        show: Option<String>,
+        /// List only the revisions that changed this file.
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+    /// Bring the project, or some of its files, back to an earlier revision;
+    /// the state replaced stays in the history.
+    Restore {
+        /// The revision, by its name or the start of its id.
+        revision: String,
+        /// Files to bring back; the whole project when none are given.
+        files: Vec<PathBuf>,
+        /// A file or directory inside the project, when the files do not
+        /// say which.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+    /// Record the project, take in other devices' changes, and leave this
+    /// device's for them.
+    Sync {
+        /// A file or directory inside the project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Sync through this folder from now on (iCloud Drive, Dropbox,
+        /// Syncthing, or a shared disk).
+        #[arg(long, value_name = "FOLDER")]
+        to: Option<PathBuf>,
+        /// List the conflicts left to settle.
+        #[arg(long, conflicts_with_all = ["resolve", "every"])]
+        status: bool,
+        /// Mark the conflict at this file as settled.
+        #[arg(long, value_name = "FILE", conflicts_with = "every")]
+        resolve: Option<PathBuf>,
+        /// Keep syncing, this many seconds apart.
+        #[arg(long, value_name = "SECONDS")]
+        every: Option<u64>,
+    },
 }
 
 /// The project a command works on.
@@ -77,6 +126,8 @@ enum Failure {
     Project(#[from] ProjectError),
     #[error(transparent)]
     Build(#[from] pinax::build::BuildError),
+    #[error(transparent)]
+    History(#[from] pinax::history::HistoryError),
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -95,6 +146,53 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             let project = target.open()?;
             let document = Document::read(&project)?;
             commands::check::run(&project, &document, &mut output)
+        }
+        Command::History {
+            path,
+            name,
+            show,
+            file,
+        } => {
+            let mut history = History::open(path)?;
+            Ok(match (name, show) {
+                (Some(label), _) => commands::history::name(&mut history, label, &mut output)?,
+                (_, Some(revision)) => commands::history::show(&history, revision, &mut output)?,
+                _ => commands::history::list(&mut history, file.as_deref(), &mut output)?,
+            })
+        }
+        Command::Restore {
+            revision,
+            files,
+            project,
+        } => {
+            let start = files.first().unwrap_or(project);
+            let mut history = History::open(start)?;
+            Ok(commands::history::restore(
+                &mut history,
+                revision,
+                files,
+                &mut output,
+            )?)
+        }
+        Command::Sync {
+            path,
+            to,
+            status,
+            resolve,
+            every,
+        } => {
+            let mut history = History::open(path)?;
+            let request = commands::history::SyncRequest {
+                to: to.as_deref(),
+                status: *status,
+                resolve: resolve.as_deref(),
+                every: *every,
+            };
+            Ok(commands::history::sync(
+                &mut history,
+                &request,
+                &mut output,
+            )?)
         }
     }?;
     output.flush()?;

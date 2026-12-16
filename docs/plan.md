@@ -122,6 +122,10 @@ Each step leaves the workspace building, linted, and tested.
 5. **History** (`engine/history`). The store and the scan on one device, with named revisions in place
    of saved versions; then merging, tested on constructed histories; then the synced-folder and S3
    adapters and `pinax sync`. This is independent of typesetting and can proceed beside step 4.
+   *Built:* the store, the scan, recording with revisions that join within a session, naming,
+   listing, restoring, the three-way merge with moves followed, the synced-folder adapter, and
+   `pinax history`, `pinax restore`, and `pinax sync`, tested as two devices syncing through one
+   folder. *Next:* the S3 adapter, `watch()`, encryption, thinning, and the login agent.
 
 6. **The editor and the app** (`engine/editor`, `programs/app`). The editor core is a state machine
    (buffer, selection, undo, commands, the live-preview reveal rules) that runs and is tested without a
