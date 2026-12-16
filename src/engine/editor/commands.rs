@@ -6,6 +6,7 @@ use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 use crate::editor::change::{Change, ChangeSet};
 use crate::editor::formatting::{Mark, is_blank, list_item};
 use crate::editor::history::EditKind;
+use crate::editor::jumps::Landmark;
 use crate::editor::selection::{Range, Selection};
 use crate::editor::text;
 use crate::editor::{Editor, Transaction};
@@ -87,9 +88,41 @@ pub enum Command {
     Redo,
     /// Escape: puts the cursor down, so the note reads fully rendered.
     PutCursorDown,
+    /// ⌃ and a letter or a digit: sends the cursor to the next landmark of
+    /// a kind, or with ⇧ the last.
+    Jump {
+        /// What it goes to.
+        landmark: Landmark,
+        /// Toward the end of the note.
+        forward: bool,
+    },
 }
 
 impl Command {
+    /// The jump a key makes, given its name and whether ⇧ is held, which
+    /// sends it back: `w` a word, `p` a paragraph, `e` a display equation,
+    /// and a digit from `1` to `6` a heading of that level or above.
+    #[must_use]
+    pub fn for_jump(key: &str, shift: bool) -> Option<Self> {
+        let landmark = match key.to_lowercase().as_str() {
+            "w" => Some(Landmark::Word),
+            "p" => Some(Landmark::Paragraph),
+            "e" => Some(Landmark::Equation),
+            // ⇧ with a digit reports the symbol above it on most layouts,
+            // so the digit is read from the key's own name when it can be.
+            digit => digit
+                .parse::<u8>()
+                .ok()
+                .filter(|level| (1..=6).contains(level))
+                .map(Landmark::Heading),
+        };
+
+        landmark.map(|landmark| Self::Jump {
+            landmark,
+            forward: !shift,
+        })
+    }
+
     /// The command a key runs, given its name as the window reports it
     /// (`"b"`, `"Enter"`, `"ArrowLeft"`, …) and the modifiers held. `alt`
     /// is ⌥ and `command` is ⌘ on a Mac, Control elsewhere.
@@ -210,6 +243,7 @@ impl Editor {
             Command::Outdent => self.indent(false),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
+            Command::Jump { landmark, forward } => self.jump(landmark, forward),
             Command::PutCursorDown => {
                 let was = self.has_cursor;
                 self.set_has_cursor(false);

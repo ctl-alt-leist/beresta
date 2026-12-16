@@ -72,10 +72,22 @@ pub enum Action {
 }
 
 /// The action of a key: its logical key, the text it types, and the
-/// modifiers held.
+/// modifiers held. On a Mac ⌘ is the command key and ⌃ jumps; elsewhere
+/// Control is the command key and Alt jumps.
 #[must_use]
 pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Action {
-    let command = modifiers.super_key() || modifiers.control_key();
+    let is_mac = cfg!(target_os = "macos");
+    let command = if is_mac {
+        modifiers.super_key()
+    } else {
+        modifiers.control_key()
+    };
+    let jumping = !command
+        && if is_mac {
+            modifiers.control_key()
+        } else {
+            modifiers.alt_key()
+        };
     let shift = modifiers.shift_key();
     let alt = modifiers.alt_key();
     let name = match key {
@@ -83,7 +95,11 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Acti
         Key::Character(text) => Some(text.as_str()),
         _ => None,
     };
-    let as_command = name.and_then(|name| Command::for_key(name, command, shift, alt));
+    let as_command = if jumping {
+        name.and_then(|name| Command::for_jump(name, shift))
+    } else {
+        name.and_then(|name| Command::for_key(name, command, shift, alt))
+    };
     let printable = typed.filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
 
     match (name, as_command, printable) {
@@ -92,7 +108,7 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Acti
         (Some("x"), None, _) if command => Action::Cut,
         (Some("v"), None, _) if command => Action::Paste,
         (_, Some(found), _) => Action::Run(found),
-        (_, None, Some(text)) if !command => Action::Type(text.to_owned()),
+        (_, None, Some(text)) if !command && !jumping => Action::Type(text.to_owned()),
         _ => Action::Nothing,
     }
 }
@@ -794,6 +810,7 @@ impl NotePane {
 mod tests {
     use super::*;
     use pinax::document::layout::pages::Item;
+    use pinax::editor::jumps::Landmark;
 
     fn plain() -> ModifiersState {
         ModifiersState::empty()
@@ -820,6 +837,35 @@ mod tests {
                 forward: false,
                 extend: true
             })
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn control_jumps_forward_and_with_shift_back_and_never_types() {
+        let jump = |landmark, forward| Action::Run(Command::Jump { landmark, forward });
+        let control = ModifiersState::CONTROL;
+        let back = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        assert_eq!(
+            action(&Key::Character("e".into()), Some("\u{5}"), control),
+            jump(Landmark::Equation, true)
+        );
+        assert_eq!(
+            action(&Key::Character("2".into()), Some("2"), back),
+            jump(Landmark::Heading(2), false)
+        );
+        assert_eq!(
+            action(&Key::Character("q".into()), Some("q"), control),
+            Action::Nothing
+        );
+        // ⌘E still makes inline math.
+        assert_eq!(
+            action(
+                &Key::Character("e".into()),
+                Some("e"),
+                ModifiersState::SUPER
+            ),
+            Action::Run(Command::Math)
         );
     }
 

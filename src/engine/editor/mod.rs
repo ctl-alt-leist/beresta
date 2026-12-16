@@ -15,6 +15,7 @@ pub mod completion;
 mod formatting;
 pub mod history;
 mod input;
+pub mod jumps;
 pub mod preview;
 pub mod selection;
 pub mod text;
