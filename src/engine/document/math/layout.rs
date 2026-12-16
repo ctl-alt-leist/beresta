@@ -401,6 +401,32 @@ impl Mode {
     }
 }
 
+/// The least room between a base and the accent over it, as a fraction
+/// of the size: what the books set, a little more than STIX Two Math's own.
+const ACCENT_CLEARANCE: f32 = 0.09;
+
+/// A letter as the letter font draws it, its measures in points.
+struct Letter {
+    /// The letter font's face, italic or upright.
+    font: FontId,
+    /// The glyph.
+    glyph: u16,
+    /// The letter itself, as text.
+    plain: char,
+    /// Whether it is the italic.
+    is_italic: bool,
+    /// How far it advances.
+    advance: f32,
+    /// How high its ink rises.
+    ascent: f32,
+    /// How deep its ink falls.
+    descent: f32,
+    /// Where its ink ends on the right.
+    right: f32,
+    /// Where an accent over it centers.
+    accent_at: f32,
+}
+
 /// What a typesetter needs from the document: its fonts, the math font,
 /// the text font for `\text`, the size, and the color.
 pub struct MathSettings {
@@ -648,36 +674,16 @@ impl Setting<'_, '_, '_> {
     /// advance, since a text font carries no such table. None when no letter
     /// font is set, the character is not a letter it draws, or it lacks it.
     fn letter(&mut self, character: char, mode: Mode) -> Option<MathBox> {
-        let choice = self.typesetter.settings.letter_font.as_ref()?;
-        let (plain, is_italic) = plain_letter(character)?;
-        let choice = if is_italic {
-            choice.italic()
-        } else {
-            choice.clone()
-        };
-        let id = self.typesetter.book.resolve(&choice)?;
-        let loaded = self.typesetter.book.get(id);
-        let face = Face::parse(&loaded.data, loaded.index).ok()?;
-        let glyph = face.glyph_index(plain)?;
+        let letter = self.letter_glyph(character, mode)?;
         let size = self.size(mode);
-        let scale = size / f32::from(face.units_per_em());
-        let advance = f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale;
-        let bounds = face.glyph_bounding_box(glyph);
-        let (ascent, descent, right) = bounds.map_or((0.0, 0.0, advance), |bounds| {
-            (
-                f32::from(bounds.y_max) * scale,
-                -f32::from(bounds.y_min) * scale,
-                f32::from(bounds.x_max) * scale,
-            )
-        });
-        let text = plain.to_string();
+        let text = letter.plain.to_string();
         let run = GlyphRun {
-            font: id,
+            font: letter.font,
             size,
             color: self.typesetter.settings.color,
             glyphs: vec![Glyph {
-                id: glyph.0,
-                advance: advance / size,
+                id: letter.glyph,
+                advance: letter.advance / size,
                 x_offset: 0.0,
                 y_offset: 0.0,
                 text_range: 0..text.len(),
@@ -686,11 +692,11 @@ impl Setting<'_, '_, '_> {
         };
 
         Some(MathBox {
-            width: advance,
-            ascent,
-            descent,
-            italic: if is_italic {
-                (right - advance).max(0.0)
+            width: letter.advance,
+            ascent: letter.ascent,
+            descent: letter.descent,
+            italic: if letter.is_italic {
+                (letter.right - letter.advance).max(0.0)
             } else {
                 0.0
             },
@@ -700,6 +706,49 @@ impl Setting<'_, '_, '_> {
                 run,
             }],
             ink: None,
+        })
+    }
+
+    /// The glyph the letter font draws `character` with, and its measures
+    /// in points, when it draws it.
+    fn letter_glyph(&mut self, character: char, mode: Mode) -> Option<Letter> {
+        let choice = self.typesetter.settings.letter_font.as_ref()?;
+        let (plain, is_italic) = plain_letter(character)?;
+        let choice = if is_italic {
+            choice.italic()
+        } else {
+            choice.clone()
+        };
+        let font = self.typesetter.book.resolve(&choice)?;
+        let loaded = self.typesetter.book.get(font);
+        let face = Face::parse(&loaded.data, loaded.index).ok()?;
+        let glyph = face.glyph_index(plain)?;
+        let scale = self.size(mode) / f32::from(face.units_per_em());
+        let advance = f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale;
+        let bounds = face.glyph_bounding_box(glyph);
+        let (left, right, ascent, descent) = bounds.map_or((0.0, advance, 0.0, 0.0), |bounds| {
+            (
+                f32::from(bounds.x_min) * scale,
+                f32::from(bounds.x_max) * scale,
+                f32::from(bounds.y_max) * scale,
+                -f32::from(bounds.y_min) * scale,
+            )
+        });
+        // The middle of the ink is the middle at half its height; the top of
+        // a slanted letter, where an accent sits, is further along the slant.
+        let slant = (-face.italic_angle()).to_radians().tan();
+        let accent_at = f32::midpoint(left, right) + slant * 0.5 * (ascent + descent);
+
+        Some(Letter {
+            font,
+            glyph: glyph.0,
+            plain,
+            is_italic,
+            advance,
+            ascent,
+            descent,
+            right,
+            accent_at,
         })
     }
 
@@ -1632,7 +1681,10 @@ impl Setting<'_, '_, '_> {
             }
             _ => {
                 let base_center = match base {
-                    Node::Atom(character, _) => self.attachment(*character, mode),
+                    Node::Atom(character, _) => self
+                        .letter_glyph(*character, mode)
+                        .map(|letter| letter.accent_at)
+                        .or_else(|| self.attachment(*character, mode)),
                     _ => None,
                 }
                 .unwrap_or(0.5 * inner.width);
@@ -1643,7 +1695,14 @@ impl Setting<'_, '_, '_> {
                 };
                 let mark_center = self.attachment(accent, mode).unwrap_or(0.5 * mark.width);
                 let base_height = self.constant(constants.accent_base_height(), mode);
-                let raise = (inner.ascent - base_height).max(0.0);
+                // Raised by as much as the base stands above the height the
+                // accent is drawn for, and further if that leaves it closer
+                // to the base than a book sets it: some math fonts draw
+                // their accents tight on the x-height.
+                let clearance = ACCENT_CLEARANCE * self.size(mode);
+                let raise = (inner.ascent - base_height)
+                    .max(0.0)
+                    .max(inner.ascent + clearance + mark.descent);
                 let width = inner.width;
                 let italic = inner.italic;
                 let mut set = MathBox::default();
@@ -2124,6 +2183,50 @@ mod tests {
             let font = font_of(&psi).map(|(font, _)| font);
             assert_eq!(font, Some(setting.typesetter.settings.math_font));
         });
+    }
+
+    #[test]
+    fn an_accent_clears_its_letter_and_centers_over_a_slanted_tops() {
+        // Where the accent, the second run, is placed: its origin.
+        let accent_at = |set: &MathBox| {
+            set.items
+                .iter()
+                .filter_map(|item| match item {
+                    MathItem::Run { x, y, .. } => Some((*x, *y)),
+                    _ => None,
+                })
+                .nth(1)
+        };
+        for letters in [None, Some("Times New Roman")] {
+            with_fonts(None, letters, |setting| {
+                let size = setting.size(Mode::TEXT);
+                for letter in ['𝑥', '𝐸', '𝜓'] {
+                    let base = setting.character(letter, Mode::TEXT);
+                    let set = setting.accent(
+                        '\u{302}',
+                        false,
+                        &Node::Atom(letter, Class::Ordinary),
+                        Mode::TEXT,
+                    );
+                    let hat = setting.character('\u{302}', Mode::TEXT);
+                    let (x, y) = accent_at(&set).expect("the accent is placed");
+                    let hat_center = setting
+                        .attachment('\u{302}', Mode::TEXT)
+                        .unwrap_or(0.5 * hat.width);
+                    let (bottom, middle) = (y - hat.descent, x + hat_center);
+                    assert!(
+                        bottom - base.ascent >= ACCENT_CLEARANCE * size - 1e-4,
+                        "{letters:?} {letter}: {} clear",
+                        bottom - base.ascent
+                    );
+                    if letters.is_some() && letter == '𝐸' {
+                        // Its top leans right by about a tenth of the size.
+                        let leaned = middle - 0.5 * base.width;
+                        assert!(leaned > 0.05 * size, "over the slanted top: {leaned}");
+                    }
+                }
+            });
+        }
     }
 
     #[test]
