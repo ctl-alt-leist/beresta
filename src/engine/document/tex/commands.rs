@@ -92,7 +92,6 @@ pub fn command_symbol(name: &str) -> Option<(char, Class)> {
         "blacktriangle" => ('▴', Or),
         "triangledown" => ('▽', Or),
         "blacktriangledown" => ('▾', Or),
-        "diamond" => ('⋄', B),
         "bigcirc" => ('◯', B),
         "imath" => ('ı', Or),
         "jmath" => ('ȷ', Or),
@@ -299,6 +298,9 @@ mod tests {
     #[test]
     fn the_shapes_are_known() {
         assert_eq!(command_symbol("square").map(|found| found.0), Some('□'));
-        assert_eq!(command_symbol("blacksquare").map(|found| found.0), Some('■'));
+        assert_eq!(
+            command_symbol("blacksquare").map(|found| found.0),
+            Some('■')
+        );
     }
 }

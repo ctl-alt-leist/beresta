@@ -15,6 +15,9 @@ pub const STATE_VARIABLE: &str = "PINAX_STATE_DIR";
 pub struct Remembered {
     /// The vault last open.
     pub vault: Option<PathBuf>,
+    /// The zoom step last chosen.
+    #[serde(default)]
+    pub zoom_step: Option<usize>,
     /// The note last open in each vault, keyed by the vault's folder.
     #[serde(default)]
     pub notes: BTreeMap<PathBuf, PathBuf>,

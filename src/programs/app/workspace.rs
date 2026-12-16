@@ -1,6 +1,7 @@
 //! The workspace: a vault open in the window, its files in the sidebar on
-//! the left, the open note on the desk beside it, and a status bar along
-//! the bottom. Everything here is in points from the window's top-left
+//! the left and beside it the main column, as the earlier editor laid it
+//! out: a title bar with the sidebar's button and the note's name, the open
+//! note on the desk, and a status bar along the bottom. Everything here is in points from the window's top-left
 //! corner, so it is tested without a window.
 
 use std::path::{Path, PathBuf};
@@ -8,20 +9,48 @@ use std::time::Instant;
 
 use pinax::document::layout::pages::Item;
 
-use crate::note::{MARGIN, NotePane};
+use crate::note::{GUTTER, NotePane};
 use crate::quick_open::{Hit, QuickOpen};
 use crate::sidebar::Sidebar;
-use crate::ui::{self, BORDER, CHROME, LabelLook, MUTED, Ui};
+use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
+use pinax::document::render::screen::PAPER;
+
+/// The title bar's height.
+pub const TITLE: f32 = 38.0;
 
 /// The status bar's height.
-pub const STATUS: f32 = 26.0;
+pub const STATUS: f32 = 24.0;
+
+/// The status bar's text size.
+const STATUS_SIZE: f32 = 11.0;
+
+/// The zoom steps, as multiples of the note's own size: the earlier
+/// editor's.
+pub const ZOOM_STEPS: [f32; 10] = [0.67, 0.75, 0.83, 0.92, 1.0, 1.1, 1.2, 1.35, 1.5, 1.7];
+
+/// The step at which the note is at its own size.
+pub const DEFAULT_ZOOM: usize = 4;
+
+/// The narrowest the note is set, in points, however narrow the window.
+const NARROWEST: f32 = 120.0;
+
+/// A button of the chrome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// The sidebar header's button, which opens another vault.
+    Vault,
+    /// The title bar's button, which shows or hides the sidebar.
+    Sidebar,
+}
 
 /// Where a press began, so a drag goes on where it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {
     /// The file tree.
     Sidebar,
+    /// The title bar above the note.
+    Title,
     /// The desk the note lies on.
     Desk,
     /// The status bar.
@@ -47,6 +76,12 @@ pub struct Workspace {
     /// What went wrong last, shown in the status bar until the next file
     /// opens.
     pub message: Option<String>,
+    /// The zoom step, a place in `ZOOM_STEPS`.
+    pub zoom_step: usize,
+    /// The button the pointer is over.
+    hovered: Option<Control>,
+    /// Whether a press asked for another vault, which the app chooses.
+    pub wants_vault: bool,
 }
 
 impl Workspace {
@@ -62,6 +97,9 @@ impl Workspace {
             pressed: None,
             quick_open: None,
             message: None,
+            zoom_step: DEFAULT_ZOOM,
+            hovered: None,
+            wants_vault: false,
         }
     }
 
@@ -85,9 +123,9 @@ impl Workspace {
         self.save();
         let opened = NotePane::open(path.to_owned());
         match opened {
-            Ok(mut pane) => {
-                pane.reveal_cursor(f64::from(self.desk_height()));
+            Ok(pane) => {
                 self.note = Some(pane);
+                self.fit_note();
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
             }
@@ -116,54 +154,107 @@ impl Workspace {
             .map_or(vault.clone(), |pane| format!("{} — {vault}", pane.title()))
     }
 
-    /// The desk's left edge and width.
+    /// The desk the note lies on: its left edge, top, width, and height.
     #[must_use]
-    pub fn desk(&self) -> (f32, f32) {
+    pub fn desk(&self) -> (f32, f32, f32, f32) {
         let left = self.sidebar.width();
 
-        (left, (self.size.0 - left).max(0.0))
+        (
+            left,
+            TITLE,
+            (self.size.0 - left).max(0.0),
+            (self.size.1 - TITLE - STATUS).max(0.0),
+        )
     }
 
-    /// The desk's height: the window's above the status bar.
+    /// The zoom: how many window points a point of the note takes.
     #[must_use]
-    pub fn desk_height(&self) -> f32 {
-        (self.size.1 - STATUS).max(0.0)
+    pub fn zoom(&self) -> f32 {
+        ZOOM_STEPS.get(self.zoom_step).copied().unwrap_or(1.0)
     }
 
-    /// Where the page the note lies on begins across the window: centered
-    /// on the desk, or at its edge when the desk is narrower than the page.
+    /// Zooms to step `step`, kept within the steps there are.
+    pub fn zoom_to(&mut self, step: usize) {
+        self.zoom_step = step.min(ZOOM_STEPS.len() - 1);
+        self.fit_note();
+    }
+
+    /// The desk's height in the note's points.
     #[must_use]
-    pub fn sheet_left(&self) -> f32 {
-        let (left, width) = self.desk();
-        let sheet = self
-            .note
-            .as_ref()
-            .map_or(0.0, |pane| pane.view.width + 2.0 * MARGIN);
-
-        left + (0.5 * (width - sheet)).max(0.0)
+    pub fn visible_height(&self) -> f64 {
+        f64::from(self.desk().3 / self.zoom())
     }
 
-    /// The point `(x, y)` of the window in the note's column.
+    /// Sets the note as wide as it prints, or as the desk allows in a
+    /// narrow window, and keeps the cursor in view.
+    pub fn fit_note(&mut self) {
+        let zoom = self.zoom();
+        let room = self.desk().2 / zoom - 2.0 * GUTTER;
+        let height = self.visible_height();
+        if let Some(pane) = self.note.as_mut() {
+            pane.set_width(pane.measure().min(room).max(NARROWEST));
+            pane.reveal_cursor(height);
+        }
+    }
+
+    /// Where the note's text begins in the window, as scrolled: centered
+    /// on the desk.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         reason = "a note scrolls a few thousand points"
     )]
-    pub fn in_column(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        let scroll = self.note.as_ref().map_or(0.0, |pane| pane.scroll as f32);
+    pub fn column_origin(&self) -> (f32, f32) {
+        let (left, top, width, _) = self.desk();
+        let zoom = self.zoom();
 
-        (x - self.sheet_left() - MARGIN, y + scroll - MARGIN)
+        self.note.as_ref().map_or((left, top), |pane| {
+            (
+                left + (0.5 * (width - pane.width * zoom)).max(0.0),
+                top + (pane.top() - pane.scroll as f32) * zoom,
+            )
+        })
+    }
+
+    /// The point `(x, y)` of the window in the note's column.
+    #[must_use]
+    pub fn in_column(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (left, top) = self.column_origin();
+        let zoom = self.zoom();
+
+        ((x - left) / zoom, (y - top) / zoom)
     }
 
     /// The part of the window a point is in.
     #[must_use]
     pub fn region_at(&self, (x, y): (f32, f32)) -> Region {
-        if y >= self.desk_height() {
-            Region::Status
-        } else if x < self.sidebar.width() {
+        if x < self.sidebar.width() {
             Region::Sidebar
+        } else if y >= self.size.1 - STATUS {
+            Region::Status
+        } else if y < TITLE {
+            Region::Title
         } else {
             Region::Desk
+        }
+    }
+
+    /// The title bar's button, which shows or hides the sidebar.
+    #[must_use]
+    pub fn sidebar_button(&self) -> Button {
+        Button::in_bar("☰", self.sidebar.width() + 10.0, 0.0, TITLE)
+    }
+
+    /// The button at `point`, if any.
+    #[must_use]
+    pub fn control_at(&self, point: (f32, f32)) -> Option<Control> {
+        let on_vault = !self.sidebar.is_hidden && Sidebar::vault_button().contains(point);
+        if on_vault {
+            Some(Control::Vault)
+        } else if self.sidebar_button().contains(point) {
+            Some(Control::Sidebar)
+        } else {
+            None
         }
     }
 
@@ -203,22 +294,30 @@ impl Workspace {
         self.pressed = Some(region);
         let column = self.in_column(point);
 
-        match region {
-            Region::Sidebar => {
+        match (region, self.control_at(point)) {
+            (_, Some(Control::Vault)) => {
+                self.wants_vault = true;
+                true
+            }
+            (_, Some(Control::Sidebar)) => {
+                self.toggle_sidebar();
+                true
+            }
+            (Region::Sidebar, None) => {
                 let file = self.sidebar.click(&self.vault, point.1);
                 if let Some(path) = file {
                     self.open(&path);
                 }
                 true
             }
-            Region::Desk => self.note.as_mut().is_some_and(|pane| {
+            (Region::Desk, None) => self.note.as_mut().is_some_and(|pane| {
                 pane.click(column.0, column.1, extend);
                 // While the button is held the preview stays as it was, so
                 // nothing moves under the pointer.
                 pane.editor.set_pointer_down(true);
                 true
             }),
-            Region::Status => false,
+            (Region::Title | Region::Status, None) => false,
         }
     }
 
@@ -238,9 +337,14 @@ impl Workspace {
     /// The pointer moved to `point`; true when what is drawn changed.
     pub fn hover(&mut self, point: (f32, f32)) -> bool {
         let over_sidebar = self.region_at(point) == Region::Sidebar;
+        let control = self.control_at(point);
+        let control_changed = control != self.hovered;
+        self.hovered = control;
+        let row_changed = self
+            .sidebar
+            .hover(&self.vault, over_sidebar.then_some(point.1));
 
-        self.sidebar
-            .hover(&self.vault, over_sidebar.then_some(point.1))
+        control_changed || row_changed
     }
 
     /// The button was let go.
@@ -254,13 +358,13 @@ impl Workspace {
 
     /// Scrolls what is under `point` by `amount`.
     pub fn wheel(&mut self, point: (f32, f32), amount: f32) {
-        let height = self.desk_height();
+        let height = self.visible_height();
+        let zoom = self.zoom();
         match self.region_at(point) {
             Region::Sidebar => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
-            Region::Desk => {
+            Region::Desk | Region::Title => {
                 if let Some(pane) = self.note.as_mut() {
-                    let most = (pane.column_height() - f64::from(height)).max(0.0);
-                    pane.scroll = (pane.scroll + f64::from(amount)).clamp(0.0, most);
+                    pane.scroll_by(f64::from(amount / zoom), height);
                 }
             }
             Region::Status => {}
@@ -270,15 +374,13 @@ impl Workspace {
     /// The window was resized to `size`.
     pub fn resize(&mut self, size: (f32, f32)) {
         self.size = size;
-        let height = f64::from(self.desk_height());
-        if let Some(pane) = self.note.as_mut() {
-            pane.reveal_cursor(height);
-        }
+        self.fit_note();
     }
 
     /// Shows or hides the sidebar.
     pub fn toggle_sidebar(&mut self) {
         self.sidebar.is_hidden = !self.sidebar.is_hidden;
+        self.fit_note();
     }
 
     /// Takes in files changed on disk: the tree is read again when a file
@@ -306,69 +408,119 @@ impl Workspace {
             }
             was_changed || profile_changed
         });
+        if profile_changed {
+            self.fit_note();
+        }
 
         tree_changed || note_changed
     }
 
-    /// The note's path within the vault, as the status bar shows it.
-    #[must_use]
-    pub fn relative_path(&self, path: &Path) -> String {
-        let relative = path.strip_prefix(&self.vault.root).unwrap_or(path);
-        let shown = relative.with_extension("");
-
-        shown.display().to_string()
-    }
-
-    /// The chrome: the sidebar, the status bar, and a word on an empty desk.
+    /// The chrome: the sidebar, the title bar, the status bar, a word on
+    /// an empty desk, and the quick open panel over them all.
     pub fn chrome_items(&mut self) -> Vec<Item> {
-        let width = self.size.0;
-        let desk_height = self.desk_height();
+        let (left, _, width, desk_height) = self.desk();
         let mut items = Vec::new();
         if self.note.is_none() {
-            let (left, desk_width) = self.desk();
-            let look = LabelLook::PLAIN.in_color(MUTED);
-            let hint = "Choose a note from the sidebar";
+            let look = LabelLook {
+                size: 15.0,
+                ..LabelLook::PLAIN.in_color(MUTED)
+            };
+            let hint = "Open a note from the sidebar, or press ⌘O.";
             let hint_width = self.ui.width(hint, look);
-            let x = left + 0.5 * (desk_width - hint_width).max(0.0);
-            items.extend(
-                self.ui
-                    .label(hint, look, (x, 0.5 * desk_height), desk_width),
-            );
+            let x = left + 0.5 * (width - hint_width).max(0.0);
+            items.extend(self.ui.label(
+                hint,
+                look,
+                (x, ui::baseline_in(TITLE, desk_height, look)),
+                width,
+            ));
         }
         if !self.sidebar.is_hidden {
-            items.extend(self.sidebar.items(&mut self.ui, &self.vault, desk_height));
+            let is_hovered = self.hovered == Some(Control::Vault);
+            items.extend(
+                self.sidebar
+                    .items(&mut self.ui, &self.vault, self.size.1, is_hovered),
+            );
         }
-        items.push(ui::fill((0.0, desk_height), (width, STATUS), CHROME));
-        items.push(ui::fill((0.0, desk_height), (width, 1.0), BORDER));
-        let look = LabelLook::PLAIN.in_color(MUTED).at_weight(400);
-        let left_text = self.message.clone().unwrap_or_else(|| {
-            self.note
-                .as_ref()
-                .map_or_else(String::new, |pane| self.relative_path(&pane.path))
+        items.extend(self.title_bar());
+        items.extend(self.status_bar());
+        if let Some(panel) = self.quick_open.as_ref() {
+            items.extend(panel.items(&mut self.ui, self.size));
+        }
+
+        items
+    }
+
+    /// The title bar: the sidebar's button, and the note's name centered
+    /// over the main column.
+    fn title_bar(&mut self) -> Vec<Item> {
+        let (left, _, width, _) = self.desk();
+        let look = LabelLook::PLAIN.in_color(MUTED);
+        let mut items = vec![
+            ui::fill((left, 0.0), (width, TITLE), PAPER),
+            ui::fill((left, TITLE - 1.0), (width, 1.0), FAINT),
+        ];
+        let is_hovered = self.hovered == Some(Control::Sidebar);
+        items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
+        let name = self.note.as_ref().map_or_else(String::new, NotePane::name);
+        // The name is kept clear of the button on either side.
+        let room = width - 2.0 * (18.0 + Button::SIZE.0);
+        let name_width = self.ui.width(&name, look).min(room);
+        items.extend(self.ui.label(
+            &name,
+            look,
+            (
+                left + 0.5 * (width - name_width),
+                ui::baseline_in(0.0, TITLE, look),
+            ),
+            room,
+        ));
+
+        items
+    }
+
+    /// The status bar: the profile and any message on the left; the words,
+    /// the cursor's place, and whether the note is saved on the right.
+    fn status_bar(&mut self) -> Vec<Item> {
+        let (left, _, width, _) = self.desk();
+        let top = self.size.1 - STATUS;
+        let look = LabelLook {
+            size: STATUS_SIZE,
+            ..LabelLook::PLAIN.in_color(MUTED)
+        };
+        let baseline = ui::baseline_in(top, STATUS, look);
+        let mut items = vec![
+            ui::fill((left, top), (width, STATUS), PAPER),
+            ui::fill((left, top), (width, 1.0), FAINT),
+        ];
+        let right = self.note.as_ref().map_or_else(Vec::new, |pane| {
+            let (line, column) = pane.line_and_column();
+            let state = if pane.is_dirty() { "unsaved" } else { "saved" };
+            vec![
+                format!("{} words", pane.word_count()),
+                format!("Ln {line}, Col {column}"),
+                state.to_owned(),
+            ]
         });
-        let baseline = ui::baseline_in(desk_height, STATUS, look);
-        let panel = self
-            .quick_open
-            .as_ref()
-            .map_or_else(Vec::new, |panel| panel.items(&mut self.ui, self.size));
-        let right_text = self
+        let mut x = left + width - 12.0;
+        for text in right.iter().rev() {
+            let text_width = self.ui.width(text, look);
+            x -= text_width;
+            items.extend(self.ui.label(text, look, (x, baseline), text_width + 1.0));
+            x -= 16.0;
+        }
+        let profile = self
             .note
             .as_ref()
-            .map_or_else(String::new, |pane| pane.profile.clone());
-        let right_width = self.ui.width(&right_text, look);
-        items.extend(self.ui.label(
-            &left_text,
-            look,
-            (12.0, baseline),
-            width - right_width - 36.0,
-        ));
-        items.extend(self.ui.label(
-            &right_text,
-            look,
-            (width - right_width - 12.0, baseline),
-            right_width + 1.0,
-        ));
-        items.extend(panel);
+            .map(|pane| format!("profile: {}", pane.profile));
+        let left_texts: Vec<String> = profile.into_iter().chain(self.message.clone()).collect();
+        let mut from = left + 12.0;
+        for text in &left_texts {
+            let room = (x - from).max(0.0);
+            let text_width = self.ui.width(text, look).min(room);
+            items.extend(self.ui.label(text, look, (from, baseline), room));
+            from += text_width + 16.0;
+        }
 
         items
     }
@@ -529,30 +681,74 @@ mod tests {
     }
 
     #[test]
-    fn the_window_divides_into_sidebar_desk_and_status_bar() {
+    fn the_window_divides_into_sidebar_title_desk_and_status_bar() {
         let (_root, mut workspace) = workspace(&["One.md"]);
         assert_eq!(workspace.region_at((WIDTH - 1.0, 10.0)), Region::Sidebar);
-        assert_eq!(workspace.region_at((WIDTH + 1.0, 10.0)), Region::Desk);
+        assert_eq!(workspace.region_at((WIDTH + 1.0, 10.0)), Region::Title);
+        assert_eq!(
+            workspace.region_at((WIDTH + 1.0, TITLE + 1.0)),
+            Region::Desk
+        );
         assert_eq!(
             workspace.region_at((WIDTH + 1.0, 800.0 - 1.0)),
             Region::Status
         );
+        assert_eq!(
+            workspace.region_at((WIDTH - 1.0, 800.0 - 1.0)),
+            Region::Sidebar
+        );
         workspace.toggle_sidebar();
-        assert_eq!(workspace.region_at((1.0, 10.0)), Region::Desk);
-        assert_eq!(workspace.desk(), (0.0, 1200.0));
+        assert_eq!(workspace.region_at((1.0, TITLE + 1.0)), Region::Desk);
+        assert_eq!(
+            workspace.desk(),
+            (0.0, TITLE, 1200.0, 800.0 - TITLE - STATUS)
+        );
     }
 
     #[test]
-    fn the_page_is_centered_on_the_desk_and_a_click_lands_in_its_column() {
+    fn the_buttons_open_a_vault_and_hide_the_sidebar() {
+        let (_root, mut workspace) = workspace(&["One.md"]);
+        let (x, y) = Sidebar::vault_button().origin;
+        assert!(workspace.press((x + 2.0, y + 2.0), false));
+        assert!(workspace.wants_vault);
+        let (x, y) = workspace.sidebar_button().origin;
+        assert!(x > WIDTH);
+        assert!(workspace.hover((x + 2.0, y + 2.0)));
+        assert!(!workspace.hover((x + 3.0, y + 2.0)));
+        workspace.press((x + 2.0, y + 2.0), false);
+        assert!(workspace.sidebar.is_hidden);
+        assert!(workspace.sidebar_button().origin.0 < WIDTH);
+    }
+
+    #[test]
+    fn the_column_is_centered_and_a_click_lands_in_it_at_any_zoom() {
         let (root, mut workspace) = workspace(&["One.md"]);
         workspace.open(&root.path().join("One.md"));
-        let pane = workspace.note.as_ref().expect("a note");
-        let sheet = pane.view.width + 2.0 * MARGIN;
-        let (left, width) = workspace.desk();
-        let sheet_left = workspace.sheet_left();
-        assert!((sheet_left - (left + 0.5 * (width - sheet))).abs() < 1e-3);
-        let column = workspace.in_column((sheet_left + MARGIN + 5.0, MARGIN + 7.0));
-        assert!((column.0 - 5.0).abs() < 1e-3 && (column.1 - 7.0).abs() < 1e-3);
+        for step in [DEFAULT_ZOOM, DEFAULT_ZOOM + 3] {
+            workspace.zoom_to(step);
+            let zoom = workspace.zoom();
+            let pane = workspace.note.as_ref().expect("a note");
+            let (left, _, width, _) = workspace.desk();
+            let (x, y) = workspace.column_origin();
+            assert!((x - (left + 0.5 * (width - pane.width * zoom))).abs() < 1e-3);
+            let column = workspace.in_column((x + 5.0 * zoom, y + 7.0 * zoom));
+            assert!((column.0 - 5.0).abs() < 1e-3 && (column.1 - 7.0).abs() < 1e-3);
+        }
+        workspace.zoom_to(99);
+        assert_eq!(workspace.zoom_step, ZOOM_STEPS.len() - 1);
+    }
+
+    #[test]
+    fn a_narrow_window_narrows_the_column_and_a_wide_one_keeps_the_printed_width() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        workspace.open(&root.path().join("One.md"));
+        let measure = workspace.note.as_ref().expect("a note").measure();
+        assert!((workspace.note.as_ref().expect("a note").width - measure).abs() < 1e-3);
+        workspace.resize((WIDTH + 300.0, 800.0));
+        let narrow = workspace.note.as_ref().expect("a note").width;
+        assert!((narrow - (300.0 - 2.0 * GUTTER)).abs() < 1e-3);
+        workspace.resize((3000.0, 800.0));
+        assert!((workspace.note.as_ref().expect("a note").width - measure).abs() < 1e-3);
     }
 
     #[test]
@@ -560,8 +756,8 @@ mod tests {
         let (root, mut workspace) = workspace(&["One.md"]);
         std::fs::write(root.path().join("One.md"), "one two three four").expect("written");
         workspace.open(&root.path().join("One.md"));
-        let top = MARGIN + 5.0;
-        let start = workspace.sheet_left() + MARGIN + 1.0;
+        let (left, top) = workspace.column_origin();
+        let (start, top) = (left + 1.0, top + 5.0);
         workspace.press((start, top), false);
         assert!(workspace.drag((start + 60.0, top)));
         workspace.release();

@@ -234,6 +234,20 @@ pub struct Setting<'a> {
     pub index: usize,
 }
 
+/// The width of the printed column in `style`: the page's text width, or
+/// one column's when the page has several, so lines break where they will
+/// on paper.
+#[must_use]
+pub fn measure(style: &Style) -> f32 {
+    let page = &style.page;
+    let [_, _, left, right] = page.margins;
+    let body = page.size.0 - left - right;
+    #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
+    let count = page.columns.max(1) as f32;
+
+    (body - (count - 1.0) * page.column_gap) / count
+}
+
 struct Builder<'a> {
     text: &'a str,
     preview: Preview,
@@ -824,21 +838,20 @@ impl Builder<'_> {
 impl Editor {
     /// The note laid out in `style` for editing, with fonts from `book`.
     pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
-        self.lay_out_in(style, book, None)
+        self.lay_out_in(style, book, None, measure(style))
     }
 
-    /// The note laid out in `style` for editing, among its project when
-    /// `setting` gives it, so what the document sets whole is drawn as it
-    /// prints.
+    /// The note laid out in `style` for editing, `width` wide, among its
+    /// project when `setting` gives it, so what the document sets whole is
+    /// drawn as it prints.
     pub fn lay_out_in(
         &self,
         style: &Style,
         book: &mut FontBook,
         setting: Option<&Setting>,
+        width: f32,
     ) -> NoteView {
         let fonts = MathFonts::of(style, book);
-        let [_, _, left, right] = style.page.margins;
-        let width = style.page.size.0 - left - right;
         let mut builder = Builder {
             text: self.text(),
             preview: self.preview(),
@@ -1052,7 +1065,12 @@ mod tests {
             editor.set_has_cursor(true);
         }
 
-        editor.lay_out_in(&style(), &mut FontBook::new(), Some(&setting))
+        editor.lay_out_in(
+            &style(),
+            &mut FontBook::new(),
+            Some(&setting),
+            measure(&style()),
+        )
     }
 
     fn texts(view: &NoteView) -> String {

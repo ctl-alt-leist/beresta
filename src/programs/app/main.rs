@@ -156,7 +156,7 @@ fn main() -> ExitCode {
         // A cursor placed from the command line, for a snapshot of what it
         // reveals.
         if let (Some(offset), Mode::Workspace(workspace)) = (request.cursor, &mut app.mode) {
-            let height = f64::from(workspace.desk_height());
+            let height = workspace.visible_height();
             if let Some(pane) = workspace.note.as_mut() {
                 pane.editor.select(offset, offset);
                 pane.editor.set_has_cursor(true);

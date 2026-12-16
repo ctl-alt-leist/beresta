@@ -10,15 +10,21 @@ use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
 use pinax::document::model::Document;
-use pinax::editor::view::{NoteView, Setting};
+use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit};
 use pinax::project::Project;
 use pinax::project::profile::Profile;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-/// The space above and below the text and beside it, in points: the
-/// page's margins, so the column reads as the printed page does.
-pub const MARGIN: f32 = 48.0;
+/// The space beside the column, in points, as the earlier editor left it.
+pub const GUTTER: f32 = 24.0;
+
+/// The space above the text, in ems of the body text.
+const TOP_EMS: f32 = 3.5;
+
+/// The space below the text, as a share of the window's height, so the
+/// last line can be scrolled up to the middle.
+const BOTTOM_SHARE: f64 = 0.45;
 
 /// The color of the cursor and of a selection.
 pub const CARET: Color = Color {
@@ -152,7 +158,10 @@ pub struct NotePane {
     pub book: FontBook,
     /// It laid out.
     pub view: NoteView,
-    /// How far down the column the window's top is, in points.
+    /// The width it is laid out at, in points: the printed column's, or
+    /// less in a narrow window.
+    pub width: f32,
+    /// How far down the column the window's top is, in the column's points.
     pub scroll: f64,
     /// The text as last saved or read.
     saved: String,
@@ -176,6 +185,7 @@ impl NotePane {
         let (style, profile, among) = style_for(&path);
         let editor = Editor::new(&text);
         let saved = text;
+        let width = measure(&style);
         let mut pane = Self {
             path,
             editor,
@@ -184,6 +194,7 @@ impl NotePane {
             among,
             book: FontBook::new(),
             view: NoteView::default(),
+            width,
             scroll: 0.0,
             saved,
             save_due: None,
@@ -193,6 +204,14 @@ impl NotePane {
         pane.relayout();
 
         Ok(pane)
+    }
+
+    /// The note's name: its file's, without the extension.
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.path
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
     }
 
     /// The window's title: the note's name, marked while unsaved.
@@ -362,9 +381,9 @@ impl NotePane {
             document: &among.document,
             index: among.index,
         });
-        self.view = self
-            .editor
-            .lay_out_in(&self.style, &mut self.book, setting.as_ref());
+        self.view =
+            self.editor
+                .lay_out_in(&self.style, &mut self.book, setting.as_ref(), self.width);
     }
 
     /// Writes the note, replacing the file at once so a reader never sees
@@ -405,27 +424,82 @@ impl NotePane {
         self.relayout();
     }
 
-    /// The column's height with its margins.
+    /// The widest the note is set: the printed column's width.
     #[must_use]
-    pub fn column_height(&self) -> f64 {
-        f64::from(self.view.height + 2.0 * MARGIN)
+    pub fn measure(&self) -> f32 {
+        measure(&self.style)
     }
 
-    /// Scrolls so the cursor is in a window `height` points tall.
+    /// Lays the note out `width` wide, if it is not already.
+    #[allow(clippy::float_cmp, reason = "a width set is compared with itself")]
+    pub fn set_width(&mut self, width: f32) {
+        if width != self.width {
+            self.width = width;
+            self.relayout();
+        }
+    }
+
+    /// The space above the text, in the column's points.
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        TOP_EMS * self.style.text.size
+    }
+
+    /// The column's height with the space above and below the text, in a
+    /// window `height` of the column's points tall.
+    #[must_use]
+    pub fn column_height(&self, height: f64) -> f64 {
+        f64::from(self.top() + self.view.height) + BOTTOM_SHARE * height
+    }
+
+    /// Scrolls so the cursor is in a window `height` of the column's points
+    /// tall.
     pub fn reveal_cursor(&mut self, height: f64) {
         let head = self.editor.selection().main().head;
+        let space = f64::from(self.style.text.size);
         if let Some(caret) = self.view.caret(head) {
-            let top = f64::from(MARGIN + caret.top);
+            let top = f64::from(self.top() + caret.top);
             let bottom = top + f64::from(caret.height);
             if top < self.scroll {
-                self.scroll = top - f64::from(MARGIN);
+                self.scroll = (top - space).max(0.0);
             } else if bottom > self.scroll + height {
-                self.scroll = bottom + f64::from(MARGIN) - height;
+                self.scroll = bottom + space - height;
             }
         }
         self.scroll = self
             .scroll
-            .clamp(0.0, (self.column_height() - height).max(0.0));
+            .clamp(0.0, (self.column_height(height) - height).max(0.0));
+    }
+
+    /// Scrolls by `amount` of the column's points in a window `height` of
+    /// them tall.
+    pub fn scroll_by(&mut self, amount: f64, height: f64) {
+        let most = (self.column_height(height) - height).max(0.0);
+        self.scroll = (self.scroll + amount).clamp(0.0, most);
+    }
+
+    /// The words of the note, as the status bar counts them.
+    #[must_use]
+    pub fn word_count(&self) -> usize {
+        self.editor
+            .text()
+            .split(|character: char| !(character.is_alphanumeric() || character == '\''))
+            .filter(|word| !word.is_empty())
+            .count()
+    }
+
+    /// The cursor's line and column, counted from one.
+    #[must_use]
+    pub fn line_and_column(&self) -> (usize, usize) {
+        let text = self.editor.text();
+        let head = self.editor.selection().main().head.min(text.len());
+        let before = &text[..head];
+        let line_start = before.rfind('\n').map_or(0, |found| found + 1);
+
+        (
+            before.matches('\n').count() + 1,
+            before[line_start..].chars().count() + 1,
+        )
     }
 
     /// What is drawn: the selection behind the text, the text, and the
@@ -725,6 +799,19 @@ mod tests {
         assert_eq!(numbers(&pane), 2);
         let among = pane.among.as_ref().expect("the note is in its project");
         assert_eq!(among.document.notes[0].source, pane.editor.text());
+    }
+
+    #[test]
+    fn the_status_counts_words_and_finds_the_cursor() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("Loose.md");
+        std::fs::write(&path, "# One\n\nTwo don't ψ.").expect("the note is written");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        assert_eq!(pane.word_count(), 4);
+        pane.editor.select(13, 13);
+        assert_eq!(pane.line_and_column(), (3, 7));
+        pane.editor.select(0, 0);
+        assert_eq!(pane.line_and_column(), (1, 1));
     }
 
     #[test]

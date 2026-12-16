@@ -19,12 +19,12 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::gpu::Gpu;
-use crate::note::{self, Action, MARGIN};
+use crate::note::{self, Action};
 use crate::state::{self, Remembered};
 use crate::ui::{self, LabelLook, MUTED, Ui};
 use crate::view::{self, DESK, LINE, PageView};
 use crate::watch::{self, Watcher};
-use crate::workspace::Workspace;
+use crate::workspace::{DEFAULT_ZOOM, Workspace};
 
 /// Files changed on disk, as the watcher hands them to the event loop.
 #[derive(Debug)]
@@ -193,6 +193,7 @@ impl App {
             workspace.save();
         }
         let mut workspace = Workspace::new(root, points(self.window_size));
+        workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         let note = note
             .map(Path::to_owned)
             .or_else(|| self.remembered.note_in(root));
@@ -257,24 +258,18 @@ impl App {
                 }
             }
             Mode::Workspace(workspace) => {
+                let (left, _, width, _) = workspace.desk();
+                let ground = ui::fill((left, 0.0), (width, workspace.size.1), PAPER);
+                self.painter
+                    .draw_item(&mut self.scene, &ground, &workspace.ui.book, window);
                 if let Some(pane) = &workspace.note {
-                    let sheet_left = f64::from(workspace.sheet_left());
-                    let paper = ui::fill(
-                        (0.0, 0.0),
-                        points((
-                            f64::from(pane.view.width + 2.0 * MARGIN),
-                            pane.column_height().max(self.window_size.1),
-                        )),
-                        PAPER,
-                    );
-                    let sheet = window * Affine::translate((sheet_left, -pane.scroll));
-                    self.painter
-                        .draw_item(&mut self.scene, &paper, &pane.book, sheet);
-                    let margin = f64::from(MARGIN);
-                    let text = sheet * Affine::translate((margin, margin));
+                    let (x, y) = workspace.column_origin();
+                    let column = window
+                        * Affine::translate((f64::from(x), f64::from(y)))
+                        * Affine::scale(f64::from(workspace.zoom()));
                     for item in pane.items() {
                         self.painter
-                            .draw_item(&mut self.scene, &item, &pane.book, text);
+                            .draw_item(&mut self.scene, &item, &pane.book, column);
                     }
                 }
                 // The chrome is drawn over the page, which may run under it
@@ -368,8 +363,15 @@ impl App {
                 } else if is_sidebar_key {
                     workspace.toggle_sidebar();
                     true
+                } else if let Some(step) =
+                    zoom_key(workspace.zoom_step, &event.logical_key, command)
+                {
+                    workspace.zoom_to(step);
+                    self.remembered.zoom_step = Some(workspace.zoom_step);
+                    self.remember();
+                    true
                 } else {
-                    let height = f64::from(workspace.desk_height());
+                    let height = workspace.visible_height();
                     let clipboard = &mut self.clipboard;
                     workspace.note.as_mut().is_some_and(|pane| {
                         let handled = note_key(pane, event, modifiers, clipboard);
@@ -392,14 +394,34 @@ impl App {
             Mode::Workspace(workspace) => {
                 let before = workspace.note_path();
                 workspace.press(pointer, extend);
+                let wants_vault = std::mem::take(&mut workspace.wants_vault);
                 if workspace.note_path() != before {
                     self.remember();
                     self.update_title();
+                }
+                if wants_vault {
+                    self.choose_vault();
                 }
             }
             Mode::Welcome(_) if on_button => self.choose_vault(),
             _ => {}
         }
+    }
+}
+
+/// The zoom step a key moves to from `step`: ⌘= or ⌘+ a step in, ⌘- a
+/// step out, ⌘0 back to the note's own size. None for any other key.
+fn zoom_key(step: usize, key: &Key, command: bool) -> Option<usize> {
+    let text = match key {
+        Key::Character(text) if command => text.as_str(),
+        _ => "",
+    };
+
+    match text {
+        "=" | "+" => Some(step + 1),
+        "-" => Some(step.saturating_sub(1)),
+        "0" => Some(DEFAULT_ZOOM),
+        _ => None,
     }
 }
 
@@ -672,5 +694,22 @@ impl ApplicationHandler<Changed> for App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_zoom_keys_step_in_out_and_back() {
+        let key = |text: &str| Key::Character(text.into());
+        assert_eq!(zoom_key(4, &key("="), true), Some(5));
+        assert_eq!(zoom_key(4, &key("+"), true), Some(5));
+        assert_eq!(zoom_key(4, &key("-"), true), Some(3));
+        assert_eq!(zoom_key(0, &key("-"), true), Some(0));
+        assert_eq!(zoom_key(7, &key("0"), true), Some(DEFAULT_ZOOM));
+        assert_eq!(zoom_key(4, &key("="), false), None);
+        assert_eq!(zoom_key(4, &key("a"), true), None);
     }
 }

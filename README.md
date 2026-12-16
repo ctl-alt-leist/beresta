@@ -45,7 +45,8 @@ the app remembers somewhere else, for a second copy beside the installed one.
 | ⌘O / ⌘P | Open note |
 | ⌘⇧O | Open another vault |
 | ⌘S | Save now (notes also save as you pause) |
-| ⌘\ | Show or hide the sidebar |
+| ⌘\ | Show or hide the sidebar (or ☰ in the title bar) |
+| ⌘= / ⌘- / ⌘0 | Zoom in, out, back to the note's own size |
 | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C | Bold, italic, strikethrough, code; again inside one removes it |
 | ⌘E / ⌘⇧E | Inline math / display equation |
 | ⌘K | Link |

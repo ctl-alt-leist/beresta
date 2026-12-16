@@ -19,6 +19,8 @@ pub const HOVER: Color = color(0xe8, 0xe6, 0xe1);
 pub const ACTIVE: Color = color(0xdc, 0xda, 0xd4);
 /// The lines between the parts of the window.
 pub const BORDER: Color = color(0xdd, 0xdb, 0xd5);
+/// The rule under the title bar, fainter than the others.
+pub const FAINT: Color = color(0xef, 0xee, 0xea);
 /// The chrome's text.
 pub const TEXT: Color = color(0x3b, 0x3a, 0x36);
 /// Text of less weight: scratch and auxiliary files, hints.
@@ -174,6 +176,64 @@ pub fn baseline_in(top: f32, height: f32, look: LabelLook) -> f32 {
     // Cap height and descent of a sans are near 0.7 and 0.2 of its size;
     // centering what lies between them centers what the eye sees.
     top + 0.5 * height + 0.35 * look.size
+}
+
+/// A button of the chrome: a glyph, with a fill behind it while the
+/// pointer is over it, as the earlier editor drew its buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Button {
+    /// Its top-left corner.
+    pub origin: (f32, f32),
+    /// Its glyph.
+    pub glyph: &'static str,
+}
+
+impl Button {
+    /// A button's size.
+    pub const SIZE: (f32, f32) = (26.0, 22.0);
+
+    /// The button whose glyph is `glyph`, centered across a bar from `top`
+    /// `height` tall, its left edge at `left`.
+    #[must_use]
+    pub fn in_bar(glyph: &'static str, left: f32, top: f32, height: f32) -> Self {
+        Self {
+            origin: (left, top + 0.5 * (height - Self::SIZE.1)),
+            glyph,
+        }
+    }
+
+    /// Whether `point` is on it.
+    #[must_use]
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        let (left, top) = self.origin;
+
+        x >= left && x < left + Self::SIZE.0 && y >= top && y < top + Self::SIZE.1
+    }
+
+    /// What is drawn, with the hover fill when `is_hovered`.
+    pub fn items(&self, ui: &mut Ui, is_hovered: bool) -> Vec<Item> {
+        let look = LabelLook {
+            size: 15.0,
+            ..LabelLook::PLAIN
+        };
+        let glyph_width = ui.width(self.glyph, look);
+        let (left, top) = self.origin;
+        let mut items = Vec::new();
+        if is_hovered {
+            items.push(fill(self.origin, Self::SIZE, HOVER));
+        }
+        items.extend(ui.label(
+            self.glyph,
+            look,
+            (
+                left + 0.5 * (Self::SIZE.0 - glyph_width),
+                baseline_in(top, Self::SIZE.1, look),
+            ),
+            Self::SIZE.0,
+        ));
+
+        items
+    }
 }
 
 #[cfg(test)]

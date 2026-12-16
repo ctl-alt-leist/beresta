@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pinax::document::layout::pages::Item;
 
-use crate::ui::{self, ACTIVE, BORDER, CHROME, HOVER, LabelLook, MUTED, Ui};
+use crate::ui::{self, ACTIVE, BORDER, Button, CHROME, HOVER, LabelLook, MUTED, Ui};
 use crate::vault::{Node, Vault};
 
 /// The sidebar's width, in points.
@@ -153,8 +153,21 @@ impl Sidebar {
         self.scroll = (self.scroll + amount).clamp(0.0, most);
     }
 
-    /// What is drawn, for a window `height` tall.
-    pub fn items(&self, ui: &mut Ui, vault: &Vault, height: f32) -> Vec<Item> {
+    /// The button in the header that opens another vault.
+    #[must_use]
+    pub fn vault_button() -> Button {
+        Button::in_bar("⋯", WIDTH - 9.0 - Button::SIZE.0, 0.0, HEADER)
+    }
+
+    /// What is drawn, for a window `height` tall, the vault button marked
+    /// when `is_button_hovered`.
+    pub fn items(
+        &self,
+        ui: &mut Ui,
+        vault: &Vault,
+        height: f32,
+        is_button_hovered: bool,
+    ) -> Vec<Item> {
         let mut items = vec![
             ui::fill((0.0, 0.0), (WIDTH, height), CHROME),
             ui::fill((WIDTH - 1.0, 0.0), (1.0, height), BORDER),
@@ -176,8 +189,9 @@ impl Sidebar {
             &vault.name(),
             header_look,
             (14.0, ui::baseline_in(0.0, HEADER, header_look)),
-            WIDTH - 28.0,
+            WIDTH - 23.0 - Button::SIZE.0,
         ));
+        items.extend(Self::vault_button().items(ui, is_button_hovered));
 
         items
     }
