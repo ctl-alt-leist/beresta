@@ -186,3 +186,33 @@ fn every_sample_note_reads_whole() {
     assert_eq!(headings, [11, 51, 10, 0, 0, 0]);
     assert_eq!((equations, figures, tables, rules), (156, 30, 6, 9));
 }
+
+#[test]
+fn the_sample_numbers_its_equations_by_section_and_by_letter() {
+    use pinax::document::model::Document;
+
+    let project = Project::open(&sample(), None).unwrap();
+    let document = Document::read(&project).unwrap();
+    let first_label = |name: &str| {
+        let note = document
+            .notes
+            .iter()
+            .find(|note| note.place.relative.ends_with(name))
+            .unwrap();
+        note.numbers.equations.values().next().cloned()
+    };
+
+    assert_eq!(
+        first_label("2. The Gauge Field.md").as_deref(),
+        Some("(2.1)")
+    );
+    assert_eq!(
+        first_label("c. Gauging the Root Surface.md").as_deref(),
+        Some("(c.1)")
+    );
+    assert_eq!(
+        document.reference_text("fig:lattice-namings"),
+        Some("Fig. 7")
+    );
+    assert!(document.issues.is_empty(), "{:?}", document.issues);
+}

@@ -76,6 +76,23 @@ fn check_passes_on_a_clean_project() {
 }
 
 #[test]
+fn check_fails_when_a_reference_names_nothing() {
+    let project = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::write(
+        project.path().join("1. Note.md"),
+        "# Note\n\nAs [@eq:missing] shows.\n\n$$\na = b\n$$ {#present  numbered = true}\n\nBy [@eq:present].\n",
+    )
+    .expect("the note");
+    let path = project.path().to_string_lossy().into_owned();
+    let output = pinax(&["check", &path]);
+
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("1. Note.md:3: nothing in the document is named eq:missing"));
+    assert!(!stdout(&output).contains("eq:present"));
+}
+
+#[test]
 fn check_fails_when_the_configuration_has_problems() {
     let project = tempfile::tempdir().expect("a temporary directory");
     std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");

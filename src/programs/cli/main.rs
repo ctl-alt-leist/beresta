@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use pinax::document::model::Document;
 use pinax::project::{Project, ProjectError};
 
 /// Organizes, compiles, versions, and syncs pinax projects.
@@ -78,7 +79,11 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         Command::Toc { target, depth } => commands::toc::run(&target.open()?, *depth, &mut output),
         Command::Files { target } => commands::files::run(&target.open()?, &mut output),
         Command::Profiles { target } => commands::profiles::run(&target.open()?, &mut output),
-        Command::Check { target } => commands::check::run(&target.open()?, &mut output),
+        Command::Check { target } => {
+            let project = target.open()?;
+            let document = Document::read(&project)?;
+            commands::check::run(&project, &document, &mut output)
+        }
     }?;
     output.flush()?;
 

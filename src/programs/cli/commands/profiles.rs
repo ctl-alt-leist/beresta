@@ -54,7 +54,11 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         )?,
         None => writeln!(output, "bibliography  (none)")?,
     }
-    super::check::write_issues(project, output)?;
+    super::check::write_issues(
+        &project.issues.iter().collect::<Vec<_>>(),
+        &project.root,
+        output,
+    )?;
 
     Ok(ExitCode::SUCCESS)
 }

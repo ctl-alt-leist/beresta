@@ -84,8 +84,11 @@ Each step leaves the workspace building, linted, and tested.
 
 3. **The model** (`engine/document/model`). Lowering to typed blocks and inlines, numbering by section
    and by letter in appendices, reference resolution, citations against the bibliography, and the
-   project as one document. The command can print the resolved model of the sample. *Begun:* the
-   block and inline types and the lowering from the syntax tree.
+   project as one document. The command can print the resolved model of the sample. *Done for
+   numbering and references:* the block and inline types, the lowering from the syntax tree, numbering
+   of headings, equations (by section, and by letter in appendices), and figures across the project's
+   notes, and `pinax check` reporting references and citations that name nothing. Printing the
+   resolved model waits for a use.
 
 4. **Compilation** (`math`, `layout`, `render`). Fonts and shaping, paragraphs broken into lines,
    headings, figures at their printed width, tables, footnotes, the paginator, and PDF through krilla;
