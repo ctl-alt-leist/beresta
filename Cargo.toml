@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "src/engine",
     "src/programs/cli",
+    "src/programs/app",
     "src/bindings/python/native",
 ]
 # The Python extension module links against the interpreter that loads it, so
@@ -10,6 +11,7 @@ members = [
 default-members = [
     "src/engine",
     "src/programs/cli",
+    "src/programs/app",
 ]
 
 [workspace.package]

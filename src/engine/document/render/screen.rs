@@ -1,0 +1,158 @@
+//! Drawing pages to a screen, through Vello: the same items the PDF writer
+//! draws, into a scene the GPU renders. Coordinates stay in points; the
+//! caller's transform scales them to pixels and places the page.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use vello::Scene;
+use vello::kurbo::{Affine, Line, Rect, Stroke};
+use vello::peniko::{
+    Blob, Color as Paint, Fill, FontData, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
+};
+
+use crate::document::layout::fonts::{FontBook, FontId};
+use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::units::Color;
+
+/// The color of a page.
+pub const PAPER: Color = Color {
+    red: 255,
+    green: 255,
+    blue: 255,
+};
+
+/// Draws pages, keeping each font and image it has prepared for the GPU so
+/// a page drawn again costs only its items.
+#[derive(Default)]
+pub struct Painter {
+    fonts: HashMap<FontId, FontData>,
+    images: HashMap<PathBuf, Option<ImageData>>,
+}
+
+/// A color as Vello takes it.
+#[must_use]
+pub fn paint(color: Color) -> Paint {
+    Paint::from_rgb8(color.red, color.green, color.blue)
+}
+
+impl Painter {
+    /// A painter with nothing prepared.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Draws `page`, of `size` in points, onto `scene` through `transform`:
+    /// the paper, then its items in order.
+    pub fn draw_page(
+        &mut self,
+        scene: &mut Scene,
+        page: &Page,
+        size: (f32, f32),
+        book: &FontBook,
+        transform: Affine,
+    ) {
+        let paper = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
+        scene.fill(Fill::NonZero, transform, paint(PAPER), None, &paper);
+        for item in &page.items {
+            self.draw_item(scene, item, book, transform);
+        }
+    }
+
+    /// Draws one item.
+    pub fn draw_item(
+        &mut self,
+        scene: &mut Scene,
+        item: &Item,
+        book: &FontBook,
+        transform: Affine,
+    ) {
+        match item {
+            Item::Text { origin, run } => {
+                let font = self.font(run.font, book);
+                let mut pen = origin.0;
+                let glyphs = run.glyphs.iter().map(|glyph| {
+                    let placed = vello::Glyph {
+                        id: u32::from(glyph.id),
+                        x: pen + glyph.x_offset * run.size,
+                        y: origin.1 - glyph.y_offset * run.size,
+                    };
+                    pen += glyph.advance * run.size;
+                    placed
+                });
+                scene
+                    .draw_glyphs(&font)
+                    .font_size(run.size)
+                    .transform(transform)
+                    .brush(paint(run.color))
+                    .draw(Fill::NonZero, glyphs);
+            }
+            Item::Image { path, origin, size } => {
+                if let Some(image) = self.image(path) {
+                    let scale_x = f64::from(size.0) / f64::from(image.width);
+                    let scale_y = f64::from(size.1) / f64::from(image.height);
+                    let placed = transform
+                        * Affine::translate((f64::from(origin.0), f64::from(origin.1)))
+                        * Affine::scale_non_uniform(scale_x, scale_y);
+                    scene.draw_image(&ImageBrush::new(image.clone()), placed);
+                }
+            }
+            Item::Rule { from, to, style } => {
+                let line = Line::new(
+                    (f64::from(from.0), f64::from(from.1)),
+                    (f64::from(to.0), f64::from(to.1)),
+                );
+                let stroke = Stroke::new(f64::from(style.width));
+                scene.stroke(&stroke, transform, paint(style.color), None, &line);
+            }
+            Item::Fill {
+                origin,
+                size,
+                color,
+            } => {
+                let rect = Rect::new(
+                    f64::from(origin.0),
+                    f64::from(origin.1),
+                    f64::from(origin.0 + size.0),
+                    f64::from(origin.1 + size.1),
+                );
+                scene.fill(Fill::NonZero, transform, paint(*color), None, &rect);
+            }
+        }
+    }
+
+    fn font(&mut self, id: FontId, book: &FontBook) -> FontData {
+        self.fonts
+            .entry(id)
+            .or_insert_with(|| {
+                let loaded = book.get(id);
+                let data: Arc<dyn AsRef<[u8]> + Send + Sync> = loaded.data.clone();
+                FontData::new(Blob::new(data), loaded.index)
+            })
+            .clone()
+    }
+
+    fn image(&mut self, path: &Path) -> Option<&ImageData> {
+        self.images
+            .entry(path.to_owned())
+            .or_insert_with(|| decode(path))
+            .as_ref()
+    }
+}
+
+/// An image file decoded to pixels, or none when it cannot be read.
+fn decode(path: &Path) -> Option<ImageData> {
+    let pixels = image::open(path).ok()?.into_rgba8();
+    let (width, height) = pixels.dimensions();
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels.into_raw());
+
+    Some(ImageData {
+        data: Blob::new(data),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width,
+        height,
+    })
+}

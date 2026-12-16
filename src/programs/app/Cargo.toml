@@ -1,0 +1,23 @@
+[package]
+name = "pinax-app"
+description = "The pinax app: the editor and the reader in a window"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pinax-app"
+path = "main.rs"
+
+[dependencies]
+pinax = { path = "../../engine", features = ["screen"] }
+pollster = "1.0.3"
+thiserror = "2.0.21"
+vello = "0.12.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+winit = "0.30"
+
+[lints]
+workspace = true
