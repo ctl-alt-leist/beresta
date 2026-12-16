@@ -8,17 +8,19 @@ use std::time::Instant;
 use pinax::build::LaidOut;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
+use pinax::document::model::CitationStyle;
 use pinax::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::gpu::Gpu;
+use crate::menu::{Choice, Deed, Press};
 use crate::note::{self, Action};
 use crate::state::{self, Remembered};
 use crate::ui::{self, LabelLook, MUTED, Ui};
@@ -26,9 +28,15 @@ use crate::view::{self, DESK, LINE, PageView};
 use crate::watch::{self, Watcher};
 use crate::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
 
-/// Files changed on disk, as the watcher hands them to the event loop.
+/// What wakes the event loop besides the window: files changed on disk, as
+/// the watcher hands them over, or an item chosen from the menu bar.
 #[derive(Debug)]
-pub struct Changed(pub Vec<PathBuf>);
+pub enum Wake {
+    /// Files changed on disk.
+    Changed(Vec<PathBuf>),
+    /// A menu item was chosen.
+    Chose(Choice),
+}
 
 /// The window's size on first opening, in points.
 pub const WINDOW: (f64, f64) = (1280.0, 860.0);
@@ -76,7 +84,10 @@ pub struct App {
     state_folder: Option<PathBuf>,
     window: Option<(Arc<Window>, Gpu)>,
     /// The way into the event loop for the watcher, once it runs.
-    proxy: Option<EventLoopProxy<Changed>>,
+    proxy: Option<EventLoopProxy<Wake>>,
+    /// The menu bar, once the app is running.
+    #[cfg(target_os = "macos")]
+    menus: Option<crate::menu::Menus>,
     /// The vault being watched.
     watcher: Option<Watcher>,
     /// What stopped the app, if anything did.
@@ -119,6 +130,8 @@ impl App {
             state_folder,
             window: None,
             proxy: None,
+            #[cfg(target_os = "macos")]
+            menus: None,
             watcher: None,
             failure: None,
         }
@@ -126,7 +139,7 @@ impl App {
 
     /// Gives the app its way into the event loop, and starts watching the
     /// vault open.
-    pub fn set_proxy(&mut self, proxy: EventLoopProxy<Changed>) {
+    pub fn set_proxy(&mut self, proxy: EventLoopProxy<Wake>) {
         self.proxy = Some(proxy);
         self.watch();
     }
@@ -140,7 +153,7 @@ impl App {
             let proxy = proxy.clone();
             self.watcher = watch::watch(&workspace.vault.root, move |paths| {
                 // The loop is gone only when the app is closing.
-                drop(proxy.send_event(Changed(paths)));
+                drop(proxy.send_event(Wake::Changed(paths)));
             })
             .ok();
         }
@@ -251,6 +264,14 @@ impl App {
         if let Some((window, _)) = &self.window {
             window.set_title(&self.title);
         }
+        #[cfg(target_os = "macos")]
+        if let (Mode::Workspace(workspace), Some(menus)) = (&self.mode, &self.menus) {
+            let are_numbers = workspace
+                .note
+                .as_ref()
+                .is_some_and(|pane| pane.citation_style() == CitationStyle::Numbered);
+            menus.show_citations(are_numbers);
+        }
     }
 
     /// Builds the scene of what is in view, in physical pixels.
@@ -358,15 +379,15 @@ impl App {
     }
 
     /// What a key does; false when it does nothing.
-    fn key(&mut self, event: &KeyEvent) -> bool {
-        let modifiers = self.modifiers;
+    fn key(&mut self, event: &Press) -> bool {
+        let modifiers = event.modifiers;
         let command = modifiers.super_key() || modifiers.control_key();
-        let is_open_key = command
-            && matches!(&event.logical_key, Key::Character(text) if text.eq_ignore_ascii_case("o"));
+        let is_open_key =
+            command && matches!(&event.key, Key::Character(text) if text.eq_ignore_ascii_case("o"));
         let handled = match &mut self.mode {
-            Mode::Pages { view, .. } => page_key(view, &event.logical_key, modifiers),
+            Mode::Pages { view, .. } => page_key(view, &event.key, modifiers),
             Mode::Welcome(_) => {
-                let is_enter = event.logical_key == Key::Named(NamedKey::Enter);
+                let is_enter = event.key == Key::Named(NamedKey::Enter);
                 if is_open_key || is_enter {
                     self.choose_vault();
                 }
@@ -374,11 +395,11 @@ impl App {
             }
             Mode::Workspace(workspace) => {
                 let is_sidebar_key =
-                    command && matches!(&event.logical_key, Key::Character(text) if text == "\\");
+                    command && matches!(&event.key, Key::Character(text) if text == "\\");
                 let is_quick_open_key = command
                     && !modifiers.shift_key()
-                    && matches!(&event.logical_key, Key::Character(text) if text == "o" || text == "p");
-                let letter = match &event.logical_key {
+                    && matches!(&event.key, Key::Character(text) if text == "o" || text == "p");
+                let letter = match &event.key {
                     Key::Character(text) if command => text.to_lowercase(),
                     _ => String::new(),
                 };
@@ -413,15 +434,13 @@ impl App {
                 } else if is_sidebar_key {
                     workspace.toggle_sidebar();
                     true
-                } else if let Some(step) =
-                    zoom_key(workspace.zoom_step, &event.logical_key, command)
-                {
+                } else if let Some(step) = zoom_key(workspace.zoom_step, &event.key, command) {
                     workspace.zoom_to(step);
                     self.remembered.zoom_step = Some(workspace.zoom_step);
                     self.remember();
                     true
                 } else if let Some(paged) = workspace.paged.as_mut() {
-                    page_key(&mut paged.view, &event.logical_key, modifiers)
+                    page_key(&mut paged.view, &event.key, modifiers)
                 } else {
                     let height = workspace.visible_height();
                     let clipboard = &mut self.clipboard;
@@ -436,6 +455,41 @@ impl App {
         self.update_title();
 
         handled
+    }
+
+    /// Does what a menu item asks; false when nothing changed.
+    fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) -> bool {
+        let changed = match choice.deed() {
+            Deed::Press(press) => self.key(&press),
+            Deed::Run(command) => match &mut self.mode {
+                Mode::Workspace(workspace) => {
+                    let height = workspace.visible_height();
+                    workspace.note.as_mut().is_some_and(|pane| {
+                        let handled = pane.key(Action::Run(command), Instant::now());
+                        pane.reveal_cursor(height);
+                        handled
+                    })
+                }
+                _ => false,
+            },
+            Deed::ToggleCitations => match &mut self.mode {
+                Mode::Workspace(workspace) => {
+                    workspace.toggle_citations();
+                    true
+                }
+                _ => false,
+            },
+            Deed::Quit => {
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.save();
+                }
+                event_loop.exit();
+                false
+            }
+        };
+        self.update_title();
+
+        changed
     }
 
     fn press(&mut self) {
@@ -540,12 +594,12 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
 
 /// What a key does with the quick open panel up: it types into its field,
 /// moves the choice, opens the note chosen, or closes the panel.
-fn quick_open_key(workspace: &mut Workspace, event: &KeyEvent) {
+fn quick_open_key(workspace: &mut Workspace, event: &Press) {
     let printable = event
         .text
         .as_deref()
         .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
-    match (&event.logical_key, workspace.quick_open.as_mut()) {
+    match (&event.key, workspace.quick_open.as_mut()) {
         (Key::Named(NamedKey::Escape), _) => workspace.quick_open = None,
         (Key::Named(NamedKey::Enter), Some(panel)) => {
             let selected = panel.selected;
@@ -565,13 +619,13 @@ fn quick_open_key(workspace: &mut Workspace, event: &KeyEvent) {
 
 /// The change a key makes to a field: printable text typed, or
 /// Backspace; none for any other key.
-fn field_change(event: &KeyEvent) -> Option<FieldChange> {
+fn field_change(event: &Press) -> Option<FieldChange> {
     let printable = event
         .text
         .as_deref()
         .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
 
-    match (&event.logical_key, printable) {
+    match (&event.key, printable) {
         (Key::Named(NamedKey::Backspace), _) => Some(FieldChange::Backspace),
         (_, Some(text)) => Some(FieldChange::Type(text.to_owned())),
         _ => None,
@@ -580,8 +634,8 @@ fn field_change(event: &KeyEvent) -> Option<FieldChange> {
 
 /// A key while the find bar has the keyboard: Enter steps to the next
 /// match, or the one before with Shift; Escape closes the bar.
-fn find_key(workspace: &mut Workspace, event: &KeyEvent, shift: bool) {
-    match &event.logical_key {
+fn find_key(workspace: &mut Workspace, event: &Press, shift: bool) {
+    match &event.key {
         Key::Named(NamedKey::Escape) => workspace.close_find(),
         Key::Named(NamedKey::Enter) => workspace.step_find(!shift),
         _ => {
@@ -594,8 +648,8 @@ fn find_key(workspace: &mut Workspace, event: &KeyEvent, shift: bool) {
 
 /// A key while the vault search has the keyboard: the arrows choose a
 /// hit, Enter opens it, Escape closes the search.
-fn search_key(workspace: &mut Workspace, event: &KeyEvent) {
-    match &event.logical_key {
+fn search_key(workspace: &mut Workspace, event: &Press) {
+    match &event.key {
         Key::Named(NamedKey::Escape) => workspace.close_search(),
         Key::Named(NamedKey::Enter) => {
             let chosen = workspace
@@ -628,12 +682,12 @@ fn search_key(workspace: &mut Workspace, event: &KeyEvent) {
 /// paste; false when it does nothing.
 fn note_key(
     pane: &mut note::NotePane,
-    event: &KeyEvent,
+    event: &Press,
     modifiers: ModifiersState,
     clipboard: &mut Option<arboard::Clipboard>,
 ) -> bool {
     let now = Instant::now();
-    let action = note::action(&event.logical_key, event.text.as_deref(), modifiers);
+    let action = note::action(&event.key, event.text.as_deref(), modifiers);
     if clipboard.is_none() {
         *clipboard = arboard::Clipboard::new().ok();
     }
@@ -672,7 +726,7 @@ fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
     handled
 }
 
-impl ApplicationHandler<Changed> for App {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attributes = Window::default_attributes()
@@ -689,6 +743,19 @@ impl ApplicationHandler<Changed> for App {
                         .map(|gpu| (window, gpu))
                         .map_err(|error| error.to_string())
                 });
+            // One window, never tabs, so the View menu offers none.
+            #[cfg(target_os = "macos")]
+            winit::platform::macos::ActiveEventLoopExtMacOS::set_allows_automatic_window_tabbing(
+                event_loop, false,
+            );
+            #[cfg(target_os = "macos")]
+            if let Some(proxy) = self.proxy.clone() {
+                self.menus = Some(crate::menu::Menus::install(move |choice| {
+                    // The loop is gone only when the app is closing.
+                    drop(proxy.send_event(Wake::Chose(choice)));
+                }));
+                self.update_title();
+            }
             match opened {
                 Ok((window, gpu)) => {
                     let size = window.inner_size().to_logical(window.scale_factor());
@@ -704,13 +771,22 @@ impl ApplicationHandler<Changed> for App {
         }
     }
 
-    /// Files changed on disk.
-    fn user_event(&mut self, _: &ActiveEventLoop, changed: Changed) {
-        if let Mode::Workspace(workspace) = &mut self.mode
-            && workspace.take_in(&changed.0)
-        {
-            self.update_title();
-            self.request_redraw();
+    /// Files changed on disk, or a menu item chosen.
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Changed(paths) => {
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.take_in(&paths)
+                {
+                    self.update_title();
+                    self.request_redraw();
+                }
+            }
+            Wake::Chose(choice) => {
+                if self.choose(choice, event_loop) {
+                    self.request_redraw();
+                }
+            }
         }
     }
 
@@ -801,7 +877,12 @@ impl ApplicationHandler<Changed> for App {
                 self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed && self.key(&event) {
+                let press = Press {
+                    key: event.logical_key.clone(),
+                    text: event.text.as_deref().map(str::to_owned),
+                    modifiers: self.modifiers,
+                };
+                if event.state == ElementState::Pressed && self.key(&press) {
                     self.request_redraw();
                 }
             }

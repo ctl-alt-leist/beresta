@@ -7,6 +7,7 @@ mod app;
 mod completing;
 mod find;
 mod gpu;
+mod menu;
 mod note;
 mod quick_open;
 mod search;
@@ -209,7 +210,7 @@ fn main() -> ExitCode {
         if let Some(path) = &request.snapshot {
             snapshot(&mut app, path)
         } else {
-            let event_loop = EventLoop::<app::Changed>::with_user_event()
+            let event_loop = EventLoop::<app::Wake>::with_user_event()
                 .build()
                 .map_err(|error| error.to_string())?;
             app.set_proxy(event_loop.create_proxy());
