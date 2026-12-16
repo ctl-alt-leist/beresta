@@ -58,6 +58,8 @@ pub struct Flow<'a> {
     footnotes: Vec<(String, Vec<Inline>)>,
     footnote_marks: Vec<String>,
     math_font: Option<FontId>,
+    /// The font of display integrals, when one is named and installed.
+    integral_font: Option<FontId>,
     /// The note being set, as the writer knows it, for issues found in it.
     origin: String,
     /// Problems found while setting, such as a figure whose image is missing.
@@ -74,6 +76,12 @@ impl<'a> Flow<'a> {
         document: &'a Document,
     ) -> Self {
         let math_font = book.resolve(&style.math.font);
+        // A missing integral font is no fault: the math font has its own.
+        let integral_font = style
+            .math
+            .integral_font
+            .as_ref()
+            .and_then(|choice| book.resolve(choice));
         let mut issues = Vec::new();
         if math_font.is_none() {
             issues.push(Issue::new(
@@ -95,6 +103,7 @@ impl<'a> Flow<'a> {
             footnotes: Vec::new(),
             footnote_marks: Vec::new(),
             math_font,
+            integral_font,
             origin: String::new(),
             issues,
         }
@@ -539,6 +548,7 @@ impl<'a> Flow<'a> {
         let set = if let Some(math_font) = self.math_font {
             let settings = MathSettings {
                 math_font,
+                integral_font: self.integral_font,
                 text_font: self.style.text.font.clone(),
                 size,
                 color: self.style.text.color,

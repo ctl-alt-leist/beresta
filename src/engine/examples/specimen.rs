@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 
-use pinax::document::layout::fonts::FontBook;
+use pinax::document::layout::fonts::{FontBook, FontId};
 use pinax::document::layout::pages::{Item, Page};
 use pinax::document::layout::style::{Align, FontChoice, RuleStyle};
 use pinax::document::layout::text::{Piece, Setter, TextLook};
@@ -73,17 +73,25 @@ fn text_items(
     (items, width)
 }
 
+/// The math font, and the integral font when it is installed, as the
+/// default profile names them.
+fn math_fonts(book: &mut FontBook) -> Result<(FontId, Option<FontId>), &'static str> {
+    let math_font = book
+        .resolve(&font("STIX Two Math", false))
+        .ok_or("STIX Two Math is not installed")?;
+    let integral_font = book.resolve(&font("STIXIntegralsD", false));
+
+    Ok((math_font, integral_font))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let source = PathBuf::from(arguments.first().ok_or("give a formulas file")?);
     let output = PathBuf::from(arguments.get(1).ok_or("give an output path")?);
     let size: f32 = arguments.get(2).map_or(Ok(24.0), |size| size.parse())?;
     let text = std::fs::read_to_string(&source)?;
-
     let mut book = FontBook::new();
-    let math_font = book
-        .resolve(&font("STIX Two Math", false))
-        .ok_or("STIX Two Math is not installed")?;
+    let (math_font, integral_font) = math_fonts(&mut book)?;
     let text_font = font("Times New Roman", false);
     let label_look = TextLook {
         font: font("Menlo", false),
@@ -112,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_or((line, true), |tex| (tex.trim(), false));
         let settings = MathSettings {
             math_font,
+            integral_font,
             text_font: text_font.clone(),
             size,
             color: BLACK,

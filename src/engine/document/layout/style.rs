@@ -171,6 +171,9 @@ pub struct CodeStyle {
 pub struct MathStyle {
     /// The math font, which must carry an OpenType MATH table.
     pub font: FontChoice,
+    /// The font of display integrals, when one is named; otherwise the
+    /// math font draws them.
+    pub integral_font: Option<FontChoice>,
     /// The gap a doubled row break makes, as written; empty sets it as written.
     pub row_gap: String,
     /// Inline math's size.
@@ -413,6 +416,8 @@ impl Reader<'_> {
             code: self.code_style(base),
             math: MathStyle {
                 font: self.font("math.math_font", 400, false),
+                integral_font: (!self.text("math.integral_font").is_empty())
+                    .then(|| self.font("math.integral_font", 400, false)),
                 row_gap: self.text("math.row_gap"),
                 inline_size: base * self.number("math.inline_scale", 1.0),
                 display_size: base * self.number("math.display_scale", 1.0),

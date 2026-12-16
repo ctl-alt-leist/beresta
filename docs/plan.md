@@ -132,7 +132,10 @@ checked early, and the math typesetter is built against the sample's equations a
 ## Open decisions
 
 - Which text faces ship with pinax. The math font is STIX Two Math by default, beside Times-like
-  text, falling back to New Computer Modern Math and Latin Modern Math.
+  text, falling back to New Computer Modern Math and Latin Modern Math. Display integrals come from
+  STIX Integrals D, installed with macOS, because STIX Two Math's are wide with a large loop on the
+  closed integral; a Times-matched math font such as TeX Gyre Termes Math would make that separate
+  font unnecessary, and it is not yet decided whether to ship one.
 - What becomes of the earlier compiler's other outputs: HTML, DOCX, slides, and audiobook variants.
 - The reading library (the catalog of papers that citations resolve against) and whether pinax
   organizes it, beyond reading it as a bibliography.

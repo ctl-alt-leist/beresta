@@ -53,6 +53,8 @@ pub enum Node {
         sub: Option<Box<Node>>,
         /// The superscript.
         sup: Option<Box<Node>>,
+        /// How many primes follow the base, as in `f''`.
+        primes: usize,
         /// Whether limits go above and below, when written.
         limits: Option<bool>,
     },
@@ -270,6 +272,7 @@ impl Parser {
                                 base: Box::new(node),
                                 sub: None,
                                 sup: None,
+                                primes: 0,
                                 limits: Some(limits),
                             });
                         } else {
@@ -284,31 +287,26 @@ impl Parser {
     }
 
     fn scripts(&mut self, base: Node) -> Node {
-        let (base, mut sub, mut sup, limits) = match base {
+        let (base, mut sub, mut sup, mut primes, limits) = match base {
             Node::Scripts {
                 base,
                 sub,
                 sup,
+                primes,
                 limits,
-            } => (base, sub, sup, limits),
-            other => (Box::new(other), None, None, None),
+            } => (base, sub, sup, primes, limits),
+            other => (Box::new(other), None, None, 0, None),
         };
-        let mut primes = String::new();
 
         loop {
             match self.peek() {
-                Some(Token::Prime) => {
+                Some(Token::Prime) if sup.is_none() => {
                     self.position += 1;
-                    primes.push('′');
+                    primes += 1;
                 }
-                Some(Token::Superscript) if sup.is_none() || !primes.is_empty() => {
+                Some(Token::Superscript) if sup.is_none() => {
                     self.position += 1;
-                    let script = self.argument();
-                    sup = Some(Box::new(if primes.is_empty() {
-                        script
-                    } else {
-                        Node::Group(vec![prime_atoms(&std::mem::take(&mut primes)), script])
-                    }));
+                    sup = Some(Box::new(self.argument()));
                 }
                 Some(Token::Subscript) if sub.is_none() => {
                     self.position += 1;
@@ -317,14 +315,12 @@ impl Parser {
                 _ => break,
             }
         }
-        if !primes.is_empty() {
-            sup = Some(Box::new(prime_atoms(&primes)));
-        }
 
         Node::Scripts {
             base,
             sub,
             sup,
+            primes,
             limits,
         }
     }
@@ -735,15 +731,6 @@ impl Parser {
     }
 }
 
-fn prime_atoms(primes: &str) -> Node {
-    Node::Group(
-        primes
-            .chars()
-            .map(|prime| Node::Atom(prime, Class::Ordinary))
-            .collect(),
-    )
-}
-
 /// `\braket{a | b}` as angle brackets grown to their contents, the bars in
 /// it grown with them; `\bra` and `\ket` have one bracket and one bar.
 fn braket(name: &str, nodes: Vec<Node>) -> Node {
@@ -851,8 +838,16 @@ mod tests {
     }
 
     #[test]
-    fn primes_are_superscripts() {
-        let nodes = parse("f'");
-        assert!(matches!(&nodes[..], [Node::Scripts { sup: Some(_), .. }]));
+    fn primes_are_counted_apart_from_the_superscript() {
+        let nodes = parse("f''^2_k");
+        assert!(matches!(
+            &nodes[..],
+            [Node::Scripts {
+                sub: Some(_),
+                sup: Some(_),
+                primes: 2,
+                ..
+            }]
+        ));
     }
 }

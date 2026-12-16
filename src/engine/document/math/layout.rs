@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use rustybuzz::ttf_parser::{Face, GlyphId, math};
+use rustybuzz::ttf_parser::{Face, GlyphId, OutlineBuilder, math};
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Glyph, GlyphRun, Item};
@@ -13,6 +13,10 @@ use crate::document::layout::text::{Setter, TextLook};
 use crate::document::layout::units::{Color, Length};
 use crate::document::math::parse::{Node, StyleChoice, TableKind};
 use crate::document::math::symbols::{Class, takes_limits};
+
+/// The space between a large operator's ink and a script beside it, in
+/// ems of the operator's size.
+const OPERATOR_SCRIPT_GAP: f32 = 0.08;
 
 /// The color an unreadable command is shown in.
 const ERROR_COLOR: Color = Color {
@@ -120,6 +124,132 @@ pub struct MathBox {
     pub italic: f32,
     /// What it draws.
     pub items: Vec<MathItem>,
+    /// Where a single glyph's strokes are, kept for a large operator so its
+    /// scripts can stand beside the stroke rather than beside the box.
+    ink: Option<Ink>,
+}
+
+/// The edges of a glyph's ink as straight segments, in points from its
+/// box's origin, y up.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Ink {
+    segments: Vec<((f32, f32), (f32, f32))>,
+}
+
+impl Ink {
+    /// How far right the ink reaches between the heights `low` and `high`,
+    /// or `None` when no stroke crosses that band.
+    fn right(&self, low: f32, high: f32) -> Option<f32> {
+        let inside = |y: f32| (low..=high).contains(&y);
+
+        self.segments
+            .iter()
+            .flat_map(|&((x1, y1), (x2, y2))| {
+                // A segment is straight, so its rightmost point within the
+                // band is an end, or where it crosses the band's edge.
+                let crossing = |y: f32| {
+                    let is_crossed =
+                        (y1.min(y2)..=y1.max(y2)).contains(&y) && (y2 - y1).abs() > f32::EPSILON;
+                    is_crossed.then(|| x1 + (x2 - x1) * (y - y1) / (y2 - y1))
+                };
+                [
+                    inside(y1).then_some(x1),
+                    inside(y2).then_some(x2),
+                    crossing(low),
+                    crossing(high),
+                ]
+            })
+            .flatten()
+            .reduce(f32::max)
+    }
+}
+
+/// Collects a glyph's outline as straight segments, curves cut into short
+/// chords, scaled to points and moved to where the glyph is set.
+struct InkPen {
+    segments: Vec<((f32, f32), (f32, f32))>,
+    start: (f32, f32),
+    last: (f32, f32),
+    scale: f32,
+    origin: (f32, f32),
+}
+
+impl InkPen {
+    /// Chords a curve is cut into: enough that the ink's edge is within a
+    /// small fraction of a stroke.
+    const CHORDS: u16 = 12;
+
+    fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.origin.0 + x * self.scale,
+            self.origin.1 + y * self.scale,
+        )
+    }
+
+    fn to(&mut self, point: (f32, f32)) {
+        self.segments.push((self.last, point));
+        self.last = point;
+    }
+
+    fn curve(&mut self, at: impl Fn(f32) -> (f32, f32)) {
+        for step in 1..=Self::CHORDS {
+            self.to(at(f32::from(step) / f32::from(Self::CHORDS)));
+        }
+    }
+}
+
+impl OutlineBuilder for InkPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.start = self.point(x, y);
+        self.last = self.start;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let point = self.point(x, y);
+        self.to(point);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (p0, p1, p2) = (self.last, self.point(x1, y1), self.point(x, y));
+        self.curve(|t| {
+            let u = 1.0 - t;
+            (
+                u * u * p0.0 + 2.0 * u * t * p1.0 + t * t * p2.0,
+                u * u * p0.1 + 2.0 * u * t * p1.1 + t * t * p2.1,
+            )
+        });
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let (p0, p1, p2, p3) = (
+            self.last,
+            self.point(x1, y1),
+            self.point(x2, y2),
+            self.point(x, y),
+        );
+        // The cubic's Bernstein weights at t.
+        self.curve(|t| {
+            let rest = 1.0 - t;
+            let weights = [
+                rest * rest * rest,
+                3.0 * rest * rest * t,
+                3.0 * rest * t * t,
+                t * t * t,
+            ];
+            let points = [p0, p1, p2, p3];
+            weights
+                .iter()
+                .zip(points)
+                .fold((0.0, 0.0), |(x, y), (weight, point)| {
+                    (x + weight * point.0, y + weight * point.1)
+                })
+        });
+    }
+
+    fn close(&mut self) {
+        let start = self.start;
+        self.to(start);
+    }
 }
 
 impl MathBox {
@@ -276,6 +406,9 @@ impl Mode {
 pub struct MathSettings {
     /// The math font.
     pub math_font: FontId,
+    /// The font of display integrals, when one is wanted slimmer than the
+    /// math font's own.
+    pub integral_font: Option<FontId>,
     /// The font of `\text`.
     pub text_font: FontChoice,
     /// The size of text-style math, in points.
@@ -490,6 +623,7 @@ impl Setting<'_, '_, '_> {
             descent,
             italic,
             items,
+            ink: None,
         }
     }
 
@@ -554,6 +688,7 @@ impl Setting<'_, '_, '_> {
                     y: 0.0,
                     run,
                 }],
+                ink: None,
             };
             set.append(item);
         }
@@ -825,8 +960,9 @@ impl Setting<'_, '_, '_> {
                 base,
                 sub,
                 sup,
+                primes,
                 limits,
-            } => self.scripts(base, sub.as_deref(), sup.as_deref(), *limits, mode),
+            } => self.scripts(base, sub.as_deref(), sup.as_deref(), *primes, *limits, mode),
             Node::Fraction {
                 numerator,
                 denominator,
@@ -902,14 +1038,98 @@ impl Setting<'_, '_, '_> {
     // ========================================================================
 
     fn large_operator(&mut self, character: char, mode: Mode) -> MathBox {
-        let glyph = if mode.is_display() {
+        let integral = mode
+            .is_display()
+            .then(|| self.display_integral(character, mode))
+            .flatten();
+        let glyph = if let Some(integral) = integral {
+            integral
+        } else if mode.is_display() {
             let minimum = self.points(self.font.constants.display_operator_min_height(), mode);
             self.stretched(character, minimum, false, mode)
         } else {
             self.character(character, mode)
         };
 
-        self.centered_on_axis_keeping_italic(glyph, mode)
+        let mut centered = self.centered_on_axis_keeping_italic(glyph, mode);
+        centered.ink = self.ink_of(&centered);
+
+        centered
+    }
+
+    /// The ink of a box that draws one glyph, from whichever font draws it.
+    fn ink_of(&self, set: &MathBox) -> Option<Ink> {
+        let mut runs = set.items.iter().filter_map(|item| match item {
+            MathItem::Run { x, y, run } => Some((*x, *y, run)),
+            _ => None,
+        });
+        let only = match (runs.next(), runs.next()) {
+            (Some(run), None) => Some(run),
+            _ => None,
+        };
+
+        only.filter(|(_, _, run)| run.glyphs.len() == 1)
+            .and_then(|(x, y, run)| {
+                let loaded = self.typesetter.book.get(run.font);
+                let face = Face::parse(&loaded.data, loaded.index).ok()?;
+                let mut pen = InkPen {
+                    segments: Vec::new(),
+                    start: (0.0, 0.0),
+                    last: (0.0, 0.0),
+                    scale: run.size / f32::from(face.units_per_em()),
+                    origin: (x, y),
+                };
+                face.outline_glyph(GlyphId(run.glyphs[0].id), &mut pen)
+                    .map(|_| Ink {
+                        segments: pen.segments,
+                    })
+            })
+    }
+
+    /// A display integral from the integral font, when the settings name
+    /// one that draws `character`. Such a font has no math table, so the
+    /// box is its ink with even side bearings, and no italic correction:
+    /// its scripts are placed by the ink.
+    fn display_integral(&self, character: char, mode: Mode) -> Option<MathBox> {
+        let font = self
+            .typesetter
+            .settings
+            .integral_font
+            .filter(|_| is_integral(character))?;
+        let loaded = self.typesetter.book.get(font);
+        let face = Face::parse(&loaded.data, loaded.index).ok()?;
+        let id = face.glyph_index(character)?;
+        let bounds = face.glyph_bounding_box(id)?;
+        let size = self.size(mode);
+        let scale = size / f32::from(face.units_per_em());
+        let bearing = f32::from(bounds.x_min).max(0.0);
+        let width = (f32::from(bounds.x_max) + bearing) * scale;
+        let run = GlyphRun {
+            font,
+            size,
+            color: self.typesetter.settings.color,
+            text: character.to_string(),
+            glyphs: vec![Glyph {
+                id: id.0,
+                advance: width / size,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                text_range: 0..character.len_utf8(),
+            }],
+        };
+
+        Some(MathBox {
+            width,
+            ascent: f32::from(bounds.y_max) * scale,
+            descent: -f32::from(bounds.y_min) * scale,
+            italic: 0.0,
+            items: vec![MathItem::Run {
+                x: 0.0,
+                y: 0.0,
+                run,
+            }],
+            ink: None,
+        })
     }
 
     fn centered_on_axis_keeping_italic(&self, glyph: MathBox, mode: Mode) -> MathBox {
@@ -925,10 +1145,20 @@ impl Setting<'_, '_, '_> {
         base: &Node,
         sub: Option<&Node>,
         sup: Option<&Node>,
+        primes: usize,
         limits: Option<bool>,
         mode: Mode,
     ) -> MathBox {
         let base_box = self.node(base, mode);
+        // A math font draws its primes raised and small already, so they are
+        // set at the base's own size: shrunk and lifted again as a
+        // superscript, they would float above the letter.
+        let prime_box = (primes > 0).then(|| {
+            let atoms: Vec<Node> = prime_characters(primes)
+                .map(|prime| Node::Atom(prime, Class::Ordinary))
+                .collect();
+            self.list(&atoms, mode)
+        });
         let is_operator = matches!(class_of_node(base), Class::Operator);
         let default_limits = match base {
             Node::Atom(character, Class::Operator) => takes_limits(*character) && mode.is_display(),
@@ -939,13 +1169,19 @@ impl Setting<'_, '_, '_> {
         let superscript = sup.map(|node| self.node(node, mode.superscript()));
         let subscript = sub.map(|node| self.node(node, mode.subscript()));
 
-        if limits.unwrap_or(default_limits) && (is_operator || matches!(base, Node::Stack { .. })) {
+        let takes_limits = limits.unwrap_or(default_limits)
+            && (is_operator || matches!(base, Node::Stack { .. }))
+            && prime_box.is_none();
+        if takes_limits {
             self.limits(base_box, subscript, superscript, mode)
         } else {
             self.attach(
                 base_box,
-                subscript,
-                superscript,
+                Scripts {
+                    sub: subscript,
+                    sup: superscript,
+                    primes: prime_box,
+                },
                 // An operator is a box to TeX, enlarged or named, so its
                 // scripts follow its top and bottom, not a letter's shifts.
                 is_single_glyph(base) && !is_operator,
@@ -958,12 +1194,14 @@ impl Setting<'_, '_, '_> {
     fn attach(
         &mut self,
         base: MathBox,
-        sub: Option<MathBox>,
-        sup: Option<MathBox>,
+        scripts: Scripts,
         is_glyph: bool,
         is_operator: bool,
         mode: Mode,
     ) -> MathBox {
+        let Scripts { sub, sup, primes } = scripts;
+        let mut base = base;
+        let ink = base.ink.take();
         let constants = self.font.constants;
         let script_mode = mode.superscript();
         let italic = base.italic;
@@ -1015,13 +1253,42 @@ impl Setting<'_, '_, '_> {
         }
         let space_after = self.constant(constants.space_after_script(), mode);
         let mut width = base_width;
+        // Beside an operator's stroke, a script stands clear of the ink at
+        // the heights it spans: a slanted integral's superscript clears its
+        // top hook, and its subscript tucks in by the tail.
+        let clearance = OPERATOR_SCRIPT_GAP * self.size(mode);
+        let beside_ink = |low: f32, high: f32| {
+            ink.as_ref()
+                .filter(|_| is_operator)
+                .and_then(|ink| ink.right(low, high))
+                .map(|right| right + clearance)
+        };
+        let mut sup_x = match (&sup, up) {
+            (Some(sup), Some(up)) => beside_ink(up - sup.descent, up + sup.ascent),
+            _ => None,
+        }
+        .unwrap_or(base_width + if is_operator { 0.0 } else { italic });
+        if let Some(primes) = primes {
+            // On a letter the primes stand on its baseline, as the font
+            // draws them; on a taller box they ride up to its top.
+            let rise = if is_glyph {
+                0.0
+            } else {
+                (base_ascent - primes.ascent).max(0.0)
+            };
+            let x = sup_x;
+            sup_x += primes.width;
+            width = width.max(sup_x);
+            set.place(primes, x, rise);
+        }
         if let (Some(sup), Some(up)) = (sup, up) {
-            let x = base_width + if is_operator { 0.0 } else { italic };
+            let x = sup_x;
             width = width.max(x + sup.width);
             set.place(sup, x, up);
         }
         if let (Some(sub), Some(down)) = (sub, down) {
-            let x = base_width - if is_operator { italic } else { 0.0 };
+            let x = beside_ink(-down - sub.descent, -down + sub.ascent)
+                .unwrap_or(base_width - if is_operator { italic } else { 0.0 });
             width = width.max(x + sub.width);
             set.place(sub, x, -down);
         }
@@ -1497,6 +1764,30 @@ impl Setting<'_, '_, '_> {
     }
 }
 
+/// Whether `character` is one of the integral signs, single to triple,
+/// closed, and oriented.
+fn is_integral(character: char) -> bool {
+    ('∫'..='∳').contains(&character)
+}
+
+/// What attaches to a base beside it: the scripts, set small, and the
+/// primes, set at the base's size.
+struct Scripts {
+    sub: Option<MathBox>,
+    sup: Option<MathBox>,
+    primes: Option<MathBox>,
+}
+
+/// The characters that draw `count` primes: the font's double, triple, and
+/// quadruple primes, which are spaced as one sign, rather than single
+/// primes side by side.
+fn prime_characters(count: usize) -> impl Iterator<Item = char> {
+    const MULTIPLES: [char; 4] = ['′', '″', '‴', '⁗'];
+    let (fours, rest) = (count / 4, count % 4);
+
+    std::iter::repeat_n('⁗', fours).chain((rest > 0).then(|| MULTIPLES[rest - 1]))
+}
+
 /// The class a node spaces as.
 fn class_of_node(node: &Node) -> Class {
     match node {
@@ -1586,16 +1877,28 @@ mod tests {
 
     /// `test` run on a setting in STIX Two Math, the default math font, at 10 points.
     fn with_setting<T>(test: impl FnOnce(&mut Setting) -> T) -> T {
+        with_fonts(None, test)
+    }
+
+    /// A setting in STIX Two Math, with display integrals from the named
+    /// font when there is one.
+    fn with_fonts<T>(integrals: Option<&str>, test: impl FnOnce(&mut Setting) -> T) -> T {
         let mut book = FontBook::new();
+        let choice = |family: &str| FontChoice {
+            families: vec![family.to_owned()],
+            weight: 400,
+            italic: false,
+        };
         let math_font = book
-            .resolve(&FontChoice {
-                families: vec!["STIX Two Math".to_owned()],
-                weight: 400,
-                italic: false,
-            })
+            .resolve(&choice("STIX Two Math"))
             .expect("STIX Two Math, the default math font, is installed");
+        let integral_font = integrals.map(|family| {
+            book.resolve(&choice(family))
+                .expect("the integral font is installed")
+        });
         let settings = MathSettings {
             math_font,
+            integral_font,
             text_font: FontChoice {
                 families: vec!["serif".to_owned()],
                 weight: 400,
@@ -1661,6 +1964,97 @@ mod tests {
                 "superscript at {y} on height {}",
                 operator.ascent
             );
+        });
+    }
+
+    #[test]
+    fn ink_reaches_as_far_right_as_its_strokes_in_a_band() {
+        // A slanted stroke from (0, 0) up to (4, 8), and back down at x = 0.
+        let ink = Ink {
+            segments: vec![
+                ((0.0, 0.0), (4.0, 8.0)),
+                ((4.0, 8.0), (0.0, 8.0)),
+                ((0.0, 8.0), (0.0, 0.0)),
+            ],
+        };
+
+        assert_eq!(ink.right(0.0, 2.0), Some(1.0));
+        assert_eq!(ink.right(3.0, 5.0), Some(2.5));
+        assert_eq!(ink.right(9.0, 10.0), None);
+    }
+
+    #[test]
+    fn a_display_integrals_subscript_tucks_in_beside_its_stroke() {
+        // The math font's integral carries an italic correction; the
+        // integral font's has none, so only its ink can say where the
+        // stroke ends.
+        for integrals in [None, Some("STIXIntegralsD")] {
+            with_fonts(integrals, |setting| {
+                let integral = setting.large_operator('∮', Mode::DISPLAY);
+                let ink = integral.ink.expect("a large operator keeps its ink");
+                let attached = setting.list(&parse("\\oint_C"), Mode::DISPLAY);
+                let (x, y) = origin_of(&attached, '𝐶');
+                let script_height = 0.5 * setting.size(Mode::DISPLAY.subscript());
+                let stroke = ink
+                    .right(y, y + script_height)
+                    .expect("the stroke reaches the subscript's height");
+
+                // Clear of the stroke, yet beside it rather than out past the box.
+                assert!(
+                    x > stroke,
+                    "{integrals:?}: subscript at {x}, stroke to {stroke}"
+                );
+                assert!(
+                    x - stroke < 0.2 * setting.size(Mode::DISPLAY),
+                    "{integrals:?}: subscript at {x}, stroke to {stroke}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn a_named_integral_font_draws_display_integrals() {
+        with_fonts(Some("STIXIntegralsD"), |setting| {
+            let integral = setting.large_operator('∮', Mode::DISPLAY);
+            let font = integral.items.iter().find_map(|item| match item {
+                MathItem::Run { run, .. } => Some(run.font),
+                _ => None,
+            });
+
+            assert_eq!(font, setting.typesetter.settings.integral_font);
+            // Centered on the axis like any large operator.
+            let middle = 0.5 * (integral.ascent - integral.descent);
+            assert!((middle - setting.axis(Mode::DISPLAY)).abs() < 0.01);
+        });
+    }
+
+    #[test]
+    fn a_prime_stands_on_its_letters_baseline_at_its_size() {
+        with_setting(|setting| {
+            let set = setting.list(&parse("f'^2"), Mode::TEXT);
+            let run_of = |character: char| {
+                set.items
+                    .iter()
+                    .find_map(|item| match item {
+                        MathItem::Run { y, run, .. } if run.text == character.to_string() => {
+                            Some((*y, run.size))
+                        }
+                        _ => None,
+                    })
+                    .expect("the character was set")
+            };
+            let (letter_y, letter_size) = run_of('𝑓');
+            let (prime_y, prime_size) = run_of('′');
+            let (power_x, _) = origin_of(&set, '2');
+            let (prime_x, _) = origin_of(&set, '′');
+
+            // The font draws the prime raised; raising it again floats it.
+            assert!((prime_y - letter_y).abs() < 0.01, "prime at {prime_y}");
+            assert!(
+                (prime_size - letter_size).abs() < 0.01,
+                "prime size {prime_size}"
+            );
+            assert!(power_x > prime_x, "the power follows the prime");
         });
     }
 

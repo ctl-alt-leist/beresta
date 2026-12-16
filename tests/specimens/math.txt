@@ -5,6 +5,7 @@
 inline:\oint_C ds \, k_g + \int_0^1 f + \sum_{n=0}^\infty a_n
 # Scripts on letters, primes, and both scripts at once.
 x^2 + y_k^2 = A_m^{\mu\nu} + f'(x) + e^{iqχ} + T^{ab}{}_c
+f'(x) + g''(t) + y'^2 + φ'_k + \left(\frac{a}{b}\right)' + A'''
 inline:x^2 + y_k^2 = e^{iqχ} \, ψ + R_{\mu\nu}
 # Fractions and radicals.
 \frac{\mathrm{d}\mathbf{v}}{\mathrm{d}s} = -\left(\mathbf{v} \cdot \frac{\mathrm{d}\mathbf{n}}{\mathrm{d}s}\right) \mathbf{n}

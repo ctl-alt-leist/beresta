@@ -30,6 +30,7 @@ serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"
 sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
 mono = ["Menlo", "Consolas", "Monaco", "Courier New", "monospace"]
 math = ["STIX Two Math", "New Computer Modern Math", "Latin Modern Math"]  # OpenType math fonts, with a MATH table
+integrals = ["STIXIntegralsD"]      # display integrals, slimmer than STIX Two Math's own
 
 [typography.headings]
 heading_font = "sans"               # stack for headings
@@ -77,6 +78,7 @@ block_line_height = 1.5
 
 [math]
 math_font = "math"                  # stack for math, from [typography.fonts]; it must be an OpenType math font
+integral_font = "integrals"         # stack for display integrals; "" or none installed uses the math font's
 inline_scale = 1.0                  # inline math size relative to the text
 display_scale = 1.0                 # display math size relative to the text
 display_align = "center"            # "center" or "left" (space around is layout.spacing.equation_spacing)

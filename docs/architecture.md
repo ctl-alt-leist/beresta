@@ -100,7 +100,11 @@ files ──► project ──► format ──► model ──► resolution �
   `parse` reads TeX into a tree of atoms, scripts, fractions, radicals, delimited groups, accents,
   and environments; `symbols` names the commands, the classes TeX spaces by, and the math
   alphabets; `layout` sets the tree as a box, every distance read from the font's MATH table, with
-  delimiters and large operators grown from the font's variants and assemblies; `passes` rewrites a
+  delimiters and large operators grown from the font's variants and assemblies. A large operator
+  keeps its glyph's outline, and its scripts stand just clear of the strokes at the heights they
+  span, so a slanted integral's subscript tucks in by its tail. Display integrals may come from a
+  separate integral font (STIX Integrals D by default, slimmer than STIX Two Math's own), which has
+  no MATH table and so relies on that outline for its scripts. `passes` rewrites a
   display's TeX before it is read, as the profile's row gap does. To see where things go, the
   specimen sheet sets the formulas of `tests/specimens/math.txt` large, with every atom's box, every
   glyph's ink, the baselines, and the math axis drawn over them, beside the same formulas clean
