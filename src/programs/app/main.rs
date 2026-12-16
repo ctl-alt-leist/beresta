@@ -89,6 +89,8 @@ struct Request {
     find: Option<String>,
     /// What to search the vault for first, with the search open.
     search: Option<String>,
+    /// Whether the note's pages are shown first, in place of the note.
+    is_paged: bool,
 }
 
 impl Request {
@@ -99,6 +101,8 @@ impl Request {
                 request.snapshot = arguments.next().map(PathBuf::from);
             } else if argument == "--pages" {
                 request.pages = arguments.next().map(PathBuf::from);
+            } else if argument == "--paged" {
+                request.is_paged = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -184,6 +188,9 @@ fn main() -> ExitCode {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
             }
+            if request.is_paged {
+                workspace.show_pages();
+            }
             if let Some(query) = &request.find {
                 workspace.show_find();
                 workspace.edit_find(&FieldChange::Type(query.clone()));
@@ -244,6 +251,7 @@ mod tests {
                 cursor: Some(12),
                 find: Some("gauge field".to_owned()),
                 search: None,
+                is_paged: false,
             }
         );
         let request = Request::parse(["--pages", "Book"].iter().map(std::ffi::OsString::from));

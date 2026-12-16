@@ -48,6 +48,7 @@ the app remembers somewhere else, for a second copy beside the installed one.
 | ⌘\ | Show or hide the sidebar (or ☰ in the title bar) |
 | ⌘F | Find in the note; Enter or ⌘G for the next match, ⇧Enter or ⌘⇧G for the one before, Escape to close |
 | ⌘⇧F | Search every note in the vault, in the sidebar; the arrows and Enter open a hit |
+| ⌘⇧P | Show the note's pages as they print, or the note again (or *view* in the status bar) |
 | ⌘= / ⌘- / ⌘0 | Zoom in, out, back to the note's own size |
 | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C | Bold, italic, strikethrough, code; again inside one removes it |
 | ⌘E / ⌘⇧E | Inline math / display equation |

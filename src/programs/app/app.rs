@@ -258,11 +258,30 @@ impl App {
                 }
             }
             Mode::Workspace(workspace) => {
-                let (left, _, width, _) = workspace.desk();
-                let ground = ui::fill((left, 0.0), (width, workspace.size.1), PAPER);
+                let (left, top, width, _) = workspace.desk();
+                let color = if workspace.paged.is_some() {
+                    view::DESK
+                } else {
+                    PAPER
+                };
+                let ground = ui::fill((left, 0.0), (width, workspace.size.1), color);
                 self.painter
                     .draw_item(&mut self.scene, &ground, &workspace.ui.book, window);
-                if let Some(pane) = &workspace.note {
+                if let Some(paged) = &workspace.paged {
+                    let desk = window * Affine::translate((f64::from(left), f64::from(top)));
+                    for n in paged.view.visible() {
+                        let origin = paged.view.page_origin(n);
+                        let transform =
+                            desk * Affine::translate(origin) * Affine::scale(paged.view.zoom);
+                        self.painter.draw_page(
+                            &mut self.scene,
+                            &paged.view.pages[n],
+                            paged.page_size,
+                            &paged.book,
+                            transform,
+                        );
+                    }
+                } else if let Some(pane) = &workspace.note {
                     let marks = workspace.find_marks();
                     let (x, y) = workspace.column_origin();
                     let column = window
@@ -366,6 +385,9 @@ impl App {
                         workspace.show_find();
                     }
                     true
+                } else if letter == "p" && modifiers.shift_key() {
+                    workspace.toggle_pages();
+                    true
                 } else if letter == "g" && workspace.find.is_some() {
                     workspace.step_find(!modifiers.shift_key());
                     true
@@ -391,6 +413,8 @@ impl App {
                     self.remembered.zoom_step = Some(workspace.zoom_step);
                     self.remember();
                     true
+                } else if let Some(paged) = workspace.paged.as_mut() {
+                    page_key(&mut paged.view, &event.logical_key, modifiers)
                 } else {
                     let height = workspace.visible_height();
                     let clipboard = &mut self.clipboard;

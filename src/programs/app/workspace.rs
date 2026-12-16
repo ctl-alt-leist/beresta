@@ -18,6 +18,8 @@ use crate::sidebar::Sidebar;
 use crate::sidebar::{HEADER, WIDTH};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
+use crate::view::PageView;
+use pinax::document::layout::fonts::FontBook;
 use pinax::document::render::screen::PAPER;
 
 /// The title bar's height.
@@ -94,6 +96,19 @@ impl FieldChange {
     }
 }
 
+/// The width the status bar gives the view's switch.
+const VIEW_SLOT: f32 = 84.0;
+
+/// The open note's pages, as they print, shown in place of the note.
+pub struct Paged {
+    /// The fonts the pages use.
+    pub book: FontBook,
+    /// Every page's size, in points.
+    pub page_size: (f32, f32),
+    /// The pages, and where the desk looks at them.
+    pub view: PageView,
+}
+
 /// A button of the chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -101,6 +116,8 @@ pub enum Control {
     Vault,
     /// The title bar's button, which shows or hides the sidebar.
     Sidebar,
+    /// The status bar's switch between the note and its pages.
+    View,
 }
 
 /// Where a press began, so a drag goes on where it started.
@@ -147,6 +164,8 @@ pub struct Workspace {
     pub search: Option<SearchPanel>,
     /// What has the keyboard.
     pub focus: Focus,
+    /// The note's pages, while they are shown in place of the note.
+    pub paged: Option<Paged>,
 }
 
 impl Workspace {
@@ -168,6 +187,7 @@ impl Workspace {
             find: None,
             search: None,
             focus: Focus::Note,
+            paged: None,
         }
     }
 
@@ -189,11 +209,15 @@ impl Workspace {
 
     fn open_note(&mut self, path: &Path) {
         self.save();
+        let was_paged = self.paged.take().is_some();
         let opened = NotePane::open(path.to_owned());
         match opened {
             Ok(pane) => {
                 self.note = Some(pane);
                 self.fit_note();
+                if was_paged {
+                    self.show_pages();
+                }
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
             }
@@ -245,6 +269,13 @@ impl Workspace {
     pub fn zoom_to(&mut self, step: usize) {
         self.zoom_step = step.min(ZOOM_STEPS.len() - 1);
         self.fit_note();
+        let zoom = f64::from(self.zoom());
+        if let Some(paged) = self.paged.as_mut() {
+            let view = &mut paged.view;
+            let middle = view.scroll + 0.5 * view.window.1 / view.zoom;
+            view.zoom = zoom;
+            view.scroll = (middle - 0.5 * view.window.1 / zoom).clamp(0.0, view.max_scroll());
+        }
     }
 
     /// The desk's height in the note's points.
@@ -315,14 +346,59 @@ impl Workspace {
 
     /// The button at `point`, if any.
     #[must_use]
-    pub fn control_at(&self, point: (f32, f32)) -> Option<Control> {
-        let on_vault = !self.sidebar.is_hidden && Sidebar::vault_button().contains(point);
+    pub fn control_at(&self, (x, y): (f32, f32)) -> Option<Control> {
+        let on_vault = !self.sidebar.is_hidden && Sidebar::vault_button().contains((x, y));
+        let view_left = self.sidebar.width() + 12.0;
+        let on_view = self.note.is_some()
+            && y >= self.size.1 - STATUS
+            && x >= view_left
+            && x < view_left + VIEW_SLOT;
         if on_vault {
             Some(Control::Vault)
-        } else if self.sidebar_button().contains(point) {
+        } else if self.sidebar_button().contains((x, y)) {
             Some(Control::Sidebar)
+        } else if on_view {
+            Some(Control::View)
         } else {
             None
+        }
+    }
+
+    /// Shows the open note's pages in place of the note, or the note again.
+    pub fn toggle_pages(&mut self) {
+        if self.paged.take().is_none() {
+            self.show_pages();
+        }
+    }
+
+    /// Lays out the open note's pages as they print, saving it first, and
+    /// shows them; a note that cannot be laid out leaves a message.
+    pub fn show_pages(&mut self) {
+        self.save();
+        let laid_out = self
+            .note_path()
+            .map(|path| pinax::build::lay_out(&path, None));
+        let (_, _, width, height) = self.desk();
+        match laid_out {
+            Some(Ok(laid_out)) => {
+                let size = laid_out.style.page.size;
+                let page_size = (f64::from(size.0), f64::from(size.1));
+                let mut view = PageView::new(
+                    laid_out.pages,
+                    page_size,
+                    (f64::from(width), f64::from(height)),
+                );
+                view.zoom = f64::from(self.zoom());
+                self.paged = Some(Paged {
+                    book: laid_out.book,
+                    page_size: size,
+                    view,
+                });
+            }
+            Some(Err(error)) => {
+                self.message = Some(format!("The pages cannot be laid out: {error}"));
+            }
+            None => {}
         }
     }
 
@@ -395,6 +471,10 @@ impl Workspace {
                 self.toggle_sidebar();
                 true
             }
+            Target::Control(Control::View) => {
+                self.toggle_pages();
+                true
+            }
             Target::FindBar => {
                 self.focus = Focus::Find;
                 true
@@ -416,13 +496,14 @@ impl Workspace {
             }
             Target::Note => {
                 self.focus = Focus::Note;
-                self.note.as_mut().is_some_and(|pane| {
-                    pane.click(column.0, column.1, extend);
-                    // While the button is held the preview stays as it
-                    // was, so nothing moves under the pointer.
-                    pane.editor.set_pointer_down(true);
-                    true
-                })
+                self.paged.is_none()
+                    && self.note.as_mut().is_some_and(|pane| {
+                        pane.click(column.0, column.1, extend);
+                        // While the button is held the preview stays as it
+                        // was, so nothing moves under the pointer.
+                        pane.editor.set_pointer_down(true);
+                        true
+                    })
             }
             Target::Nothing => false,
         }
@@ -589,11 +670,11 @@ impl Workspace {
                 Some(panel) => panel.scroll_by(amount, self.size.1),
                 None => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
             },
-            Region::Desk | Region::Title => {
-                if let Some(pane) = self.note.as_mut() {
-                    pane.scroll_by(f64::from(amount / zoom), height);
-                }
-            }
+            Region::Desk | Region::Title => match (self.paged.as_mut(), self.note.as_mut()) {
+                (Some(paged), _) => paged.view.scroll_by(f64::from(amount) / paged.view.zoom),
+                (None, Some(pane)) => pane.scroll_by(f64::from(amount / zoom), height),
+                (None, None) => {}
+            },
             Region::Status => {}
         }
     }
@@ -602,12 +683,22 @@ impl Workspace {
     pub fn resize(&mut self, size: (f32, f32)) {
         self.size = size;
         self.fit_note();
+        self.fit_pages();
+    }
+
+    /// Gives the pages the desk's size.
+    fn fit_pages(&mut self) {
+        let (_, _, width, height) = self.desk();
+        if let Some(paged) = self.paged.as_mut() {
+            paged.view.resize((f64::from(width), f64::from(height)));
+        }
     }
 
     /// Shows or hides the sidebar.
     pub fn toggle_sidebar(&mut self) {
         self.sidebar.is_hidden = !self.sidebar.is_hidden;
         self.fit_note();
+        self.fit_pages();
     }
 
     /// Takes in files changed on disk: the tree is read again when a file
@@ -638,8 +729,17 @@ impl Workspace {
         if profile_changed {
             self.fit_note();
         }
+        let pages_changed = self.paged.is_some()
+            && (profile_changed || self.note_path().is_some_and(|path| paths.contains(&path)));
+        if pages_changed {
+            let scroll = self.paged.as_ref().map_or(0.0, |paged| paged.view.scroll);
+            self.show_pages();
+            if let Some(paged) = self.paged.as_mut() {
+                paged.view.scroll = scroll.clamp(0.0, paged.view.max_scroll());
+            }
+        }
 
-        tree_changed || note_changed
+        tree_changed || note_changed || pages_changed
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -748,12 +848,30 @@ impl Workspace {
             items.extend(self.ui.label(text, look, (x, baseline), text_width + 1.0));
             x -= 16.0;
         }
+        let switch = self.note.as_ref().map(|_| {
+            if self.paged.is_some() {
+                "view: pages"
+            } else {
+                "view: scroll"
+            }
+        });
+        if let Some(switch) = switch {
+            let switch_look = if self.hovered == Some(Control::View) {
+                look.in_color(ui::TEXT)
+            } else {
+                look
+            };
+            items.extend(
+                self.ui
+                    .label(switch, switch_look, (left + 12.0, baseline), VIEW_SLOT),
+            );
+        }
         let profile = self
             .note
             .as_ref()
             .map(|pane| format!("profile: {}", pane.profile));
         let left_texts: Vec<String> = profile.into_iter().chain(self.message.clone()).collect();
-        let mut from = left + 12.0;
+        let mut from = left + 12.0 + switch.map_or(0.0, |_| VIEW_SLOT);
         for text in &left_texts {
             let room = (x - from).max(0.0);
             let text_width = self.ui.width(text, look).min(room);
@@ -1089,5 +1207,23 @@ mod tests {
         assert_eq!(workspace.focus, Focus::Search);
         workspace.close_search();
         assert!(workspace.search.is_none());
+    }
+
+    #[test]
+    fn the_view_switch_shows_the_notes_pages_and_the_note_again() {
+        let (root, mut workspace) = workspace(&[".pinax/book.toml", "One.md", "Two.md"]);
+        std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
+        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("written");
+        workspace.open(&root.path().join("One.md"));
+        let left = workspace.sidebar.width() + 14.0;
+        let status = 800.0 - 0.5 * STATUS;
+        assert_eq!(workspace.control_at((left, status)), Some(Control::View));
+        workspace.press((left, status), false);
+        let pages = workspace.paged.as_ref().map(|paged| paged.view.pages.len());
+        assert_eq!(pages, Some(1), "{:?}", workspace.message);
+        workspace.open(&root.path().join("Two.md"));
+        assert!(workspace.paged.is_some(), "another note opens in pages too");
+        workspace.toggle_pages();
+        assert!(workspace.paged.is_none());
     }
 }
