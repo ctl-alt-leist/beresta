@@ -104,7 +104,8 @@ on its road:
   space, and margin protrusion.
 - A math face that matches the text: Computer Modern with Computer Modern math at the text size, or a
   Times-like text with STIX Two Math, for the Physical Review look.
-- Footnotes at the foot of the page, and floats placed at the top or bottom of a column.
+- Footnotes at the foot of the page, which pinax now sets, and floats placed by the section rule in
+  [document-model.md](document-model.md).
 - Display spacing that stretches to balance a page.
 - A title block with authors and affiliations, an abstract, and two columns, which need small additions
   to `+document.toml` agreed with the writer.

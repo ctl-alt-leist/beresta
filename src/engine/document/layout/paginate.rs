@@ -22,12 +22,17 @@
 //! 5. where it was written, leaving the rest of the column empty and
 //!    opening the next with the figure.
 //!
+//! A line that cites a footnote carries it, and the footnote is set at the
+//! foot of the column the line is set in, under a short rule; the text
+//! above stops short of the footnotes its column holds.
+//!
 //! Figures waiting keep the order they were written in. A hard break, a
 //! title page, and the end of the document end every section.
 
 use std::collections::VecDeque;
 
 use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::style::RuleStyle;
 
 /// The smallest unit a page break may not split.
 pub enum Slice {
@@ -41,6 +46,8 @@ pub enum Slice {
         items: Vec<Item>,
         /// Whether it stays in the column of the slice after it.
         keep_with_next: bool,
+        /// The footnotes it cites, set at the foot of its column.
+        footnotes: Vec<Footnote>,
     },
     /// A figure and its caption, which may be set elsewhere in its section
     /// rather than leave a gap where it was written.
@@ -66,6 +73,31 @@ pub enum Slice {
     PageBreak,
 }
 
+/// A footnote, set at a column's width.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Footnote {
+    /// Its height.
+    pub height: f32,
+    /// What it draws, placed from its top.
+    pub items: Vec<Item>,
+}
+
+/// How footnotes sit at the foot of a column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootnoteRule {
+    /// The space between the text and the first footnote; the rule is
+    /// drawn in its middle.
+    pub gap: f32,
+    /// The space between footnotes.
+    pub spacing: f32,
+    /// The left edge of the first column, where the rule starts.
+    pub left: f32,
+    /// The rule's length.
+    pub length: f32,
+    /// The rule.
+    pub rule: RuleStyle,
+}
+
 /// Where text goes on a page: its columns, and the heights between which
 /// they are filled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +111,8 @@ pub struct Area {
     /// From one column's left edge to the next's: a column's width and the
     /// gap between columns.
     pub column_step: f32,
+    /// How footnotes are set off from the text.
+    pub footnotes: FootnoteRule,
 }
 
 /// The pages `slices` fill within `area`, each with whether it takes a page
@@ -191,6 +225,7 @@ impl Pager {
                 space_before,
                 height,
                 keep_with_next,
+                ref footnotes,
                 ..
             } => {
                 let run = if keep_with_next && height + kept <= self.area.bottom - self.area.top {
@@ -198,9 +233,13 @@ impl Pager {
                 } else {
                     0.0
                 };
+                let notes: f32 = footnotes.iter().map(|note| note.height).sum();
+                let notes_count = footnotes.len();
                 // Floats that open a column may leave too little room, so
                 // turn columns until the slice fits or stands alone.
-                while !self.is_empty() && !self.fits(space_before, height + run) {
+                while !self.is_empty()
+                    && !self.fits_with(space_before, height + run, notes, notes_count)
+                {
                     self.next_column();
                 }
                 self.place(slice, kept);
@@ -243,7 +282,38 @@ impl Pager {
     }
 
     fn fits(&self, space: f32, height: f32) -> bool {
-        self.y + self.space_above(space) + height <= self.area.bottom
+        self.fits_with(space, height, 0.0, 0)
+    }
+
+    /// Whether a slice fits with `count` more footnotes, `notes` high, at
+    /// the foot of the column.
+    fn fits_with(&self, space: f32, height: f32, notes: f32, count: usize) -> bool {
+        self.y + self.space_above(space) + height <= self.bottom_with(notes, count)
+    }
+
+    /// The footnotes the open column holds.
+    fn column_notes(&self) -> impl Iterator<Item = &Footnote> {
+        self.placed.iter().flat_map(|placed| match &placed.slice {
+            Slice::Content { footnotes, .. } => footnotes.as_slice(),
+            _ => &[],
+        })
+    }
+
+    /// Where the text must end, with `count` more footnotes `notes` high
+    /// beside those the column holds.
+    fn bottom_with(&self, notes: f32, count: usize) -> f32 {
+        let rule = self.area.footnotes;
+        let held: f32 = self.column_notes().map(|note| note.height).sum();
+        let total = count + self.column_notes().count();
+        #[allow(clippy::cast_precision_loss, reason = "a column has few footnotes")]
+        let between = total.saturating_sub(1) as f32 * rule.spacing;
+        let area = if total == 0 {
+            0.0
+        } else {
+            rule.gap + held + notes + between
+        };
+
+        self.area.bottom - area
     }
 
     /// Adds a content slice or float to the open column.
@@ -319,7 +389,7 @@ impl Pager {
         let top = self.height_to(at);
         let space = if at == 0 { 0.0 } else { figure.space };
 
-        (top + space + figure.height <= self.area.bottom).then_some(at)
+        (top + space + figure.height <= self.bottom_with(0.0, 0)).then_some(at)
     }
 
     /// The place in the open column after the last figure in it.
@@ -408,6 +478,7 @@ impl Pager {
     fn close_column(&mut self) {
         #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
         let x = self.column as f32 * self.area.column_step;
+        self.draw_footnotes(x);
         let mut y = self.area.top;
         let mut gap = 0.0;
         let mut is_empty = true;
@@ -437,6 +508,36 @@ impl Pager {
         }
         self.y = self.area.top;
         self.gap = 0.0;
+    }
+
+    /// Draws the open column's footnotes at its foot, `x` from the first
+    /// column, under their rule.
+    fn draw_footnotes(&mut self, x: f32) {
+        let rule = self.area.footnotes;
+        let top = self.bottom_with(0.0, 0);
+        let mut items = Vec::new();
+        if top < self.area.bottom {
+            let y = top + 0.5 * rule.gap;
+            items.push(Item::Rule {
+                from: (rule.left, y),
+                to: (rule.left + rule.length, y),
+                style: rule.rule,
+            });
+        }
+        let mut y = top + rule.gap;
+        for note in self.column_notes() {
+            let note_top = y;
+            items.extend(
+                note.items
+                    .iter()
+                    .cloned()
+                    .map(|item| item.moved(0.0, note_top)),
+            );
+            y += note.height + rule.spacing;
+        }
+        self.current
+            .items
+            .extend(items.into_iter().map(|item| item.moved(x, 0.0)));
     }
 
     /// Ends the current page, if anything is on it.
@@ -531,6 +632,7 @@ mod tests {
             height,
             items: vec![marker(height)],
             keep_with_next,
+            footnotes: Vec::new(),
         }
     }
 
@@ -562,6 +664,20 @@ mod tests {
             bottom,
             columns: 1,
             column_step: 0.0,
+            footnotes: FootnoteRule {
+                gap: 4.0,
+                spacing: 1.0,
+                left: 0.0,
+                length: 10.0,
+                rule: RuleStyle {
+                    width: 0.5,
+                    color: Color {
+                        red: 0,
+                        green: 0,
+                        blue: 0,
+                    },
+                },
+            },
         }
     }
 
@@ -859,11 +975,13 @@ mod tests {
                 height,
                 items,
                 keep_with_next,
+                footnotes,
             } => Slice::Content {
                 space_before,
                 height,
                 items: tag(items),
                 keep_with_next,
+                footnotes,
             },
             Slice::Float {
                 space,
@@ -940,5 +1058,68 @@ mod tests {
             assert_eq!(placed_figures, figures);
             assert_eq!(placed_contents, contents);
         }
+    }
+
+    fn citing(height: f32, note: f32) -> Slice {
+        Slice::Content {
+            space_before: 1.0,
+            height,
+            items: vec![marker(height)],
+            keep_with_next: false,
+            footnotes: vec![Footnote {
+                height: note,
+                items: vec![marker(note)],
+            }],
+        }
+    }
+
+    /// Each page's markers as their top and height.
+    fn tops(pages: &[(Page, bool)]) -> Vec<Vec<(f32, f32)>> {
+        pages
+            .iter()
+            .map(|(page, _)| {
+                page.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Fill { origin, size, .. } => Some((origin.1, size.1)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_footnote_sits_at_the_foot_of_the_column_its_line_is_in() {
+        let pages = paginate(vec![content(30.0, false), citing(10.0, 20.0)], area(100.0));
+        let mut page = tops(&pages).remove(0);
+        page.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // The note ends at the bottom, below its 4-point gap.
+        assert_eq!(page, [(0.0, 30.0), (31.0, 10.0), (80.0, 20.0)]);
+    }
+
+    #[test]
+    fn a_line_whose_footnote_does_not_fit_moves_on_with_it() {
+        let pages = paginate(vec![content(60.0, false), citing(20.0, 20.0)], area(100.0));
+
+        // 81 of text and 24 of note pass 100, so both open the next page.
+        assert_eq!(heights(&pages), [vec![60.0], vec![20.0, 20.0]]);
+    }
+
+    #[test]
+    fn text_stops_short_of_the_footnotes_its_column_holds() {
+        let pages = paginate(
+            vec![
+                citing(10.0, 20.0),
+                content(60.0, false),
+                content(10.0, false),
+            ],
+            area(100.0),
+        );
+
+        // 10, 61, and the note's 24 leave too little for another 11. A
+        // column draws its footnotes first.
+        assert_eq!(heights(&pages), [vec![20.0, 10.0, 60.0], vec![10.0]]);
     }
 }

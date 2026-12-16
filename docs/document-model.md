@@ -80,8 +80,11 @@ browser sits beneath it.
    document ends every section. Beyond this rule, placement may become a cost that can be read and
    tuned (distance from the reference, white space left), each figure may override it
    (`placement = "here"`, `"top"`, `"page"`), and the engine can report why it put a figure where it
-   did. Widows, orphans, footnotes at the foot of the page, and spanning elements (a title or a wide
-   figure across both columns) are rules of the same paginator.
+   did. Widows, orphans, footnotes, and spanning elements (a title or a wide figure across both
+   columns) are rules of the same paginator. A footnote is set at the foot of the column holding the
+   line that first cites it, under a short rule, and the text above stops short of it; a footnote
+   cited only in a caption, or never, is set in a closing "Notes" section, since a figure may move
+   away from the page that cites it.
 
 4. **Output.** The laid-out pages are drawn through Vello to the screen and through krilla to PDF, from
    one description, so the two cannot differ.

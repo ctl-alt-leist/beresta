@@ -257,3 +257,42 @@ fn lines_are_spaced_by_the_line_height_times_the_size_in_any_font() {
     assert!((pitch("Times New Roman") - 15.0).abs() < 0.01);
     assert!((pitch("TeX Gyre Termes") - 15.0).abs() < 0.01);
 }
+
+#[test]
+fn a_footnote_is_set_at_the_foot_of_the_page_that_cites_it() {
+    let note = format!(
+        "{}Cited here.[^a]\n\n{}\n\n[^a]: The noted text.\n",
+        "word ".repeat(400),
+        "after ".repeat(900)
+    );
+    let set = pages(MARGIN, &note);
+    let page_of = |text: &str| {
+        set.iter()
+            .position(|page| {
+                page.items
+                    .iter()
+                    .any(|item| matches!(item, Item::Text { run, .. } if run.text == text))
+            })
+            .unwrap_or_else(|| panic!("no page shows {text}"))
+    };
+    let lowest = |page: usize| {
+        set[page]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { origin, run } if ["word", "after"].contains(&run.text.as_str()) => {
+                    Some(origin.1)
+                }
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    };
+    let noted = runs(&set)
+        .into_iter()
+        .find(|run| run.2 == "noted")
+        .expect("the footnote is set");
+
+    assert_eq!(page_of("noted"), page_of("here."));
+    assert!(noted.1 > lowest(page_of("noted")), "it is below the text");
+    assert!(runs(&set).iter().all(|run| run.2 != "Notes"));
+}

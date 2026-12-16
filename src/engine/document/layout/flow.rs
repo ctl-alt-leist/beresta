@@ -5,11 +5,12 @@
 //! Math is set by the math typesetter in the profile's math font; a
 //! command it cannot read is shown as written and reported.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
-use crate::document::layout::paginate::{Area, Slice, paginate};
+use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Slice, paginate};
 use crate::document::layout::style::{Align, FontChoice, PageNumbers, RuleStyle, Style};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
@@ -37,8 +38,16 @@ pub struct Flow<'a> {
     document: &'a Document,
     slices: Vec<Slice>,
     pending_space: f32,
+    /// Footnotes no line carries to the foot of a page, set at the end.
     footnotes: Vec<(String, Vec<Inline>)>,
     footnote_marks: Vec<String>,
+    /// The footnote definitions of the note being set, by label.
+    definitions: HashMap<String, Vec<Inline>>,
+    /// The numbers of the footnotes set at the foot of a page.
+    footnotes_set: HashSet<usize>,
+    /// Whether a figure is being set: its caption's footnotes go to the end,
+    /// since a figure may move away from the page that cites them.
+    in_figure: bool,
     math_font: Option<FontId>,
     /// The font of display integrals, when one is named and installed.
     integral_font: Option<FontId>,
@@ -84,6 +93,9 @@ impl<'a> Flow<'a> {
             pending_space: 0.0,
             footnotes: Vec::new(),
             footnote_marks: Vec::new(),
+            definitions: HashMap::new(),
+            footnotes_set: HashSet::new(),
+            in_figure: false,
             math_font,
             integral_font,
             origin: String::new(),
@@ -263,6 +275,16 @@ impl<'a> Flow<'a> {
         let frame = self.column();
         let indents_after_heading = self.style.text.indent_after_heading;
         let mut indents_next = false;
+        let definitions: Vec<(String, Vec<Inline>)> = note
+            .note
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.kind {
+                BlockKind::Footnote { label, content } => Some((label.clone(), content.clone())),
+                _ => None,
+            })
+            .collect();
+        self.definitions = definitions.iter().cloned().collect();
 
         for block in &note.note.blocks {
             self.block(block, note, &note_directory, frame, indents_next);
@@ -271,6 +293,14 @@ impl<'a> Flow<'a> {
                 BlockKind::Heading { .. } => indents_after_heading,
                 _ => false,
             };
+        }
+        // Footnotes no line carried, cited in a caption or not at all, are
+        // set at the end of the document.
+        for (label, content) in definitions {
+            let number = self.footnote_number(&label);
+            if !self.footnotes_set.contains(&number) {
+                self.footnotes.push((label, content));
+            }
         }
     }
 
@@ -350,11 +380,9 @@ impl<'a> Flow<'a> {
                 header,
                 rows,
             } => self.table(alignments, header, rows, frame),
-            BlockKind::Footnote { label, content } => {
-                self.footnotes.push((label.clone(), content.clone()));
-            }
             BlockKind::Rule => self.thematic_break(frame),
-            BlockKind::Html { .. } => {}
+            // Footnotes are set where they are cited, or at the end.
+            BlockKind::Html { .. } | BlockKind::Footnote { .. } => {}
             BlockKind::Unclosed { text } => {
                 let look = self.body_look();
                 self.lines(
@@ -670,6 +698,7 @@ impl<'a> Flow<'a> {
         // The figure is set as slices, then gathered into one float; the
         // space owed to what came before waits for the text after it.
         let owed = std::mem::take(&mut self.pending_space);
+        self.in_figure = true;
         let first = self.slices.len();
 
         match (path, dimensions) {
@@ -751,6 +780,7 @@ impl<'a> Flow<'a> {
             false,
         );
         self.pending_space = owed;
+        self.in_figure = false;
         self.gather_float(first, self.style.figures.spacing);
     }
 
@@ -970,7 +1000,7 @@ impl<'a> Flow<'a> {
                 InlineKind::Text(text) => {
                     let before = match pieces.last() {
                         Some(Piece::Text(word, _)) => word.chars().last(),
-                        Some(Piece::Math(..)) => Some('x'),
+                        Some(Piece::Math(..) | Piece::Anchor(_)) => Some('x'),
                         Some(Piece::Space | Piece::Break) => Some(' '),
                         None => None,
                     };
@@ -1023,6 +1053,7 @@ impl<'a> Flow<'a> {
                         ..self.accent_look(look)
                     };
                     pieces.push(Piece::Text(number.to_string(), mark));
+                    pieces.push(Piece::Anchor(number));
                 }
                 InlineKind::Image { alt, .. } => pieces.extend(words(alt, look)),
                 InlineKind::Break => pieces.push(Piece::Break),
@@ -1069,12 +1100,72 @@ impl<'a> Flow<'a> {
     }
 
     fn push(&mut self, height: f32, items: Vec<Item>, keep_with_next: bool) {
+        self.push_citing(height, items, keep_with_next, Vec::new());
+    }
+
+    /// Pushes a slice carrying the footnotes it cites.
+    fn push_citing(
+        &mut self,
+        height: f32,
+        items: Vec<Item>,
+        keep_with_next: bool,
+        footnotes: Vec<Footnote>,
+    ) {
         self.slices.push(Slice::Content {
             space_before: std::mem::take(&mut self.pending_space),
             height,
             items,
             keep_with_next,
+            footnotes,
         });
+    }
+
+    /// The footnotes `anchors` cite that are not yet set, set at the
+    /// column's width; each is set once, with its first citation.
+    fn footnotes_for(&mut self, anchors: &[usize]) -> Vec<Footnote> {
+        let mut footnotes = Vec::new();
+        for &number in anchors {
+            let content = self
+                .footnote_marks
+                .get(number - 1)
+                .and_then(|label| self.definitions.get(label))
+                .cloned();
+            if let (Some(content), false) = (content, self.in_figure)
+                && self.footnotes_set.insert(number)
+            {
+                footnotes.push(self.footnote(number, &content));
+            }
+        }
+
+        footnotes
+    }
+
+    /// Footnote `number`, its mark raised before its text.
+    fn footnote(&mut self, number: usize, content: &[Inline]) -> Footnote {
+        let look = TextLook {
+            size: self.style.footnote_size,
+            ..self.body_look()
+        };
+        let mark = TextLook {
+            size: 0.7 * look.size,
+            rise: 0.35 * look.size,
+            ..self.accent_look(&look)
+        };
+        let mut pieces = vec![Piece::Text(number.to_string(), mark), Piece::Space];
+        pieces.extend(self.pieces(content, &look));
+        let frame = self.column();
+        let lines = self
+            .setter
+            .set(&pieces, frame.width, 0.0, self.style.text.align);
+        let mut items = Vec::new();
+        let mut height = 0.0;
+        for line in lines {
+            let (line_height, baseline) = line_box(&line, self.style.footnote_line_height);
+            items.extend(line_items(line, frame.left, height + baseline));
+            height += line_height;
+        }
+
+        Footnote { height, items }
     }
 
     /// Rules each content slice from `first` on at `x`, top to bottom. The
@@ -1112,9 +1203,10 @@ impl<'a> Flow<'a> {
         let (orphans, widows) = (self.style.text.orphans, self.style.text.widows);
         for (position, line) in lines.into_iter().enumerate() {
             let (height, baseline) = line_box(&line, line_height);
+            let footnotes = self.footnotes_for(&line.anchors);
             let items = line_items(line, frame.left, baseline);
             let keeps = keeps_lines(position, count, orphans, widows);
-            self.push(height, items, keep_with_next || keeps);
+            self.push_citing(height, items, keep_with_next || keeps, footnotes);
         }
     }
 
@@ -1144,6 +1236,25 @@ impl<'a> Flow<'a> {
     // Pages
     // ========================================================================
 
+    /// The rule over a column's footnotes: a third of the column, in the
+    /// headings' rule, with a line of footnote text's space around it.
+    fn footnote_rule(&self) -> FootnoteRule {
+        let size = self.style.footnote_size;
+        let column = self.column();
+        let rule = self.style.headings.rule.unwrap_or(RuleStyle {
+            width: 0.4,
+            color: self.style.text.color,
+        });
+
+        FootnoteRule {
+            gap: 1.4 * size,
+            spacing: 0.3 * size,
+            left: column.left,
+            length: column.width / 3.0,
+            rule,
+        }
+    }
+
     fn paginate(&mut self) -> Vec<Page> {
         let page = &self.style.page;
         let area = Area {
@@ -1151,6 +1262,7 @@ impl<'a> Flow<'a> {
             bottom: page.size.1 - page.margins[1],
             columns: page.columns,
             column_step: self.column().width + page.column_gap,
+            footnotes: self.footnote_rule(),
         };
         let pages = paginate(std::mem::take(&mut self.slices), area);
 

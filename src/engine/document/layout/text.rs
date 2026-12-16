@@ -43,6 +43,9 @@ pub enum Piece {
     Space,
     /// A line break.
     Break,
+    /// A mark of no width that the line holding it reports, as the footnote
+    /// a reference cites.
+    Anchor(usize),
 }
 
 /// A glyph run placed on a line.
@@ -77,6 +80,8 @@ pub struct SetLine {
     /// The size of its largest text, which with the line height sets the
     /// distance between lines.
     pub text_size: f32,
+    /// The anchors in it, in order.
+    pub anchors: Vec<usize>,
 }
 
 /// A part of a word: a raised glyph run, or set math.
@@ -99,6 +104,7 @@ enum Split {
 /// its parts, as they are shaped.
 struct Word {
     runs: Vec<Part>,
+    anchors: Vec<usize>,
     width: f32,
     space_after: f32,
     breaks_after: bool,
@@ -109,6 +115,7 @@ impl Word {
     fn new() -> Self {
         Self {
             runs: Vec::new(),
+            anchors: Vec::new(),
             width: 0.0,
             space_after: 0.0,
             breaks_after: false,
@@ -312,6 +319,16 @@ impl Setter<'_> {
                     }
                     open = false;
                 }
+                Piece::Anchor(anchor) => {
+                    // It belongs to the word it is written against.
+                    if words.is_empty() {
+                        words.push(Word::new());
+                        open = true;
+                    }
+                    if let Some(word) = words.last_mut() {
+                        word.anchors.push(*anchor);
+                    }
+                }
             }
         }
 
@@ -345,6 +362,7 @@ impl Setter<'_> {
         let mut line = SetLine::default();
 
         for word in words {
+            line.anchors.extend(word.anchors);
             for part in word.runs {
                 match part {
                     Part::Run(run, rise) => {
