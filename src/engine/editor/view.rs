@@ -72,24 +72,19 @@ pub struct NoteView {
 }
 
 impl NoteView {
-    /// The line and stop a cursor at `offset` stands at: the stop at that
-    /// position, or else the nearest before it, or the first; at a line's
-    /// wrap, the earlier line.
-    fn locate(&self, offset: usize) -> Option<(&ViewLine, Stop)> {
-        let exact = self.lines.iter().find_map(|line| {
-            line.stops
-                .iter()
-                .find(|stop| stop.offset == offset)
-                .map(|stop| (line, *stop))
-        });
-
+    /// The line, by its place in the column, and the stop a cursor at
+    /// `offset` stands at: the stop at that position, or else the nearest
+    /// before it, or the first; at a line's wrap, the earlier line.
+    fn locate(&self, offset: usize) -> Option<(usize, Stop)> {
         let all = || {
             self.lines
                 .iter()
-                .flat_map(|line| line.stops.iter().map(move |stop| (line, *stop)))
+                .enumerate()
+                .flat_map(|(n, line)| line.stops.iter().map(move |stop| (n, *stop)))
         };
 
-        exact
+        all()
+            .find(|(_, stop)| stop.offset == offset)
             .or_else(|| {
                 all()
                     .filter(|(_, stop)| stop.offset <= offset)
@@ -98,13 +93,34 @@ impl NoteView {
             .or_else(|| all().min_by_key(|(_, stop)| stop.offset))
     }
 
+    /// Where a cursor at `offset` goes on the next line down, or up when
+    /// not `forward`, standing as near as it can to `x`; none on the last
+    /// line or the first.
+    #[must_use]
+    pub fn vertical(&self, offset: usize, forward: bool, x: f32) -> Option<usize> {
+        let nearest = |line: &ViewLine| {
+            line.stops
+                .iter()
+                .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+                .map(|stop| stop.offset)
+        };
+
+        self.locate(offset).and_then(|(n, _)| {
+            if forward {
+                self.lines.iter().skip(n + 1).find_map(nearest)
+            } else {
+                self.lines.iter().take(n).rev().find_map(nearest)
+            }
+        })
+    }
+
     /// Where a cursor at `offset` is drawn.
     #[must_use]
     pub fn caret(&self, offset: usize) -> Option<Caret> {
-        self.locate(offset).map(|(line, stop)| Caret {
+        self.locate(offset).map(|(n, stop)| Caret {
             x: stop.x,
-            top: line.top,
-            height: line.height,
+            top: self.lines[n].top,
+            height: self.lines[n].height,
         })
     }
 
@@ -892,6 +908,30 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert!((shown[0].0 - x(&view, 4)).abs() < 1e-3);
         assert!((shown[0].2 - (x(&view, 7) - x(&view, 4))).abs() < 1e-3);
+    }
+
+    #[test]
+    fn vertical_motion_goes_by_the_lines_a_paragraph_wraps_into() {
+        let text = "word ".repeat(120);
+        let text = text.trim_end();
+        let view = view(text, 0);
+        let start = view.caret(7).expect("a caret");
+        let below = view.vertical(7, true, start.x).expect("a line below");
+        let caret = view.caret(below).expect("a caret");
+        assert!(caret.top > start.top);
+        assert!((caret.x - start.x).abs() < 20.0);
+        assert_eq!(view.vertical(below, false, start.x), Some(7));
+        let third = view.vertical(below, true, start.x).expect("a third line");
+        assert_eq!(view.vertical(third, false, start.x), Some(below));
+        assert_eq!(view.vertical(7, false, start.x), None);
+        assert_eq!(view.vertical(text.len(), true, 0.0), None);
+    }
+
+    #[test]
+    fn vertical_motion_steps_onto_a_blank_line_between_paragraphs() {
+        let view = view("one\n\ntwo", 0);
+        assert_eq!(view.vertical(1, true, x(&view, 1)), Some(4));
+        assert_eq!(view.vertical(4, true, 0.0), Some(5));
     }
 
     #[test]

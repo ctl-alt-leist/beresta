@@ -10,6 +10,7 @@ mod view;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Instant;
 
 use pinax::build::{LaidOut, lay_out};
 use pinax::document::layout::fonts::FontBook;
@@ -20,12 +21,12 @@ use vello::kurbo::Affine;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use gpu::Gpu;
-use note::{MARGIN, NotePane};
+use note::{Action, MARGIN, NotePane};
 use view::{DESK, LINE, PageView};
 
 /// What the window shows.
@@ -55,6 +56,9 @@ struct App {
     /// Where the pointer is, in logical pixels.
     pointer: (f64, f64),
     pointer_down: bool,
+    /// The system clipboard, opened on first use; none where the system
+    /// has none to give.
+    clipboard: Option<arboard::Clipboard>,
     window: Option<(Arc<Window>, Gpu)>,
     failure: Option<String>,
 }
@@ -70,6 +74,7 @@ impl App {
             modifiers: ModifiersState::default(),
             pointer: (0.0, 0.0),
             pointer_down: false,
+            clipboard: None,
             window: None,
             failure: None,
         }
@@ -204,11 +209,28 @@ impl App {
     fn key(&mut self, event: &KeyEvent) -> bool {
         let modifiers = self.modifiers;
         let height = self.window_size.1;
+        let now = Instant::now();
         let handled = match &mut self.mode {
             Mode::Pages { view, .. } => page_key(view, &event.logical_key, modifiers),
             Mode::Note(pane) => {
                 let action = note::action(&event.logical_key, event.text.as_deref(), modifiers);
-                let handled = pane.key(action);
+                if self.clipboard.is_none() {
+                    self.clipboard = arboard::Clipboard::new().ok();
+                }
+                let handled = match (action, self.clipboard.as_mut()) {
+                    (Action::Copy, Some(clipboard)) => {
+                        clipboard.set_text(pane.editor.copy()).is_ok()
+                    }
+                    (Action::Cut, Some(clipboard)) => clipboard.set_text(pane.cut(now)).is_ok(),
+                    (Action::Paste, Some(clipboard)) => {
+                        let pasted = clipboard.get_text().ok();
+                        if let Some(text) = &pasted {
+                            pane.paste(text, now);
+                        }
+                        pasted.is_some()
+                    }
+                    (action, _) => pane.key(action, now),
+                };
                 pane.reveal_cursor(height);
                 handled
             }
@@ -241,11 +263,35 @@ fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
     handled
 }
 
+/// The app's icon: the partial-derivative sign written on graph paper.
+const ICON: &[u8] = include_bytes!("icon/icon.png");
+
+/// The edge of the window icon in pixels: as large as a title bar or task
+/// bar shows it, so the full-size picture is not carried in every window.
+const WINDOW_ICON_SIZE: u32 = 256;
+
+/// The window's icon, where the system shows one; on macOS the Dock shows
+/// the bundle's instead.
+fn window_icon() -> Option<winit::window::Icon> {
+    let picture = image::load_from_memory_with_format(ICON, image::ImageFormat::Png).ok()?;
+    let small = picture
+        .resize(
+            WINDOW_ICON_SIZE,
+            WINDOW_ICON_SIZE,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_rgba8();
+    let (width, height) = small.dimensions();
+
+    winit::window::Icon::from_rgba(small.into_raw(), width, height).ok()
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attributes = Window::default_attributes()
                 .with_title(&self.title)
+                .with_window_icon(window_icon())
                 .with_inner_size(LogicalSize::new(self.window_size.0, self.window_size.1));
             let opened = event_loop
                 .create_window(attributes)
@@ -271,11 +317,28 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// Between batches of events: a note is saved once the writer has
+    /// paused, and the loop sleeps until the next save is due.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let mut flow = ControlFlow::Wait;
+        if let Mode::Note(pane) = &mut self.mode {
+            if pane.save_if_due(Instant::now())
+                && let Some((window, _)) = &self.window
+            {
+                window.set_title(&pane.title());
+            }
+            if let Some(due) = pane.save_due {
+                flow = ControlFlow::WaitUntil(due);
+            }
+        }
+        event_loop.set_control_flow(flow);
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
                 if let Mode::Note(pane) = &mut self.mode
-                    && pane.dirty
+                    && pane.is_dirty()
                 {
                     pane.save();
                 }
@@ -441,6 +504,11 @@ mod tests {
     use pinax::document::layout::pages::{Item, Page};
     use pinax::document::layout::style::RuleStyle;
     use pinax::document::layout::units::Color;
+
+    #[test]
+    fn the_icon_decodes_for_the_window() {
+        assert!(window_icon().is_some());
+    }
 
     #[test]
     fn a_page_is_drawn_on_the_desk_where_the_view_puts_it() {

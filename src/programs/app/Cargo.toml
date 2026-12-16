@@ -18,6 +18,10 @@ thiserror = "2.0.21"
 vello = "0.12.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 winit = "0.30"
+arboard = { version = "3", default-features = false }
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

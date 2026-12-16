@@ -3,13 +3,14 @@
 //! the note out again and saves it shortly after.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
 use pinax::editor::view::NoteView;
-use pinax::editor::{Command, Editor};
+use pinax::editor::{Command, Editor, Unit};
 use pinax::project::Project;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -31,6 +32,10 @@ pub const SELECTED: Color = Color {
     blue: 0xfb,
 };
 
+/// How long after the last change a note is saved: long enough that a
+/// burst of typing is one write, short enough that little is ever unsaved.
+pub const AUTOSAVE: Duration = Duration::from_millis(600);
+
 /// What a key does in a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -40,6 +45,12 @@ pub enum Action {
     Type(String),
     /// Save now.
     Save,
+    /// Copy the selection to the clipboard.
+    Copy,
+    /// Cut the selection to the clipboard.
+    Cut,
+    /// Paste what the clipboard holds.
+    Paste,
     /// Nothing.
     Nothing,
 }
@@ -61,6 +72,9 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Acti
 
     match (name, as_command, printable) {
         (Some("s"), _, _) if command => Action::Save,
+        (Some("c"), None, _) if command => Action::Copy,
+        (Some("x"), None, _) if command => Action::Cut,
+        (Some("v"), None, _) if command => Action::Paste,
         (_, Some(found), _) => Action::Run(found),
         (_, None, Some(text)) if !command => Action::Type(text.to_owned()),
         _ => Action::Nothing,
@@ -99,8 +113,15 @@ pub struct NotePane {
     pub view: NoteView,
     /// How far down the column the window's top is, in points.
     pub scroll: f64,
-    /// Whether it has changes not yet saved.
-    pub dirty: bool,
+    /// The text as last saved or read.
+    saved: String,
+    /// When it is next saved, while it has changes not yet saved.
+    pub save_due: Option<Instant>,
+    /// When it was opened, from which the editor's clock counts.
+    opened: Instant,
+    /// How far across the cursor goes on moving up or down, kept through
+    /// a run of such moves so it comes back after a short line.
+    goal_x: Option<f32>,
 }
 
 impl NotePane {
@@ -116,6 +137,7 @@ impl NotePane {
         let mut book = FontBook::new();
         let editor = Editor::new(&text);
         let view = editor.lay_out(&style, &mut book);
+        let saved = text;
 
         Ok(Self {
             path,
@@ -124,7 +146,10 @@ impl NotePane {
             book,
             view,
             scroll: 0.0,
-            dirty: false,
+            saved,
+            save_due: None,
+            opened: Instant::now(),
+            goal_x: None,
         })
     }
 
@@ -136,18 +161,58 @@ impl NotePane {
             .file_stem()
             .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
 
-        if self.dirty {
+        if self.is_dirty() {
             format!("{name} ●")
         } else {
             name
         }
     }
 
-    /// Does what a key asks; true when the note changed or moved.
-    pub fn key(&mut self, action: Action) -> bool {
-        let before = self.editor.text().len();
-        let text = self.editor.text().to_owned();
-        let changed = match action {
+    /// Whether the text differs from what was last saved, so undoing back
+    /// to the saved text leaves nothing to save.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.editor.text() != self.saved
+    }
+
+    /// Sets the editor's clock to `now`, so typing is undone in the bursts
+    /// it was typed in.
+    fn tell_time(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.opened).as_millis();
+        self.editor
+            .set_time(u64::try_from(elapsed).unwrap_or(u64::MAX));
+    }
+
+    /// After a change at `now`: laid out again, and a save put off until
+    /// the writer pauses.
+    fn changed(&mut self, now: Instant) {
+        self.save_due = self.is_dirty().then_some(now + AUTOSAVE);
+        self.relayout();
+    }
+
+    /// Does what a key asks at `now`; true when the note changed or moved.
+    pub fn key(&mut self, action: Action, now: Instant) -> bool {
+        self.tell_time(now);
+        let before = self.editor.text().to_owned();
+        let is_vertical = matches!(
+            action,
+            Action::Run(Command::Move {
+                unit: Unit::Line,
+                ..
+            })
+        );
+        if !is_vertical {
+            self.goal_x = None;
+        }
+        let handled = match action {
+            Action::Run(Command::Move {
+                unit: Unit::Line,
+                forward,
+                extend,
+            }) => {
+                self.move_vertically(forward, extend);
+                true
+            }
             Action::Run(command) => self.editor.run(command),
             Action::Type(typed) => {
                 self.editor.set_has_cursor(true);
@@ -158,16 +223,57 @@ impl NotePane {
                 self.save();
                 true
             }
-            Action::Nothing => false,
+            // The clipboard is the app's to reach; these come back through
+            // `cut` and `paste`.
+            Action::Copy | Action::Cut | Action::Paste | Action::Nothing => false,
         };
-        if self.editor.text() != text || self.editor.text().len() != before {
-            self.dirty = true;
-        }
-        if changed {
+        if self.editor.text() == before {
             self.relayout();
+        } else {
+            self.changed(now);
         }
 
-        changed
+        handled
+    }
+
+    /// Moves the cursor to the line above or below as the note is laid
+    /// out, not as its source is broken, so a wrapped paragraph is walked
+    /// line by line. Past the first line or the last it goes to the note's
+    /// start or end. A selection of several ranges becomes its main one.
+    fn move_vertically(&mut self, forward: bool, extend: bool) {
+        let range = self.editor.selection().main();
+        let is_up = self.editor.has_cursor();
+        let x = self
+            .goal_x
+            .or_else(|| self.view.caret(range.head).map(|caret| caret.x))
+            .unwrap_or(0.0);
+        let edge = if forward { self.editor.text().len() } else { 0 };
+        let head = self.view.vertical(range.head, forward, x).unwrap_or(edge);
+        let anchor = if extend { range.anchor } else { head };
+        if is_up {
+            self.editor.select(anchor, head);
+            self.goal_x = Some(x);
+        } else {
+            // The first move only takes the cursor up, as the editor's own
+            // motion does.
+            self.editor.set_has_cursor(true);
+        }
+    }
+
+    /// Cuts the selection, or the cursor's line, and gives what was cut.
+    pub fn cut(&mut self, now: Instant) -> String {
+        self.tell_time(now);
+        let cut = self.editor.cut();
+        self.changed(now);
+
+        cut
+    }
+
+    /// Pastes `pasted` where the selection is.
+    pub fn paste(&mut self, pasted: &str, now: Instant) {
+        self.tell_time(now);
+        self.editor.paste(pasted);
+        self.changed(now);
     }
 
     /// Lays the note out again after a change.
@@ -177,10 +283,26 @@ impl NotePane {
 
     /// Writes the note, replacing the file at once so a reader never sees
     /// it half written.
+    /// A note that fails to save stays unsaved and is tried again at the
+    /// next change or on closing.
     pub fn save(&mut self) {
         let written =
             pinax::history::store::write_atomically(&self.path, self.editor.text().as_bytes());
-        self.dirty = written.is_err();
+        if written.is_ok() {
+            self.editor.text().clone_into(&mut self.saved);
+        }
+        self.save_due = None;
+    }
+
+    /// Saves if the writer has paused long enough by `now`; true when it
+    /// did.
+    pub fn save_if_due(&mut self, now: Instant) -> bool {
+        let is_due = self.save_due.is_some_and(|due| due <= now);
+        if is_due {
+            self.save();
+        }
+
+        is_due
     }
 
     /// A click at `x`, `y` in the column's points: the cursor goes there and
@@ -256,7 +378,6 @@ impl NotePane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax::editor::Unit;
 
     fn plain() -> ModifiersState {
         ModifiersState::empty()
@@ -312,6 +433,141 @@ mod tests {
             ),
             Action::Nothing
         );
+    }
+
+    /// A note holding `text` in a project of its own with the default
+    /// profile, and the directory that holds it.
+    fn pane(text: &str) -> (tempfile::TempDir, NotePane) {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile is written");
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, text).expect("the note is written");
+        let pane = NotePane::open(path).expect("the note opens");
+
+        (root, pane)
+    }
+
+    fn down(extend: bool) -> Action {
+        Action::Run(Command::Move {
+            unit: Unit::Line,
+            forward: true,
+            extend,
+        })
+    }
+
+    #[test]
+    fn down_walks_a_wrapped_paragraph_line_by_line() {
+        let text = "word ".repeat(120);
+        let (_root, mut pane) = pane(text.trim_end());
+        pane.editor.select(7, 7);
+        pane.editor.set_has_cursor(true);
+        let start = pane.view.caret(7).expect("a caret");
+        pane.key(down(false), Instant::now());
+        let head = pane.editor.selection().main().head;
+        let below = pane.view.caret(head).expect("a caret");
+        assert!(head > 7 && head < text.len() / 2);
+        assert!(below.top > start.top);
+        assert!(pane.editor.selection().main().is_empty());
+    }
+
+    #[test]
+    fn down_with_shift_extends_and_on_the_last_line_goes_to_the_end() {
+        let (_root, mut pane) = pane("one two");
+        pane.editor.select(2, 2);
+        pane.editor.set_has_cursor(true);
+        pane.key(down(true), Instant::now());
+        let range = pane.editor.selection().main();
+        assert_eq!((range.anchor, range.head), (2, 7));
+    }
+
+    #[test]
+    fn the_goal_holds_through_a_short_line() {
+        let (_root, mut pane) = pane("a long first line\n\na long third line");
+        pane.editor.select(10, 10);
+        pane.editor.set_has_cursor(true);
+        pane.key(down(false), Instant::now());
+        assert_eq!(pane.editor.selection().main().head, 18);
+        pane.key(down(false), Instant::now());
+        let head = pane.editor.selection().main().head;
+        assert!((26..=30).contains(&head), "{head}");
+    }
+
+    #[test]
+    fn a_move_across_sets_a_new_goal() {
+        let (_root, mut pane) = pane("abcdef\n\nabcdef\n\nabcdef");
+        pane.editor.select(2, 2);
+        pane.editor.set_has_cursor(true);
+        pane.key(down(false), Instant::now());
+        let right = Action::Run(Command::Move {
+            unit: Unit::Character,
+            forward: true,
+            extend: false,
+        });
+        pane.key(right, Instant::now());
+        assert_eq!(pane.editor.selection().main().head, 8);
+        pane.key(down(false), Instant::now());
+        pane.key(down(false), Instant::now());
+        assert_eq!(pane.editor.selection().main().head, 16);
+    }
+
+    #[test]
+    fn saving_writes_the_note_and_clears_the_mark() {
+        let (root, mut pane) = pane("one");
+        pane.key(Action::Type("!".to_owned()), Instant::now());
+        assert!(pane.is_dirty() && pane.title().ends_with('●'));
+        pane.key(Action::Save, Instant::now());
+        assert!(!pane.is_dirty() && !pane.title().ends_with('●'));
+        let written = std::fs::read_to_string(root.path().join("Note.md")).expect("it reads");
+        assert_eq!(written, pane.editor.text());
+        assert_ne!(written, "one");
+    }
+
+    #[test]
+    fn a_change_is_saved_once_the_writer_pauses() {
+        let (root, mut pane) = pane("one");
+        let start = Instant::now();
+        pane.key(Action::Type("!".to_owned()), start);
+        let later = start + AUTOSAVE / 2;
+        pane.key(Action::Type("?".to_owned()), later);
+        assert!(!pane.save_if_due(start + AUTOSAVE));
+        assert!(pane.save_if_due(later + AUTOSAVE));
+        let written = std::fs::read_to_string(root.path().join("Note.md")).expect("it reads");
+        assert_eq!(written, pane.editor.text());
+        assert_eq!(pane.save_due, None);
+    }
+
+    #[test]
+    fn undoing_back_to_the_saved_text_leaves_nothing_to_save() {
+        let (_root, mut pane) = pane("one");
+        let start = Instant::now();
+        pane.key(Action::Type("!".to_owned()), start);
+        pane.key(Action::Run(Command::Undo), start + AUTOSAVE / 4);
+        assert!(!pane.is_dirty());
+        assert_eq!(pane.save_due, None);
+    }
+
+    #[test]
+    fn typing_after_a_pause_is_undone_on_its_own() {
+        let (_root, mut pane) = pane("");
+        let start = Instant::now();
+        pane.key(Action::Type("a".to_owned()), start);
+        pane.key(Action::Type("b".to_owned()), start + 4 * AUTOSAVE);
+        pane.key(Action::Run(Command::Undo), start + 5 * AUTOSAVE);
+        assert_eq!(pane.editor.text(), "a");
+    }
+
+    #[test]
+    fn cut_and_paste_move_text_and_put_off_a_save() {
+        let (_root, mut pane) = pane("one two");
+        let now = Instant::now();
+        pane.editor.select(0, 4);
+        assert_eq!(pane.cut(now), "one ");
+        assert_eq!(pane.save_due, Some(now + AUTOSAVE));
+        pane.editor.select(3, 3);
+        pane.paste(" one", now);
+        assert_eq!(pane.editor.text(), "two one");
+        assert!(pane.is_dirty());
     }
 
     #[test]
