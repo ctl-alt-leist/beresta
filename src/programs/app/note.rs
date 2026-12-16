@@ -211,6 +211,9 @@ pub struct NotePane {
     pub notes: Vec<String>,
     /// The names offered as the writer types, while there are any.
     pub completing: Option<Completing>,
+    /// Whether the last key jumped, so the cursor is brought into the
+    /// middle of the window rather than just inside it.
+    jumped: bool,
 }
 
 impl NotePane {
@@ -242,6 +245,7 @@ impl NotePane {
             goal_x: None,
             notes: Vec::new(),
             completing: None,
+            jumped: false,
         };
         pane.relayout();
 
@@ -317,6 +321,7 @@ impl NotePane {
         }
         let before = self.editor.text().to_owned();
         let is_typing = matches!(action, Action::Type(_) | Action::Run(Command::Backspace));
+        self.jumped = matches!(action, Action::Run(Command::Jump { .. }));
         let chosen = self.choose(&action);
         let is_vertical = matches!(
             action,
@@ -715,16 +720,22 @@ impl NotePane {
     }
 
     /// Scrolls so the cursor is in a window `height` of the column's points
-    /// tall.
+    /// tall. After a jump it is kept between a quarter and three quarters
+    /// of the way down, so a jump never lands at an edge; otherwise it is
+    /// kept just inside.
     pub fn reveal_cursor(&mut self, height: f64) {
         let head = self.editor.selection().main().head;
-        let space = f64::from(self.style.text.size);
+        let (space, band) = if self.jumped {
+            (0.25 * height, 0.25 * height)
+        } else {
+            (f64::from(self.style.text.size), 0.0)
+        };
         if let Some(caret) = self.view.caret(head) {
             let top = f64::from(self.top() + caret.top);
             let bottom = top + f64::from(caret.height);
-            if top < self.scroll {
+            if top < self.scroll + band {
                 self.scroll = (top - space).max(0.0);
-            } else if bottom > self.scroll + height {
+            } else if bottom > self.scroll + height - band {
                 self.scroll = bottom + space - height;
             }
         }
@@ -867,6 +878,51 @@ mod tests {
             ),
             Action::Run(Command::Math)
         );
+    }
+
+    #[test]
+    fn a_jump_brings_the_cursor_between_a_quarter_and_three_quarters_down() {
+        let paragraphs: Vec<String> = (0..60).map(|n| format!("Paragraph {n}.")).collect();
+        let (_root, mut pane) = pane(&paragraphs.join("\n\n"));
+        let height = 400.0;
+        let caret_at = |pane: &NotePane| {
+            let head = pane.editor.selection().main().head;
+            let caret = pane.view.caret(head).expect("a caret");
+            (f64::from(pane.top() + caret.top) - pane.scroll) / height
+        };
+        let jump = |forward| {
+            Action::Run(Command::Jump {
+                landmark: Landmark::Paragraph,
+                forward,
+            })
+        };
+        for _ in 0..30 {
+            pane.key(jump(true), Instant::now());
+            pane.reveal_cursor(height);
+            let place = caret_at(&pane);
+            // At the top of the note there is nothing above to scroll to.
+            let at_top = pane.scroll == 0.0;
+            assert!(at_top || (0.2..=0.8).contains(&place), "{place}");
+        }
+        assert!(pane.scroll > 0.0, "the jumps scrolled");
+        let scrolled = pane.scroll;
+        pane.key(jump(false), Instant::now());
+        pane.reveal_cursor(height);
+        assert!(
+            (pane.scroll - scrolled).abs() < 1e-9,
+            "a jump within the band does not scroll"
+        );
+        // An arrow key keeps the cursor just inside, as before.
+        let down = Action::Run(Command::Move {
+            unit: Unit::Line,
+            forward: true,
+            extend: false,
+        });
+        for _ in 0..20 {
+            pane.key(down.clone(), Instant::now());
+            pane.reveal_cursor(height);
+        }
+        assert!(caret_at(&pane) > 0.8, "{}", caret_at(&pane));
     }
 
     #[test]
