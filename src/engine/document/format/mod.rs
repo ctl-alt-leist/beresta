@@ -10,6 +10,7 @@ pub mod inlines;
 pub mod lines;
 pub mod settings;
 pub mod syntax;
+pub mod wrap;
 
 use crate::document::format::lines::Line;
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};

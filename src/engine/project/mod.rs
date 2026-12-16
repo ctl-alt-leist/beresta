@@ -86,6 +86,21 @@ impl Project {
         })
     }
 
+    /// The longest a paragraph's source line runs, from `[source]
+    /// line_length`.
+    #[must_use]
+    pub fn line_length(&self) -> usize {
+        let length = self
+            .profile
+            .setting("source.line_length")
+            .and_then(Value::as_integer)
+            .and_then(|length| usize::try_from(length).ok())
+            .filter(|length| *length > 0)
+            .unwrap_or(crate::document::format::wrap::DEFAULT_LINE_LENGTH);
+
+        length
+    }
+
     /// The document's title, or the root directory's name when it has none.
     #[must_use]
     pub fn title(&self) -> String {

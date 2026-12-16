@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::find::MARK;
 use std::time::{Duration, Instant};
 
+use pinax::document::format::wrap::DEFAULT_LINE_LENGTH;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
@@ -300,10 +301,20 @@ impl NotePane {
         if self.editor.text() == before {
             self.relayout();
         } else {
+            self.editor.rewrap(self.line_length());
             self.changed(now);
         }
 
         handled
+    }
+
+    /// The longest a paragraph's source line runs: the project's line
+    /// length, or the default for a note in no project.
+    #[must_use]
+    pub fn line_length(&self) -> usize {
+        self.among
+            .as_ref()
+            .map_or(DEFAULT_LINE_LENGTH, |among| among.project.line_length())
     }
 
     /// Moves the cursor to the line above or below as the note is laid
@@ -863,6 +874,27 @@ mod tests {
         assert_eq!(pane.line_and_column(), (3, 7));
         pane.editor.select(0, 0);
         assert_eq!(pane.line_and_column(), (1, 1));
+    }
+
+    #[test]
+    fn typing_wraps_the_paragraph_to_the_projects_line_length() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(folder.path().join(".pinax")).expect("the anchor");
+        std::fs::write(
+            folder.path().join(".pinax/book.toml"),
+            "[source]\nline_length = 12\n",
+        )
+        .expect("the profile");
+        let path = folder.path().join("Note.md");
+        std::fs::write(&path, "one two").expect("the note is written");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        assert_eq!(pane.line_length(), 12);
+        pane.editor.select(7, 7);
+        let now = Instant::now();
+        for character in " three four".chars() {
+            pane.key(Action::Type(character.to_string()), now);
+        }
+        assert_eq!(pane.editor.text(), "one two\nthree four");
     }
 
     #[test]

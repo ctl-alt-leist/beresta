@@ -165,6 +165,9 @@ references_file = ""                # the bibliography, relative to the project 
 citation_style = "key"              # how a work is cited: by "key", [page-1993], or "numbered", [1], in order of first citation
 references_heading_text = "References"  # the heading over the list of works cited that closes the document
 
+[source]
+line_length = 120                   # the longest a paragraph's source line runs; the editor and pinax format wrap to it
+
 [editor]
 # Read only by the editor; the compiler ignores this table.
 theme = "paper"                     # "paper" or "dark" (dark applies [editor.dark] on top)

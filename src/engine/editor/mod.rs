@@ -223,6 +223,33 @@ impl Editor {
         }
     }
 
+    /// Fills the paragraph at the cursor to `width` characters after an
+    /// edit, as part of that edit, so one undo takes back both. The
+    /// whitespace the cursor touches is left until a later edit, so a
+    /// space just typed at a line's end stays where it was typed.
+    pub fn rewrap(&mut self, width: usize) {
+        let range = self.selection.main();
+        if self.selection.ranges().len() == 1 && range.is_empty() {
+            let head = range.head;
+            let changes: Vec<Change> =
+                crate::document::format::wrap::rewraps_at(&self.text, head, width)
+                    .into_iter()
+                    .filter(|rewrap| !(rewrap.range.start <= head && head <= rewrap.range.end))
+                    .map(|rewrap| {
+                        Change::replace(rewrap.range.start, rewrap.range.end, &rewrap.text)
+                    })
+                    .collect();
+            if !changes.is_empty() {
+                let kind = self.history.last_kind().unwrap_or(EditKind::Other);
+                self.dispatch(Transaction {
+                    changes: ChangeSet::new(changes),
+                    selection: None,
+                    kind,
+                });
+            }
+        }
+    }
+
     /// Takes back the last group of edits; false when there is none.
     pub fn undo(&mut self) -> bool {
         let group = self.history.undo();
@@ -428,6 +455,46 @@ mod tests {
         gone.set_text("one three");
         let range = gone.selection().main();
         assert_eq!((range.from(), range.to()), (4, 5));
+    }
+
+    /// Types `text` a key at a time, filling the paragraph to `width`
+    /// after each key, as the app does.
+    fn type_wrapping(editor: &mut Editor, text: &str, width: usize) {
+        for character in text.chars() {
+            editor.input(&character.to_string());
+            editor.rewrap(width);
+        }
+    }
+
+    #[test]
+    fn typing_past_the_line_length_carries_the_word_to_the_next_line() {
+        let mut typed = editor("one two|");
+        type_wrapping(&mut typed, " three four", 10);
+        assert_eq!(marked(&typed), "one two\nthree four|");
+        type_wrapping(&mut typed, " x", 10);
+        assert_eq!(marked(&typed), "one two\nthree four\nx|");
+        assert!(typed.undo());
+        assert_eq!(typed.text(), "one two");
+    }
+
+    #[test]
+    fn a_space_typed_at_a_line_end_stays_until_the_next_word() {
+        let mut typed = editor("one two|\nthree");
+        type_wrapping(&mut typed, " x", 40);
+        assert_eq!(marked(&typed), "one two x|\nthree");
+    }
+
+    #[test]
+    fn deleting_draws_the_next_line_up() {
+        let mut deleted = editor("one two\nthree| four");
+        for _ in 0..5 {
+            deleted.run(Command::Backspace);
+            deleted.rewrap(10);
+        }
+        // The whitespace at the cursor waits for the next key.
+        assert_eq!(marked(&deleted), "one two | four");
+        type_wrapping(&mut deleted, "x", 40);
+        assert_eq!(marked(&deleted), "one two x| four");
     }
 
     #[test]

@@ -81,6 +81,12 @@ impl History {
         self.undone.clear();
     }
 
+    /// The kind of the last edit made, if any.
+    #[must_use]
+    pub fn last_kind(&self) -> Option<EditKind> {
+        self.done.last().map(|group| group.kind)
+    }
+
     /// Ends the current group, so the next edit begins another.
     pub fn close_group(&mut self) {
         if let Some(last) = self.done.last_mut() {

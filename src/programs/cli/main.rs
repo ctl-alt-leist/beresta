@@ -51,6 +51,12 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Wrap the paragraphs of the notes, the project's or those at or under
+    /// the path, to the line length.
+    Format {
+        #[command(flatten)]
+        target: Target,
+    },
     /// Record the project as it stands and list its revisions, latest
     /// first; or name the revision it stands at, or show what one changed.
     History {
@@ -146,6 +152,9 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             let project = target.open()?;
             let document = Document::read(&project)?;
             commands::check::run(&project, &document, &mut output)
+        }
+        Command::Format { target } => {
+            commands::format::run(&target.open()?, &target.path, &mut output)
         }
         Command::History {
             path,

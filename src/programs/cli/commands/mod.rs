@@ -4,6 +4,7 @@
 pub mod build;
 pub mod check;
 pub mod files;
+pub mod format;
 pub mod history;
 pub mod profiles;
 pub mod toc;
