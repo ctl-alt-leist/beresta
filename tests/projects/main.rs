@@ -28,7 +28,7 @@ fn note_paths(project: &Project) -> Vec<String> {
 #[test]
 fn the_sample_compiles_its_sections_then_its_appendices() {
     let project = Project::open(&sample(), None).unwrap();
-    let chapter = "9. The Gauge Principle";
+    let chapter = "The Gauge Principle";
     let expected: Vec<String> = [
         "1. Fibers.md",
         "2. The Gauge Field.md",
@@ -51,7 +51,7 @@ fn the_sample_compiles_its_sections_then_its_appendices() {
 }
 
 #[test]
-fn the_sample_numbers_sections_from_file_numbers_and_letters_its_appendices() {
+fn the_samples_notes_sit_in_a_plain_directory_and_its_appendices_are_lettered() {
     let project = Project::open(&sample(), None).unwrap();
     let places: Vec<(usize, u32, Option<char>)> = project
         .notes
@@ -59,15 +59,17 @@ fn the_sample_numbers_sections_from_file_numbers_and_letters_its_appendices() {
         .map(|place| (place.heading_offset, place.first_section, place.appendix))
         .collect();
 
-    assert_eq!(places[0], (1, 1, None));
-    assert_eq!(places[7], (1, 8, None));
-    assert_eq!(places[8], (1, 1, Some('a')));
-    assert_eq!(places[10], (1, 1, Some('c')));
+    // `The Gauge Principle` has no number, so it adds no heading level and
+    // each note's sections are numbered from its own first.
+    assert_eq!(places[0], (0, 1, None));
+    assert_eq!(places[7], (0, 1, None));
+    assert_eq!(places[8], (0, 1, Some('a')));
+    assert_eq!(places[10], (0, 1, Some('c')));
 }
 
 #[test]
 fn a_project_is_found_from_any_path_inside_it() {
-    let note = sample().join("9. The Gauge Principle/1. Fibers.md");
+    let note = sample().join("The Gauge Principle/1. Fibers.md");
 
     assert_eq!(
         find_root(&note).unwrap(),
@@ -188,7 +190,7 @@ fn every_sample_note_reads_whole() {
 }
 
 #[test]
-fn the_sample_numbers_its_equations_by_section_and_by_letter() {
+fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
     use pinax::document::model::Document;
 
     let project = Project::open(&sample(), None).unwrap();
@@ -204,7 +206,7 @@ fn the_sample_numbers_its_equations_by_section_and_by_letter() {
 
     assert_eq!(
         first_label("2. The Gauge Field.md").as_deref(),
-        Some("(2.1)")
+        Some("(1.1)")
     );
     assert_eq!(
         first_label("c. Gauging the Root Surface.md").as_deref(),

@@ -6,7 +6,7 @@
 //! figure's number and printed width. `reference.json` holds these as the
 //! earlier compiler printed them; README.md says how it was made.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pinax::build::lay_out;
 use pinax::document::layout::pages::{Item, Page};
@@ -39,10 +39,41 @@ fn reference() -> Reference {
     serde_json::from_str(&text).expect("the reference has the expected shape")
 }
 
+/// The sample laid out as the reference was compiled: as a book whose one
+/// chapter, numbered 9, holds the notes. The repository's sample names the
+/// chapter's directory without its number, which makes it a plain directory
+/// and its notes' headings chapter headings, so a copy restores the number.
 fn pages() -> Vec<Page> {
     let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample");
+    let copy = tempfile::tempdir().expect("a temporary directory");
+    copy_tree(&sample, copy.path());
+    std::fs::rename(
+        copy.path().join("The Gauge Principle"),
+        copy.path().join("9. The Gauge Principle"),
+    )
+    .expect("the chapter is numbered");
 
-    lay_out(&sample, None).expect("the sample lays out").pages
+    lay_out(copy.path(), None)
+        .expect("the sample lays out")
+        .pages
+}
+
+/// Copies the project at `from` into `to`, leaving out built PDFs.
+fn copy_tree(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).expect("the sample is readable") {
+        let entry = entry.expect("an entry");
+        let target = to.join(entry.file_name());
+        let is_pdf = entry
+            .path()
+            .extension()
+            .is_some_and(|extension| extension == "pdf");
+        if entry.path().is_dir() {
+            std::fs::create_dir_all(&target).expect("a directory");
+            copy_tree(&entry.path(), &target);
+        } else if !is_pdf {
+            std::fs::copy(entry.path(), &target).expect("a copy");
+        }
+    }
 }
 
 /// The text of `pages`, read as a reader of the page would: runs that

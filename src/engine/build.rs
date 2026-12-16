@@ -1,6 +1,7 @@
 //! Building: a project, or a directory or note inside it, compiled to a PDF
-//! written beside it. `docs/+sample` builds `docs/+sample.pdf`; a chapter
-//! directory builds the chapter beside its directory; `x.md` builds `x.pdf`.
+//! written beside it. a project's directory builds beside the directory, a
+//! chapter's builds beside it in the project (`docs/+sample/The Gauge
+//! Principle` builds `The Gauge Principle.pdf` there), and `x.md` builds `x.pdf`.
 //!
 //! A part of a project is numbered as it is in the whole, so a chapter
 //! built alone shows the numbers the book gives it.
@@ -211,13 +212,13 @@ mod tests {
     #[test]
     fn the_pdf_goes_beside_what_was_built() {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let chapter = directory.path().join("9. The Gauge Principle");
+        let chapter = directory.path().join("The Gauge Principle");
         std::fs::create_dir(&chapter).expect("the chapter");
         let note = chapter.join("1. Fibers.md");
 
         assert_eq!(
             output_path(&chapter),
-            directory.path().join("9. The Gauge Principle.pdf")
+            directory.path().join("The Gauge Principle.pdf")
         );
         assert_eq!(output_path(&note), chapter.join("1. Fibers.pdf"));
     }

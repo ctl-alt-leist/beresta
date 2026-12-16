@@ -58,13 +58,13 @@ fn toc_depth_limits_how_deep_directories_open() {
 
 #[test]
 fn files_lists_the_notes_from_any_path_inside_the_project() {
-    let output = pinax(&["files", "docs/+sample/9. The Gauge Principle/1. Fibers.md"]);
+    let output = pinax(&["files", "docs/+sample/The Gauge Principle/1. Fibers.md"]);
     let files = stdout(&output);
 
     assert_eq!(files.lines().count(), 11);
     assert_eq!(
         files.lines().next(),
-        Some("9. The Gauge Principle/1. Fibers.md")
+        Some("The Gauge Principle/1. Fibers.md")
     );
 }
 
