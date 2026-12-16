@@ -444,7 +444,9 @@ impl<'a> BlockParser<'a, '_> {
     fn block_math(&mut self) -> Option<SyntaxNode> {
         let line = self.lines[self.position].trimmed();
         let opens = line.text.starts_with("$$");
-        let first = scan_delimiters(line.text, 2, true);
+        // Scanned past the opening `$$` only when there is one: a shorter
+        // line, or one starting with a wider character, has no byte 2.
+        let first = scan_delimiters(line.text, if opens { 2 } else { line.text.len() }, true);
         let is_block = opens
             && first
                 .trailing_at
@@ -1117,5 +1119,12 @@ mod tests {
             [SyntaxKind::HtmlBlock]
         );
         assert_eq!(kinds("[^1]: The note."), [SyntaxKind::FootnoteDefinition]);
+    }
+
+    #[test]
+    fn a_line_too_short_for_display_delimiters_is_a_paragraph() {
+        assert_eq!(kinds("w"), [SyntaxKind::Paragraph]);
+        assert_eq!(kinds("φ"), [SyntaxKind::Paragraph]);
+        assert_eq!(kinds("$"), [SyntaxKind::Paragraph]);
     }
 }
