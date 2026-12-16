@@ -92,10 +92,15 @@ fn points((x, y): (f64, f64)) -> (f32, f32) {
 }
 
 impl App {
-    /// The app showing `mode` in a window `window_size` big.
+    /// The app showing `mode` in a window `window_size` big, remembering
+    /// what it opens in `state_folder`, if it is given one.
     #[must_use]
-    pub fn with_mode(title: String, mode: Mode, window_size: (f64, f64)) -> Self {
-        let state_folder = state::folder();
+    pub fn with_mode(
+        title: String,
+        mode: Mode,
+        window_size: (f64, f64),
+        state_folder: Option<PathBuf>,
+    ) -> Self {
         let remembered = state_folder
             .as_deref()
             .map_or_else(Remembered::default, Remembered::load);
@@ -142,13 +147,22 @@ impl App {
     }
 
     /// The app as a launch with nothing named opens it: on the vault last
-    /// open, with its last note, or else on the welcome screen.
+    /// open, with its last note, or else on the welcome screen. Unless
+    /// `is_remembering`, as for a snapshot, it neither reads nor writes
+    /// what it remembers, so it opens nothing the writer last had open and
+    /// changes nothing the next launch opens.
     #[must_use]
-    pub fn launch() -> Self {
+    pub fn launch(is_remembering: bool) -> Self {
+        let state_folder = if is_remembering {
+            state::folder()
+        } else {
+            None
+        };
         let mut app = Self::with_mode(
             "pinax".to_owned(),
             Mode::Welcome(Box::new(Ui::new())),
             WINDOW,
+            state_folder,
         );
         let vault = app.remembered.vault.clone().filter(|vault| vault.is_dir());
         if let Some(vault) = vault {
@@ -156,13 +170,6 @@ impl App {
         }
 
         app
-    }
-
-    /// The app with nothing remembered and nothing to remember into, as
-    /// for a snapshot, which must not change what the next launch opens.
-    pub fn forget_state(&mut self) {
-        self.state_folder = None;
-        self.remembered = Remembered::default();
     }
 
     /// The vault the next launch would open.
@@ -183,7 +190,7 @@ impl App {
             view: PageView::new(laid_out.pages, page_size, window),
         };
 
-        Self::with_mode(laid_out.title, mode, window)
+        Self::with_mode(laid_out.title, mode, window, None)
     }
 
     /// Opens the vault at `root`, and in it `note` or else the note last

@@ -153,10 +153,7 @@ fn open(request: &Request) -> Result<App, String> {
             .map(App::pages)
             .map_err(|error| error.to_string()),
         (None, Some(target)) => {
-            let mut app = App::launch();
-            if request.snapshot.is_some() {
-                app.forget_state();
-            }
+            let mut app = App::launch(request.snapshot.is_none());
             if target.is_dir() {
                 app.open_vault(&target, None);
             } else {
@@ -165,7 +162,7 @@ fn open(request: &Request) -> Result<App, String> {
             }
             Ok(app)
         }
-        (None, None) => Ok(App::launch()),
+        (None, None) => Ok(App::launch(request.snapshot.is_none())),
     }
 }
 
@@ -260,6 +257,13 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_that_does_not_remember_opens_nothing_it_was_not_given() {
+        let app = App::launch(false);
+        assert!(app.remembered_vault().is_none());
+        assert!(matches!(app.mode, Mode::Welcome(_)));
+    }
+
+    #[test]
     fn a_note_opens_in_the_remembered_vault_when_that_holds_it() {
         let root = crate::vault::tests::vault_of(&[
             "Book/.pinax/book.toml",
@@ -302,7 +306,7 @@ mod tests {
             page_size: (100.0, 100.0),
             view,
         };
-        let mut app = App::with_mode(String::new(), mode, (148.0, 148.0));
+        let mut app = App::with_mode(String::new(), mode, (148.0, 148.0), None);
         app.compose(1.0);
         match gpu::render_to_pixels(&app.scene, DESK, 148, 148) {
             Ok(pixels) => {
