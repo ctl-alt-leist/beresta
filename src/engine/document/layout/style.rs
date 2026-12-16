@@ -120,6 +120,10 @@ pub struct TextStyle {
     pub align: Align,
     /// Whether words break at hyphenation points, or only at written hyphens.
     pub hyphenates: bool,
+    /// The fewest lines of a paragraph left at the foot of a page.
+    pub orphans: usize,
+    /// The fewest lines of a paragraph carried to the top of the next.
+    pub widows: usize,
     /// The color.
     pub color: Color,
 }
@@ -291,6 +295,20 @@ impl Reader<'_> {
             .setting(key)
             .and_then(toml::Value::as_bool)
             .unwrap_or(false)
+    }
+
+    /// A count of at least one, such as the lines widows keep together.
+    fn count(&mut self, key: &str, fallback: usize) -> usize {
+        let value = self.profile.setting(key);
+        let count = value
+            .and_then(toml::Value::as_integer)
+            .and_then(|integer| usize::try_from(integer).ok())
+            .filter(|count| *count >= 1);
+        if count.is_none() {
+            self.report(key, "a whole number of at least one");
+        }
+
+        count.unwrap_or(fallback)
     }
 
     fn number(&mut self, key: &str, fallback: f32) -> f32 {
@@ -466,6 +484,8 @@ impl Reader<'_> {
             paragraph_indent: self.length("typography.paragraph_indent", base, 0.0),
             align: self.align("typography.text_align", Align::Justify),
             hyphenates: self.text("typography.hyphens") != "manual",
+            orphans: self.count("typography.orphans", 2),
+            widows: self.count("typography.widows", 2),
             color: self.color("styling.text_color"),
         }
     }
