@@ -48,6 +48,46 @@ pub fn find_image(name: &str, note_directory: &Path, root: &Path) -> Option<Path
         .find(|candidate| candidate.is_file())
 }
 
+/// The images a note in `note_directory` can name by their file name
+/// alone: those in each level's `+figures/` and `+images/`, nearest first,
+/// sorted within a directory, each name once, as the nearest wins.
+#[must_use]
+pub fn reachable_images(note_directory: &Path, root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for level in levels(note_directory, root) {
+        for directory in ASSET_DIRECTORIES {
+            let mut here: Vec<String> = std::fs::read_dir(level.join(directory))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| entry.path().is_file() && is_image(&entry.path()))
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.starts_with('.'))
+                .collect();
+            here.sort();
+            for name in here {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+
+    names
+}
+
+/// Whether `path` names an image a figure can show, by its extension.
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_lowercase().as_str(),
+                "svg" | "png" | "jpg" | "jpeg"
+            )
+        })
+}
+
 /// The directories from `note_directory` up to `root`, nearest first; only
 /// the note's own when it is not inside the root.
 fn levels(note_directory: &Path, root: &Path) -> Vec<PathBuf> {
@@ -60,4 +100,29 @@ fn levels(note_directory: &Path, root: &Path) -> Vec<PathBuf> {
     }
 
     levels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_reaches_the_images_of_its_level_and_those_above_the_nearest_first() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let chapter = root.path().join("1. Chapter");
+        for (folder, name) in [
+            ("+figures", "shared.svg"),
+            ("+figures", "loop.svg"),
+            ("1. Chapter/+figures", "loop.svg"),
+            ("1. Chapter/+images", "photo.jpg"),
+            ("1. Chapter/+figures", "notes.txt"),
+        ] {
+            std::fs::create_dir_all(root.path().join(folder)).expect("the folder");
+            std::fs::write(root.path().join(folder).join(name), "").expect("the file");
+        }
+        assert_eq!(
+            reachable_images(&chapter, root.path()),
+            ["loop.svg", "photo.jpg", "shared.svg"]
+        );
+    }
 }

@@ -14,8 +14,12 @@ use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
+use pinax::editor::completion::Names;
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
+use pinax::project::images::reachable_images;
+
+use crate::completing::Completing;
 use pinax::project::Project;
 use pinax::project::profile::Profile;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -186,6 +190,11 @@ pub struct NotePane {
     /// How far across the cursor goes on moving up or down, kept through
     /// a run of such moves so it comes back after a short line.
     goal_x: Option<f32>,
+    /// The notes a link can name, by their paths in the vault, which the
+    /// workspace gives it.
+    pub notes: Vec<String>,
+    /// The names offered as the writer types, while there are any.
+    pub completing: Option<Completing>,
 }
 
 impl NotePane {
@@ -215,6 +224,8 @@ impl NotePane {
             save_due: None,
             opened: Instant::now(),
             goal_x: None,
+            notes: Vec::new(),
+            completing: None,
         };
         pane.relayout();
 
@@ -289,6 +300,8 @@ impl NotePane {
             self.editor.set_has_cursor(true);
         }
         let before = self.editor.text().to_owned();
+        let is_typing = matches!(action, Action::Type(_) | Action::Run(Command::Backspace));
+        let chosen = self.choose(&action);
         let is_vertical = matches!(
             action,
             Action::Run(Command::Move {
@@ -299,7 +312,7 @@ impl NotePane {
         if !is_vertical {
             self.goal_x = None;
         }
-        let handled = match action {
+        let handled = chosen.unwrap_or_else(|| match action {
             Action::Run(Command::Move {
                 unit: Unit::Line,
                 forward,
@@ -321,15 +334,109 @@ impl NotePane {
             // The clipboard is the app's to reach; these come back through
             // `cut` and `paste`.
             Action::Copy | Action::Cut | Action::Paste | Action::Nothing => false,
-        };
+        });
         if self.editor.text() == before {
             self.relayout();
         } else {
             self.editor.rewrap(self.line_length());
             self.changed(now);
         }
+        if chosen.is_none() {
+            self.completing = if is_typing { self.offer() } else { None };
+        }
 
         handled
+    }
+
+    /// What a key does while names are offered: Up and Down move the
+    /// choice, Enter and Tab take it, Escape puts the list away. None when
+    /// no names are offered or the key is not one of these.
+    fn choose(&mut self, action: &Action) -> Option<bool> {
+        let completing = self.completing.as_mut()?;
+        let chosen = match action {
+            Action::Run(Command::Move {
+                unit: Unit::Line,
+                forward,
+                extend: false,
+            }) => {
+                completing.step(if *forward { 1 } else { -1 });
+                Some(true)
+            }
+            Action::Run(Command::Enter | Command::Indent) => {
+                let completing = self.completing.take()?;
+                if let Some(choice) = completing.chosen() {
+                    self.editor.accept(&completing.completion, choice);
+                }
+                Some(true)
+            }
+            Action::Run(Command::PutCursorDown) => {
+                self.completing = None;
+                Some(true)
+            }
+            _ => None,
+        };
+
+        chosen
+    }
+
+    /// The names to offer at the cursor, if it is where a name goes.
+    fn offer(&self) -> Option<Completing> {
+        let head = self.editor.selection().main().head;
+        let text = self.editor.text();
+        let line_start = text[..head].rfind('\n').map_or(0, |at| at + 1);
+        let before = &text[line_start..head];
+        // Gathering the names reads the project's folders, so it waits
+        // until a name could go here.
+        let may_name = before.contains("[[") || before.contains("[@") || before.starts_with(":::");
+
+        may_name
+            .then(|| self.editor.completion(&self.names()))
+            .flatten()
+            .map(Completing::new)
+    }
+
+    /// What the note can name: the vault's notes, the document's labels
+    /// with what they print, the bibliography's works, and the images in
+    /// reach of the note.
+    #[must_use]
+    pub fn names(&self) -> Names {
+        let directory = self.path.parent().unwrap_or(&self.path);
+        let root = self
+            .among
+            .as_ref()
+            .map_or(directory, |among| among.project.root.as_path());
+        let references = self.among.as_ref().map_or_else(Vec::new, |among| {
+            among
+                .document
+                .references
+                .iter()
+                .map(|(label, printed)| (label.clone(), printed.clone()))
+                .collect()
+        });
+        let library = self
+            .among
+            .as_ref()
+            .and_then(|among| among.project.bibliography.as_ref())
+            .map_or_else(Vec::new, |bibliography| {
+                bibliography
+                    .references
+                    .values()
+                    .map(|work| {
+                        let year = work.year.as_deref().unwrap_or_default();
+                        (
+                            work.handle.clone(),
+                            format!("{} {year}", work.authors).trim().to_owned(),
+                        )
+                    })
+                    .collect()
+            });
+
+        Names {
+            notes: self.notes.clone(),
+            references,
+            library,
+            figures: reachable_images(directory, root),
+        }
     }
 
     /// The longest a paragraph's source line runs: the project's line
@@ -845,6 +952,84 @@ mod tests {
         assert!(!drawn(&pane).contains("**"), "{}", drawn(&pane));
         pane.release();
         assert!(drawn(&pane).contains("**"), "{}", drawn(&pane));
+    }
+
+    #[test]
+    fn names_are_offered_as_a_link_a_citation_or_a_figure_is_typed() {
+        let (root, pane) = pane("");
+        std::fs::write(
+            root.path().join("works.toml"),
+            "[[papers]]\nhandle = \"page-1993\"\nauthors = \"Don N. Page\"\nyear = 1993\n\n\
+             [[papers]]\nhandle = \"hawking-1975\"\nauthors = \"Stephen Hawking\"\nyear = 1975\n",
+        )
+        .expect("the bibliography");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[bibliography]\nreferences_file = \"works.toml\"\n",
+        )
+        .expect("the profile");
+        std::fs::create_dir(root.path().join("+figures")).expect("the figures");
+        std::fs::write(root.path().join("+figures/loop.svg"), "").expect("an image");
+        let mut pane = NotePane::open(pane.path.clone()).expect("it opens again");
+        pane.editor.set_has_cursor(true);
+        pane.notes = vec!["1. Bundles/1. Fibers.md".to_owned()];
+        let now = Instant::now();
+        let type_in = |pane: &mut NotePane, typed: &str| {
+            for character in typed.chars() {
+                pane.key(Action::Type(character.to_string()), now);
+            }
+        };
+        let offered = |pane: &NotePane| -> Vec<String> {
+            pane.completing
+                .as_ref()
+                .map_or_else(Vec::new, |completing| {
+                    completing
+                        .completion
+                        .choices
+                        .iter()
+                        .map(|choice| choice.label.clone())
+                        .collect()
+                })
+        };
+        let run = |pane: &mut NotePane, command: Command| {
+            pane.key(Action::Run(command), now);
+        };
+        let down = Command::Move {
+            unit: Unit::Line,
+            forward: true,
+            extend: false,
+        };
+
+        type_in(&mut pane, "See [@");
+        assert_eq!(offered(&pane), ["hawking-1975", "page-1993"]);
+        run(&mut pane, down);
+        run(&mut pane, Command::Enter);
+        assert_eq!(pane.editor.text(), "See [@page-1993]");
+        assert!(pane.completing.is_none());
+
+        run(&mut pane, Command::SelectAll);
+        type_in(&mut pane, "A [[fib");
+        assert_eq!(offered(&pane), ["1. Fibers"]);
+        run(&mut pane, Command::Indent);
+        assert_eq!(pane.editor.text(), "A [[1. Fibers]]");
+
+        run(&mut pane, Command::SelectAll);
+        type_in(&mut pane, "::: figure l");
+        assert_eq!(offered(&pane), ["loop.svg"]);
+        run(&mut pane, Command::PutCursorDown);
+        assert!(pane.completing.is_none() && pane.editor.has_cursor());
+        let across = |forward| Command::Move {
+            unit: Unit::Character,
+            forward,
+            extend: false,
+        };
+        run(&mut pane, across(false));
+        assert!(pane.completing.is_none(), "moving offers nothing");
+        run(&mut pane, across(true));
+        run(&mut pane, Command::Backspace);
+        assert_eq!(offered(&pane), ["loop.svg"]);
+        type_in(&mut pane, "x");
+        assert!(pane.completing.is_none(), "nothing fits");
     }
 
     #[test]

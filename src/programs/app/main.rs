@@ -4,6 +4,7 @@
 //! `--pages <project>` shows a document's pages as they print.
 
 mod app;
+mod completing;
 mod find;
 mod gpu;
 mod note;
@@ -85,6 +86,8 @@ struct Request {
     snapshot: Option<PathBuf>,
     /// Where to place the cursor in the note first.
     cursor: Option<usize>,
+    /// What to type at the cursor first, key by key.
+    typed: Option<String>,
     /// What to find in the note first, with the find bar open.
     find: Option<String>,
     /// What to search the vault for first, with the search open.
@@ -105,6 +108,10 @@ impl Request {
                 request.is_paged = true;
             } else if argument == "--find" {
                 request.find = arguments
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned());
+            } else if argument == "--type" {
+                request.typed = arguments
                     .next()
                     .map(|value| value.to_string_lossy().into_owned());
             } else if argument == "--search" {
@@ -177,6 +184,12 @@ fn main() -> ExitCode {
                 pane.editor.select(offset, offset);
                 pane.editor.set_has_cursor(true);
                 pane.relayout();
+                for character in request.typed.as_deref().unwrap_or_default().chars() {
+                    pane.key(
+                        note::Action::Type(character.to_string()),
+                        std::time::Instant::now(),
+                    );
+                }
                 pane.reveal_cursor(height);
             }
         }
@@ -236,6 +249,8 @@ mod tests {
             "12",
             "--find",
             "gauge field",
+            "--type",
+            "[@",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -246,6 +261,7 @@ mod tests {
                 pages: None,
                 snapshot: Some(PathBuf::from("out.png")),
                 cursor: Some(12),
+                typed: Some("[@".to_owned()),
                 find: Some("gauge field".to_owned()),
                 search: None,
                 is_paged: false,

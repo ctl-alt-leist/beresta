@@ -250,6 +250,21 @@ impl Workspace {
         }
     }
 
+    /// The vault's notes, by their paths within it, as a link names them.
+    fn note_names(&self) -> Vec<String> {
+        self.vault
+            .notes()
+            .into_iter()
+            .map(|note| {
+                note.path
+                    .strip_prefix(&self.vault.root)
+                    .unwrap_or(&note.path)
+                    .display()
+                    .to_string()
+            })
+            .collect()
+    }
+
     fn open_note(&mut self, path: &Path) {
         self.save();
         let was_paged = self.paged.take().is_some();
@@ -259,6 +274,7 @@ impl Workspace {
                 if self.citations.is_some() {
                     pane.set_citations(self.citations);
                 }
+                pane.notes = self.note_names();
                 self.note = Some(pane);
                 self.fit_note();
                 if was_paged {
@@ -527,6 +543,9 @@ impl Workspace {
     }
 
     fn press_beneath(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
+        if let Some(pane) = self.note.as_mut() {
+            pane.completing = None;
+        }
         self.pressed = Some(self.region_at(point));
         self.is_dragging = false;
         self.is_pressing_note = false;
@@ -825,6 +844,10 @@ impl Workspace {
         let profile_changed = paths.iter().any(|path| is_profile(path));
         if tree_changed {
             self.vault = Vault::read(&self.vault.root);
+            let names = self.note_names();
+            if let Some(pane) = self.note.as_mut() {
+                pane.notes = names;
+            }
         }
         let note_changed = self.note.as_mut().is_some_and(|pane| {
             let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
@@ -890,11 +913,33 @@ impl Workspace {
             items.extend(bar.items(&mut self.ui, origin, tally, is_focused));
         }
         items.extend(self.status_bar());
+        items.extend(self.completion_items());
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
         }
 
         items
+    }
+
+    /// The names offered at the cursor, in a list under its line.
+    fn completion_items(&mut self) -> Vec<Item> {
+        let (x, y) = self.column_origin();
+        let zoom = self.zoom();
+        let placed = self
+            .note
+            .as_ref()
+            .filter(|_| self.paged.is_none())
+            .and_then(|pane| {
+                let completing = pane.completing.as_ref()?;
+                let caret = pane.view.caret(pane.editor.selection().main().head)?;
+                let left = x + zoom * caret.x;
+                let line = (y + zoom * caret.top, y + zoom * (caret.top + caret.height));
+                Some((completing.clone(), left, line))
+            });
+
+        placed.map_or_else(Vec::new, |(completing, left, line)| {
+            completing.items(&mut self.ui, left, line, self.size)
+        })
     }
 
     /// The title bar: the sidebar's button, and the note's name centered
