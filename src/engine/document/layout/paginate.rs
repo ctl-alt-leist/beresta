@@ -2,20 +2,28 @@
 //!
 //! A slice is the smallest unit a page break may not split: a line of a
 //! paragraph, a table row, a figure with its caption. Space between slices
-//! belongs to the slice after it and is dropped at the top of a page. A
-//! slice that keeps with the next breaks the page early when the run it
-//! keeps does not fit, unless no page could hold that run.
-//!
-//! A figure is a float. It is set where it was written when it fits there;
-//! otherwise it waits while the text after it fills the page, and opens the
-//! next page, before that page's text, with any others waiting, in the
-//! order they were written. A hard break, a title page or the start of a
-//! chapter, and the end of the document send out every figure still
-//! waiting first, so no figure crosses into another chapter.
+//! belongs to the slice after it and is dropped at the top of a column. A
+//! slice that keeps with the next breaks the column early when the run it
+//! keeps does not fit, unless no column could hold that run.
 //!
 //! With several columns, slices fill the first column of a page, then the
-//! next beside it, and the page turns after the last. A float that waits
-//! opens the next column.
+//! next beside it, and the page turns after the last.
+//!
+//! A figure is a float, placed by the first of these that holds it:
+//!
+//! 1. where it was written;
+//! 2. later in its section: it waits while the text after it fills the
+//!    column, and opens the next column, if its section is still running
+//!    there;
+//! 3. earlier in its section: in the same column, right after the section's
+//!    heading when that heading is in the column, otherwise at the column's
+//!    top, and the text it displaces moves on;
+//! 4. steps 2 and 3 again within the section one level up;
+//! 5. where it was written, leaving the rest of the column empty and
+//!    opening the next with the figure.
+//!
+//! Figures waiting keep the order they were written in. A hard break, a
+//! title page, and the end of the document end every section.
 
 use std::collections::VecDeque;
 
@@ -25,17 +33,17 @@ use crate::document::layout::pages::{Item, Page};
 pub enum Slice {
     /// Content, its items placed from the slice's top.
     Content {
-        /// Space wanted above it, dropped at the top of a page.
+        /// Space wanted above it, dropped at the top of a column.
         space_before: f32,
         /// Its height.
         height: f32,
         /// What it draws.
         items: Vec<Item>,
-        /// Whether it stays on the page of the slice after it.
+        /// Whether it stays in the column of the slice after it.
         keep_with_next: bool,
     },
-    /// A figure and its caption, which may wait for a later page rather
-    /// than leave a gap where it was written.
+    /// A figure and its caption, which may be set elsewhere in its section
+    /// rather than leave a gap where it was written.
     Float {
         /// Space wanted above and below it.
         space: f32,
@@ -43,6 +51,14 @@ pub enum Slice {
         height: f32,
         /// What it draws, placed from its top.
         items: Vec<Item>,
+    },
+    /// The start of a section: it ends every section of its level and
+    /// deeper.
+    Section {
+        /// Its heading's level, from 1 for a chapter.
+        level: usize,
+        /// How many slices after this one set its heading.
+        heading: usize,
     },
     /// A page of its own, with no page number: a title page or a divider.
     TitlePage(Vec<Item>),
@@ -71,65 +87,61 @@ pub struct Area {
 #[must_use]
 pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, bool)> {
     let kept = kept_heights(&slices);
-    let (top, bottom) = (area.top, area.bottom);
+    let mut queue: VecDeque<(Slice, f32)> = slices.into_iter().zip(kept).collect();
     let mut pager = Pager {
         area,
         pages: Vec::new(),
         current: Page::default(),
         column: 0,
-        y: top,
-        is_empty: true,
+        placed: Vec::new(),
+        y: area.top,
         gap: 0.0,
+        level: 0,
         waiting: VecDeque::new(),
     };
 
-    for (slice, kept) in slices.into_iter().zip(kept) {
-        match slice {
-            Slice::TitlePage(items) => {
-                pager.send_waiting();
-                pager.finish_page();
-                pager.pages.push((Page { items }, false));
-            }
-            Slice::PageBreak => {
-                pager.send_waiting();
-                pager.finish_page();
-            }
-            Slice::Content {
-                space_before,
-                height,
-                items,
-                keep_with_next,
-            } => {
-                let run = if keep_with_next && height + kept <= bottom - top {
-                    kept
-                } else {
-                    0.0
-                };
-                // Floats that open a page may leave too little room, so
-                // turn pages until the slice fits or stands alone.
-                while !pager.is_empty && !pager.fits(space_before, height + run) {
-                    pager.next_column();
-                }
-                pager.place(space_before, height, items);
-            }
-            Slice::Float {
-                space,
-                height,
-                items,
-            } => {
-                let is_first = pager.waiting.is_empty();
-                if is_first && (pager.is_empty || pager.fits(space, height)) {
-                    pager.place_float(space, height, items);
-                } else {
-                    pager.waiting.push_back((space, height, items));
-                }
+    // The end of the document ends every section, as a page break does.
+    queue.push_back((Slice::PageBreak, 0.0));
+
+    while let Some((slice, kept)) = queue.pop_front() {
+        // A slice that ends sections first settles the figures bound to
+        // them; text a figure displaces is set again before it.
+        let ending = match &slice {
+            Slice::Section { level, .. } => Some(*level),
+            Slice::TitlePage(_) | Slice::PageBreak => Some(0),
+            Slice::Content { .. } | Slice::Float { .. } => None,
+        };
+        let displaced = ending.map_or_else(Vec::new, |level| pager.settle(level));
+        if displaced.is_empty() {
+            pager.take(slice, kept);
+        } else {
+            queue.push_front((slice, kept));
+            for entry in displaced.into_iter().rev() {
+                queue.push_front(entry);
             }
         }
     }
-    pager.send_waiting();
     pager.finish_page();
 
     pager.pages
+}
+
+/// A slice set in the open column, which stays open to change until the
+/// column is full.
+struct Placed {
+    slice: Slice,
+    kept: f32,
+}
+
+/// A figure that did not fit where it was written.
+struct Waiting {
+    space: f32,
+    height: f32,
+    items: Vec<Item>,
+    /// The deepest section level it may not leave by moving later.
+    level: usize,
+    /// How many slices of the open column come before where it was written.
+    written_at: usize,
 }
 
 /// The state of filling pages.
@@ -139,20 +151,91 @@ struct Pager {
     current: Page,
     /// The column being filled, from zero at the left.
     column: usize,
-    /// How far down the current column is filled.
+    /// What the open column holds, top to bottom.
+    placed: Vec<Placed>,
+    /// How far down the open column is filled.
     y: f32,
-    /// Whether the current column is empty.
-    is_empty: bool,
     /// Space owed below the last float placed.
     gap: f32,
-    /// Floats that did not fit where they were written, in order.
-    waiting: VecDeque<(f32, f32, Vec<Item>)>,
+    /// The level of the section being set, 0 before any heading.
+    level: usize,
+    /// Figures that did not fit where they were written, in order.
+    waiting: VecDeque<Waiting>,
 }
 
 impl Pager {
+    fn is_empty(&self) -> bool {
+        !self
+            .placed
+            .iter()
+            .any(|placed| !matches!(placed.slice, Slice::Section { .. }))
+    }
+
+    /// Sets `slice` where the column has reached.
+    fn take(&mut self, slice: Slice, kept: f32) {
+        match slice {
+            Slice::TitlePage(items) => {
+                self.send_waiting();
+                self.finish_page();
+                self.pages.push((Page { items }, false));
+            }
+            Slice::PageBreak => {
+                self.send_waiting();
+                self.finish_page();
+            }
+            Slice::Section { level, .. } => {
+                self.level = level;
+                self.placed.push(Placed { slice, kept });
+            }
+            Slice::Content {
+                space_before,
+                height,
+                keep_with_next,
+                ..
+            } => {
+                let run = if keep_with_next && height + kept <= self.area.bottom - self.area.top {
+                    kept
+                } else {
+                    0.0
+                };
+                // Floats that open a column may leave too little room, so
+                // turn columns until the slice fits or stands alone.
+                while !self.is_empty() && !self.fits(space_before, height + run) {
+                    self.next_column();
+                }
+                self.place(slice, kept);
+            }
+            Slice::Float {
+                space,
+                height,
+                items,
+            } => {
+                let is_first = self.waiting.is_empty();
+                if is_first && (self.is_empty() || self.fits(space, height)) {
+                    self.place(
+                        Slice::Float {
+                            space,
+                            height,
+                            items,
+                        },
+                        kept,
+                    );
+                } else {
+                    self.waiting.push_back(Waiting {
+                        space,
+                        height,
+                        items,
+                        level: self.level,
+                        written_at: self.placed.len(),
+                    });
+                }
+            }
+        }
+    }
+
     /// The space above a slice wanting `space`: none at the top of a column.
     fn space_above(&self, space: f32) -> f32 {
-        if self.is_empty {
+        if self.is_empty() {
             0.0
         } else {
             space.max(self.gap)
@@ -163,56 +246,230 @@ impl Pager {
         self.y + self.space_above(space) + height <= self.area.bottom
     }
 
-    fn place(&mut self, space: f32, height: f32, items: Vec<Item>) {
-        self.y += self.space_above(space);
-        let y = self.y;
-        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
-        let x = self.column as f32 * self.area.column_step;
-        self.current
-            .items
-            .extend(items.into_iter().map(|item| item.moved(x, y)));
-        self.y += height;
-        self.is_empty = false;
-        self.gap = 0.0;
+    /// Adds a content slice or float to the open column.
+    fn place(&mut self, slice: Slice, kept: f32) {
+        let (space, height, gap) = match &slice {
+            Slice::Content {
+                space_before,
+                height,
+                ..
+            } => (*space_before, *height, 0.0),
+            Slice::Float { space, height, .. } => (*space, *height, *space),
+            Slice::Section { .. } | Slice::TitlePage(_) | Slice::PageBreak => (0.0, 0.0, 0.0),
+        };
+        self.y += self.space_above(space) + height;
+        self.gap = gap;
+        self.placed.push(Placed { slice, kept });
     }
 
-    fn place_float(&mut self, space: f32, height: f32, items: Vec<Item>) {
-        self.place(space, height, items);
-        self.gap = space;
+    /// Settles the figures waiting when a section of `level` begins, 0 for
+    /// the end of them all, and returns what a figure set earlier in the
+    /// column displaced, to be set again.
+    fn settle(&mut self, level: usize) -> Vec<(Slice, f32)> {
+        let mut displaced = Vec::new();
+        let figures = std::mem::take(&mut self.waiting);
+
+        for mut figure in figures {
+            figure.written_at = figure.written_at.min(self.placed.len());
+            let parent = figure.level.saturating_sub(1);
+            let has_parent = figure.level > 0;
+            if figure.level < level {
+                // Its section runs on, so it may still move later.
+                self.waiting.push_back(figure);
+            } else if let Some(at) = self.room_before(&figure, figure.level) {
+                displaced.extend(self.insert(at, figure));
+            } else if has_parent && parent < level {
+                // The section one level up runs on: wait in it.
+                figure.level = parent;
+                self.waiting.push_back(figure);
+            } else if let Some(at) = has_parent
+                .then(|| self.room_before(&figure, parent))
+                .flatten()
+            {
+                displaced.extend(self.insert(at, figure));
+            } else {
+                displaced.extend(self.leave_gap(figure));
+            }
+        }
+
+        displaced
+    }
+
+    /// Where in the open column a figure may go earlier within its section
+    /// of `level`: right after that section's heading when the heading is in
+    /// the column, otherwise at the column's top; none when it does not fit
+    /// there.
+    fn room_before(&self, figure: &Waiting, level: usize) -> Option<usize> {
+        let at = self.placed[..figure.written_at]
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(marker, placed)| match placed.slice {
+                Slice::Section {
+                    level: start,
+                    heading,
+                } if start <= level => Some(marker + 1 + heading),
+                _ => None,
+            })
+            .map_or(0, |at| at.min(figure.written_at));
+        // Nor before a figure written earlier.
+        let after_figures = self.placed[..figure.written_at]
+            .iter()
+            .rposition(|placed| matches!(placed.slice, Slice::Float { .. }))
+            .map_or(0, |last| last + 1);
+        let at = at.max(after_figures);
+        let top = self.height_to(at);
+        let space = if at == 0 { 0.0 } else { figure.space };
+
+        (top + space + figure.height <= self.area.bottom).then_some(at)
+    }
+
+    /// How far down the column the slice at `at` would start.
+    fn height_to(&self, at: usize) -> f32 {
+        let mut y = self.area.top;
+        let mut gap = 0.0;
+        let mut is_empty = true;
+        for placed in &self.placed[..at] {
+            let (space, height, next_gap) = match &placed.slice {
+                Slice::Content {
+                    space_before,
+                    height,
+                    ..
+                } => (*space_before, *height, 0.0),
+                Slice::Float { space, height, .. } => (*space, *height, *space),
+                _ => continue,
+            };
+            y += if is_empty { 0.0 } else { space.max(gap) } + height;
+            gap = next_gap;
+            is_empty = false;
+        }
+
+        y
+    }
+
+    /// Sets `figure` at `at` in the open column, and returns what followed
+    /// it there, to be set again after it.
+    fn insert(&mut self, at: usize, figure: Waiting) -> Vec<(Slice, f32)> {
+        let after = self.reopen(at);
+        self.place(
+            Slice::Float {
+                space: figure.space,
+                height: figure.height,
+                items: figure.items,
+            },
+            0.0,
+        );
+
+        after
+    }
+
+    /// Ends the column where `figure` was written, leaving the rest of it
+    /// empty, and opens the next with it.
+    fn leave_gap(&mut self, figure: Waiting) -> Vec<(Slice, f32)> {
+        let after = self.reopen(figure.written_at);
+        self.next_column();
+        self.place(
+            Slice::Float {
+                space: figure.space,
+                height: figure.height,
+                items: figure.items,
+            },
+            0.0,
+        );
+
+        after
+    }
+
+    /// Takes everything from `at` out of the open column, which then ends
+    /// where that slice began.
+    fn reopen(&mut self, at: usize) -> Vec<(Slice, f32)> {
+        let after: Vec<(Slice, f32)> = self
+            .placed
+            .drain(at..)
+            .map(|placed| (placed.slice, placed.kept))
+            .collect();
+        let gap = self.placed.last().map_or(0.0, |placed| match placed.slice {
+            Slice::Float { space, .. } => space,
+            _ => 0.0,
+        });
+        self.y = self.height_to(self.placed.len());
+        self.gap = gap;
+
+        after
+    }
+
+    /// Draws the open column onto the page.
+    fn close_column(&mut self) {
+        #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
+        let x = self.column as f32 * self.area.column_step;
+        let mut y = self.area.top;
+        let mut gap = 0.0;
+        let mut is_empty = true;
+        for placed in std::mem::take(&mut self.placed) {
+            let (space, height, items, next_gap) = match placed.slice {
+                Slice::Content {
+                    space_before,
+                    height,
+                    items,
+                    ..
+                } => (space_before, height, items, 0.0),
+                Slice::Float {
+                    space,
+                    height,
+                    items,
+                } => (space, height, items, space),
+                _ => continue,
+            };
+            y += if is_empty { 0.0 } else { space.max(gap) };
+            let top = y;
+            self.current
+                .items
+                .extend(items.into_iter().map(|item| item.moved(x, top)));
+            y += height;
+            gap = next_gap;
+            is_empty = false;
+        }
+        self.y = self.area.top;
+        self.gap = 0.0;
     }
 
     /// Ends the current page, if anything is on it.
     fn finish_page(&mut self) {
+        self.close_column();
         if !self.current.items.is_empty() {
             self.pages.push((std::mem::take(&mut self.current), true));
         }
         self.column = 0;
-        self.start_column();
     }
 
-    fn start_column(&mut self) {
-        self.y = self.area.top;
-        self.is_empty = true;
-        self.gap = 0.0;
-    }
-
-    /// Ends the current column, and the page after its last, and opens the
+    /// Ends the open column, and the page after its last, and opens the
     /// next with the floats waiting, as many as fit; the first always goes,
     /// so a float taller than the column still finds one.
     fn next_column(&mut self) {
         if self.column + 1 < self.area.columns {
+            self.close_column();
             self.column += 1;
-            self.start_column();
         } else {
             self.finish_page();
         }
-        while let Some((space, height, _)) = self.waiting.front() {
-            if !(self.is_empty || self.fits(*space, *height)) {
+        while let Some(figure) = self.waiting.front() {
+            if !(self.is_empty() || self.fits(figure.space, figure.height)) {
                 break;
             }
-            if let Some((space, height, items)) = self.waiting.pop_front() {
-                self.place_float(space, height, items);
+            if let Some(figure) = self.waiting.pop_front() {
+                self.place(
+                    Slice::Float {
+                        space: figure.space,
+                        height: figure.height,
+                        items: figure.items,
+                    },
+                    0.0,
+                );
             }
+        }
+        // Figures still waiting were written in a column now closed.
+        for figure in &mut self.waiting {
+            figure.written_at = 0;
         }
     }
 
@@ -226,7 +483,7 @@ impl Pager {
 
 /// For each slice, the height of the slices kept with it after it: the run
 /// of content slices that each keep with the next, ending at the first that
-/// does not. A float does not break the run, since it may be set elsewhere.
+/// does not. A float or a section's start does not break the run.
 fn kept_heights(slices: &[Slice]) -> Vec<f32> {
     let mut kept = vec![0.0; slices.len()];
     // The next content slice: its space above and height, whether it keeps
@@ -249,7 +506,7 @@ fn kept_heights(slices: &[Slice]) -> Vec<f32> {
                 }
                 next = Some((*space_before, *height, *keep_with_next, kept[position]));
             }
-            Slice::Float { .. } => {}
+            Slice::Float { .. } | Slice::Section { .. } => {}
             Slice::TitlePage(_) | Slice::PageBreak => next = None,
         }
     }
@@ -375,8 +632,9 @@ mod tests {
             area(100.0),
         );
 
-        // The small figure fits, but does not jump the one written before it.
-        assert_eq!(heights(&pages), [vec![60.0, 20.0], vec![50.0, 10.0]]);
+        // The end of the document ends the figures' section, so they go
+        // before their text, the small one after the one written before it.
+        assert_eq!(heights(&pages), [vec![50.0, 10.0], vec![60.0, 20.0]]);
     }
 
     #[test]
@@ -391,7 +649,8 @@ mod tests {
             area(100.0),
         );
 
-        assert_eq!(heights(&pages), [vec![60.0], vec![50.0], vec![20.0]]);
+        // The break ends the section, so the figure goes before its text.
+        assert_eq!(heights(&pages), [vec![50.0], vec![60.0], vec![20.0]]);
     }
 
     #[test]
@@ -401,7 +660,8 @@ mod tests {
             area(100.0),
         );
 
-        assert_eq!(heights(&pages), [vec![60.0, 20.0], vec![150.0]]);
+        // It fits nowhere in its section, so it leaves a gap where written.
+        assert_eq!(heights(&pages), [vec![60.0], vec![150.0], vec![20.0]]);
     }
 
     #[test]
@@ -466,5 +726,114 @@ mod tests {
         );
 
         assert_eq!(heights(&pages), [vec![60.0, 20.0, 50.0, 20.0]]);
+    }
+
+    fn section(level: usize) -> Slice {
+        Slice::Section { level, heading: 1 }
+    }
+
+    #[test]
+    fn a_figure_waits_for_the_next_page_while_its_section_runs_on() {
+        let pages = paginate(
+            vec![
+                section(2),
+                content(10.0, true),
+                content(50.0, false),
+                float(50.0),
+                content(30.0, false),
+                content(30.0, false),
+            ],
+            area(100.0),
+        );
+
+        assert_eq!(heights(&pages), [vec![10.0, 50.0, 30.0], vec![50.0, 30.0]]);
+    }
+
+    #[test]
+    fn a_figure_whose_section_ends_goes_after_its_heading() {
+        let pages = paginate(
+            vec![
+                section(2),
+                content(10.0, true),
+                content(20.0, false),
+                content(20.0, false),
+                float(50.0),
+                content(10.0, false),
+                section(2),
+                content(10.0, true),
+                content(10.0, false),
+            ],
+            area(100.0),
+        );
+
+        // The figure goes between its heading and its text, which moves on.
+        assert_eq!(
+            heights(&pages),
+            [vec![10.0, 50.0, 20.0], vec![20.0, 10.0, 10.0, 10.0]]
+        );
+    }
+
+    #[test]
+    fn a_figure_with_no_room_in_its_section_waits_in_the_one_above() {
+        let pages = paginate(
+            vec![
+                section(2),
+                content(10.0, false),
+                content(60.0, false),
+                section(3),
+                content(10.0, true),
+                content(10.0, false),
+                float(50.0),
+                section(3),
+                content(10.0, true),
+                content(30.0, false),
+            ],
+            area(100.0),
+        );
+
+        // Its subsection ends with no room after its heading, but its
+        // section runs on, so it opens the next page there.
+        assert_eq!(
+            heights(&pages),
+            [vec![10.0, 60.0, 10.0, 10.0], vec![50.0, 10.0, 30.0]]
+        );
+    }
+
+    #[test]
+    fn a_figure_with_no_room_anywhere_leaves_a_gap_where_written() {
+        let pages = paginate(
+            vec![
+                section(1),
+                content(10.0, true),
+                section(2),
+                content(10.0, true),
+                content(60.0, false),
+                float(95.0),
+                content(10.0, false),
+                section(1),
+                content(10.0, false),
+            ],
+            area(100.0),
+        );
+
+        assert_eq!(
+            heights(&pages),
+            [vec![10.0, 10.0, 60.0], vec![95.0], vec![10.0, 10.0]]
+        );
+    }
+
+    #[test]
+    fn figures_set_earlier_keep_their_order() {
+        let pages = paginate(
+            vec![
+                content(60.0, false),
+                float(50.0),
+                float(45.0),
+                content(10.0, false),
+            ],
+            area(100.0),
+        );
+
+        assert_eq!(heights(&pages), [vec![50.0, 45.0], vec![60.0, 10.0]]);
     }
 }

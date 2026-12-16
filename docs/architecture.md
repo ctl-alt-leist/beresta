@@ -122,9 +122,10 @@ files ──► project ──► format ──► model ──► resolution �
   typography: paragraphs into lines, figures at their printed width, tables, footnotes, and pages.
   `flow` sets the blocks as slices; `paginate` fills them into pages, a pure function of the slices
   and the page's height, so its rules are tested on constructed pages. A figure with its caption is
-  a float: set where written when it fits, otherwise waiting while the text fills the page and then
-  opening the next, in order, and sent out before any hard page break. Placement by a cost the
-  writer can read and tune is still to come. See [presentation.md](presentation.md).
+  a float, kept within the section it was written in: where written, else later in its section,
+  else earlier in it, else the same one level up, else where written with a gap
+  ([document-model.md](document-model.md) gives the rule). Placement by a cost the writer can read
+  and tune is still to come. See [presentation.md](presentation.md).
 
 - **Render** (`engine/document/render`) draws laid-out pages, through Vello to the screen and through
   krilla to PDF, from one description of the page.

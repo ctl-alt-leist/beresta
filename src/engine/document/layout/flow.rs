@@ -533,6 +533,9 @@ impl<'a> Flow<'a> {
     fn heading(&mut self, pieces: &[Piece], level: usize, frame: Frame) {
         let headings = &self.style.headings;
         self.space(headings.space_before);
+        // The section's start lets the paginator keep its figures within it.
+        let marker = self.slices.len();
+        self.slices.push(Slice::Section { level, heading: 0 });
         let align = headings.levels[level - 1].align;
         self.lines(pieces, frame, 0.0, align, headings.line_height, true);
         if let Some(rule) = headings.rule.filter(|_| level <= 2) {
@@ -546,6 +549,10 @@ impl<'a> Flow<'a> {
                 }],
                 true,
             );
+        }
+        let count = self.slices.len() - marker - 1;
+        if let Some(Slice::Section { heading, .. }) = self.slices.get_mut(marker) {
+            *heading = count;
         }
         self.space(headings.space_after);
     }

@@ -64,14 +64,24 @@ browser sits beneath it.
    and inline math is glued to the punctuation written against it, so a line never breaks between an
    equation and its period while the math may still break after a relation or an operator.
 
-3. **Paginate.** Blocks flow into columns, and columns into pages. Figures are floats: a figure that
-   does not fit in what remains of a page waits in a queue while the text after it fills the page, and
-   is placed at the top of the next column or page it fits, as near its first reference as the layout
-   allows. Unlike LaTeX, placement is a cost that can be read and tuned (distance from the reference,
-   white space left, how long a float waits), each figure may override it (`placement = "here"`,
-   `"top"`, `"page"`), and the engine can report why it put a figure where it did. Widows, orphans,
-   footnotes at the foot of the page, and spanning elements (a title or a wide figure across both
-   columns) are rules of the same paginator.
+3. **Paginate.** Blocks flow into columns, and columns into pages. Figures are floats, and a figure
+   stays inside the section it was written in. It goes in the first of these places that holds it:
+
+   1. where it was written;
+   2. later within its section: the text after it fills the column, and the figure opens the next
+      column or page, provided its section is still running there;
+   3. earlier within its section: in the same column, right after the section's heading when the
+      heading is in that column and otherwise at the column's top, the text it displaces moving on;
+   4. the same two places, later and then earlier, within the section one heading level up;
+   5. where it was written after all, leaving the rest of the column empty and opening the next
+      column with the figure.
+
+   Figures keep the order they were written in, and a hard break, a title page, or the end of the
+   document ends every section. Beyond this rule, placement may become a cost that can be read and
+   tuned (distance from the reference, white space left), each figure may override it
+   (`placement = "here"`, `"top"`, `"page"`), and the engine can report why it put a figure where it
+   did. Widows, orphans, footnotes at the foot of the page, and spanning elements (a title or a wide
+   figure across both columns) are rules of the same paginator.
 
 4. **Output.** The laid-out pages are drawn through Vello to the screen and through krilla to PDF, from
    one description, so the two cannot differ.

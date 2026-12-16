@@ -107,8 +107,8 @@ Each step leaves the workspace building, linted, and tested.
    rows, fractions, radicals, grown delimiters, accents, and limits; a command it does not know is
    shown in red and reported. Paragraphs are broken by total fit with English hyphenation, and
    text takes curly quotes, dashes, and ellipses. Widows and orphans follow the profile. A figure
-   and its caption float: set where written when they fit, otherwise opening the next page while the
-   text fills this one. `tests/fidelity` holds the layout to the earlier compiler's PDF of the
+   and its caption float within the section they are written in: where written, else later in the
+   section, else earlier in it, else the same one heading level up, else where written with a gap. `tests/fidelity` holds the layout to the earlier compiler's PDF of the
    sample: the same headings in order, the same 156 equation numbers, and the same 30 figures at the
    same widths, within one percent. The two typesetters will not agree pixel for pixel, so beyond
    those numbers fidelity is a side-by-side review of the pages.
