@@ -116,7 +116,7 @@ pub fn lay_out(target: &Path, profile: Option<&str>) -> Result<LaidOut, BuildErr
     let (style, mut issues) = Style::from_profile(&project.profile);
     issues.extend(project.issues.iter().cloned());
     issues.extend(document.issues.iter().cloned());
-    let mut book = FontBook::new();
+    let mut book = FontBook::for_project(&project.root);
     book.set_ligatures(style.text.has_ligatures);
     let (pages, flow_issues) =
         Flow::new(&style, &mut book, &project, &document).pages(&scope, is_whole);

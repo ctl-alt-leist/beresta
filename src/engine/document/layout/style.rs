@@ -360,6 +360,46 @@ pub struct QuoteStyle {
 }
 
 impl Style {
+    /// The fonts the style sets text in, each with the role it plays, in
+    /// the order a reader meets them; a font two roles share is listed for
+    /// the first.
+    #[must_use]
+    pub fn fonts(&self) -> Vec<(&'static str, &FontChoice)> {
+        let mut fonts: Vec<(&'static str, &FontChoice)> = Vec::new();
+        let roles = [("text", &self.text.font), ("headings", &self.headings.font)]
+            .into_iter()
+            .chain(
+                self.headings
+                    .levels
+                    .iter()
+                    .map(|level| ("headings", &level.font)),
+            )
+            .chain([
+                ("code", &self.code.font),
+                ("captions", &self.figures.caption_font),
+                ("math", &self.math.font),
+            ])
+            .chain(
+                self.math
+                    .letter_font
+                    .iter()
+                    .map(|font| ("math letters", font)),
+            )
+            .chain(
+                self.math
+                    .integral_font
+                    .iter()
+                    .map(|font| ("integrals", font)),
+            );
+        for (role, font) in roles {
+            if !fonts.iter().any(|(_, listed)| *listed == font) {
+                fonts.push((role, font));
+            }
+        }
+
+        fonts
+    }
+
     /// The style a profile asks for, with the values it could not read.
     #[must_use]
     pub fn from_profile(profile: &Profile) -> (Self, Vec<Issue>) {

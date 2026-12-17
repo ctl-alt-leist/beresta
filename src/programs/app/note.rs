@@ -373,6 +373,9 @@ impl NotePane {
         };
         let saved = text;
         let width = measure(&style);
+        let book = among.as_ref().map_or_else(FontBook::new, |among| {
+            FontBook::for_project(&among.project.root)
+        });
         let mut pane = Self {
             path,
             editor,
@@ -382,7 +385,7 @@ impl NotePane {
             profiles,
             among,
             citations: None,
-            book: FontBook::new(),
+            book,
             view: NoteView::default(),
             width,
             scroll: 0.0,

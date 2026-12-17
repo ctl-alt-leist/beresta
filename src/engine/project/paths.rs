@@ -18,6 +18,15 @@ pub const PROFILES_DIRECTORY: &str = "profiles";
 /// project's.
 pub const LEXICON_DIRECTORY: &str = "lexicon";
 
+/// The directory of fonts, every font file in it found before the fonts
+/// further out: in `.pinax/` for the project's, shared with it so that it
+/// is set the same way wherever it is opened, and in the configuration
+/// folder for every project's on this device.
+pub const FONTS_DIRECTORY: &str = "fonts";
+
+/// The endings of a font file, matched without regard to case.
+pub const FONT_EXTENSIONS: [&str; 4] = ["otf", "ttf", "otc", "ttc"];
+
 /// The file of the lexicon a word learned from a right click goes into.
 pub const LEARNED_FILE: &str = "learned.txt";
 
@@ -155,10 +164,15 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         [directory, file] => directory == LEXICON_DIRECTORY && has_extension(file, "txt"),
         _ => false,
     };
+    let is_fonts = match below {
+        [directory] => directory == FONTS_DIRECTORY,
+        [directory, file] => directory == FONTS_DIRECTORY && is_font(Path::new(file)),
+        _ => false,
+    };
     let membership = if name == PROJECT_DIRECTORY {
         if is_profile {
             Membership::Profile
-        } else if is_lexicon {
+        } else if is_lexicon || is_fonts {
             Membership::Auxiliary
         } else {
             Membership::Local
@@ -174,6 +188,16 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
     };
 
     membership
+}
+
+/// Whether `path` names a font file, by its ending.
+#[must_use]
+pub fn is_font(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        FONT_EXTENSIONS
+            .iter()
+            .any(|font| extension.eq_ignore_ascii_case(font))
+    })
 }
 
 fn is_companion(name: &str) -> bool {
@@ -260,6 +284,14 @@ mod tests {
     #[test]
     fn the_projects_lexicon_is_shared_and_the_rest_of_its_directory_kept_home() {
         assert_eq!(membership(".pinax/lexicon"), Membership::Auxiliary);
+        assert_eq!(membership(".pinax/fonts"), Membership::Auxiliary);
+        assert_eq!(
+            membership(".pinax/fonts/Garamond.OTF"),
+            Membership::Auxiliary
+        );
+        assert_eq!(membership(".pinax/fonts/notes.txt"), Membership::Local);
+        assert_eq!(membership(".pinax/fonts/a/b.ttf"), Membership::Local);
+        assert_eq!(membership(".pinax/fonts/_old.ttf"), Membership::Scratch);
         assert_eq!(
             membership(".pinax/lexicon/learned.txt"),
             Membership::Auxiliary

@@ -194,12 +194,30 @@ impl Profile {
             writer: writer.map(Path::to_path_buf),
         };
 
-        resolve_in(
+        let profile = resolve_in(
             &folders,
             name.unwrap_or(DEFAULT_PROFILE),
             "the profile named",
             issues,
-        )
+        )?;
+        // The writer's folder is this device's and does not sync, so a
+        // project set through a profile there is set otherwise, or not at
+        // all, where it is opened on another device.
+        let device_only = profile.sources.iter().filter_map(|source| match source {
+            ProfileSource::File(path) if writer.is_some_and(|writer| path.starts_with(writer)) => {
+                Some(Issue::new(
+                    path.display().to_string(),
+                    format!(
+                        "is on this device only, so another device will not find it: copy it \
+                         into {PROJECT_DIRECTORY}/{PROFILES_DIRECTORY}/ for the project to carry it"
+                    ),
+                ))
+            }
+            _ => None,
+        });
+        issues.extend(device_only);
+
+        Ok(profile)
     }
 
     /// pinax's own default profile alone, as a note in no project is set.
@@ -748,6 +766,38 @@ mod tests {
             Profile::resolve_among(bare.path(), None, Some("journals/prl"), &mut Vec::new()),
             Err(ProjectError::ProfileNotFound { .. })
         ));
+    }
+
+    #[test]
+    fn a_profile_only_this_device_has_is_reported_and_a_projects_own_is_not() {
+        let writer = tempfile::tempdir().unwrap();
+        write_all(writer.path(), &[("thesis", "")]);
+        let issues_for = |root: &Path, name: &str| {
+            let mut issues = Vec::new();
+            Profile::resolve_among(root, Some(writer.path()), Some(name), &mut issues).unwrap();
+
+            issues
+        };
+
+        let bare = project(&[]);
+        let issues = issues_for(bare.path(), "thesis");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].origin,
+            writer.path().join("thesis.toml").display().to_string()
+        );
+        assert!(issues[0].message.contains(".pinax/profiles/"));
+
+        let extending = project(&[("mine", "extends = \"thesis\"\n")]);
+        assert_eq!(
+            issues_for(extending.path(), "mine").len(),
+            1,
+            "one it extends"
+        );
+
+        let own = project(&[("thesis", "")]);
+        assert_eq!(issues_for(own.path(), "thesis"), []);
+        assert_eq!(issues_for(own.path(), "defaults/book"), []);
     }
 
     #[test]

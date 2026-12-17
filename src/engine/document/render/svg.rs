@@ -1,8 +1,12 @@
-//! SVG images: read once, with the system's fonts for their text, so a
-//! figure drawn as SVG prints as vectors and shows on screen at any zoom.
+//! SVG images: read once, with the fonts a document is set in for their
+//! text, so a figure drawn as SVG prints as vectors and shows on screen at
+//! any zoom.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+
+use crate::defaults::FONTS as FONTS_CARRIED;
+use crate::document::layout::fonts::font_files;
 
 /// Whether `path` names an SVG file, by its extension.
 #[must_use]
@@ -12,13 +16,22 @@ pub fn is_svg(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
-/// The system's fonts, loaded once, which an SVG's text is set in.
+/// The fonts an SVG's text is set in, loaded once: this device's
+/// configuration folder's, pinax's own, and those installed, nearest first,
+/// as a document's are found.
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
 
     FONTS
         .get_or_init(|| {
             let mut database = usvg::fontdb::Database::new();
+            let configuration = crate::config::fonts();
+            for path in configuration.map_or_else(Vec::new, |folder| font_files(&folder, true)) {
+                drop(database.load_font_file(path));
+            }
+            for (_, data) in FONTS_CARRIED {
+                drop(database.load_font_source(usvg::fontdb::Source::Binary(Arc::new(data))));
+            }
             database.load_system_fonts();
             Arc::new(database)
         })

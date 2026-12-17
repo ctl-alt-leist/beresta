@@ -1,11 +1,13 @@
 //! The writer's configuration folder: what they choose for every project,
 //! beside what each project chooses for itself. Its profiles are offered to
-//! every project, a project's own of the same name coming first, and its
-//! lexicon counts in every note.
+//! every project, a project's own of the same name coming first, its
+//! lexicon counts in every note, and its fonts are found after a project's
+//! own. The folder is this device's: it does not sync, so what a project
+//! needs wherever it is opened belongs in the project's `.pinax/`.
 
 use std::path::PathBuf;
 
-use crate::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY};
+use crate::project::paths::{FONTS_DIRECTORY, LEXICON_DIRECTORY, PROFILES_DIRECTORY};
 
 /// The variable naming the configuration folder, for a test or a second
 /// setup.
@@ -36,4 +38,10 @@ pub fn profiles() -> Option<PathBuf> {
 #[must_use]
 pub fn lexicon() -> Option<PathBuf> {
     folder().map(|folder| folder.join(LEXICON_DIRECTORY))
+}
+
+/// The folder of the fonts every project on this device may use.
+#[must_use]
+pub fn fonts() -> Option<PathBuf> {
+    folder().map(|folder| folder.join(FONTS_DIRECTORY))
 }

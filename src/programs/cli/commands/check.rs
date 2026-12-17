@@ -1,13 +1,15 @@
 //! `pinax check`: problems in the project and in its document, lines
-//! longer than the line length, figures written as HTML, and departures
-//! from the house layout among them, and a failing status when there are
-//! any.
+//! longer than the line length, figures written as HTML, departures from
+//! the house layout among them, and fonts only this device has, with a
+//! failing status when there are any.
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use pinax::document::format::{lint, wrap};
+use pinax::document::layout::fonts::{self, FontBook};
+use pinax::document::layout::style::Style;
 use pinax::document::model::{BlockKind, Document};
 use pinax::issues::Issue;
 use pinax::project::Project;
@@ -22,6 +24,11 @@ pub fn run(
     let long = long_lines(project, document);
     let html = html_figures(project, document);
     let layout = layout(project, document);
+    let style = Style::from_profile(&project.profile).0;
+    let device_fonts = fonts::device_only(&fonts::found(
+        &mut FontBook::for_project(&project.root),
+        &style,
+    ));
     let issues: Vec<&Issue> = project
         .issues
         .iter()
@@ -29,6 +36,7 @@ pub fn run(
         .chain(&long)
         .chain(&html)
         .chain(&layout)
+        .chain(&device_fonts)
         .collect();
     let status = if issues.is_empty() {
         writeln!(output, "no problems in {}", project.root.display())?;

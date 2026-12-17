@@ -256,6 +256,9 @@ impl App {
         if let Some(lexicon) = &global {
             drop(pinax::defaults::write_lexicon(lexicon));
         }
+        if let Some(fonts) = pinax::config::fonts() {
+            drop(pinax::defaults::write_fonts(&fonts));
+        }
         workspace.spelling = Spelling::new(global);
         workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);
         let note = note

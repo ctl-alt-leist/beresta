@@ -1,10 +1,12 @@
 //! The built-in defaults, embedded from `assets/` so that the engine carries
 //! exactly one copy of them and every program reads the same values: the
 //! base every profile rests on, the default profiles (`defaults/book`,
-//! `defaults/article`, and the journals'), and the default lexicon.
+//! `defaults/article`, and the journals'), the default lexicon, and the
+//! fonts pinax carries.
 //!
 //! The defaults are also written out, into the configuration folder's
-//! `profiles/defaults/` and `lexicon/defaults/`, so the writer can read them
+//! `profiles/defaults/`, `lexicon/defaults/`, and `fonts/defaults/`, so the
+//! writer can read them
 //! and copy one to change it. pinax reads its own embedded copies, never
 //! those files, so a default means the same thing to every writer of one
 //! version of pinax; the files are rewritten whenever they differ.
@@ -63,10 +65,40 @@ const LEXICON: [(&str, &str); 3] = [
     ),
 ];
 
+/// The fonts pinax carries, by file name within `defaults/`: the math font
+/// the default profiles set mathematics in and the integral signs they set
+/// displays with, both under the SIL Open Font License, so that math is set
+/// the same way on every device.
+pub const FONTS: [(&str, &[u8]); 3] = [
+    (
+        "STIXTwoMath-Regular.otf",
+        include_bytes!("../../assets/fonts/defaults/STIXTwoMath-Regular.otf"),
+    ),
+    (
+        "STIXIntegralsD-Regular.otf",
+        include_bytes!("../../assets/fonts/defaults/STIXIntegralsD-Regular.otf"),
+    ),
+    (
+        "STIXIntegralsD-Bold.otf",
+        include_bytes!("../../assets/fonts/defaults/STIXIntegralsD-Bold.otf"),
+    ),
+];
+
 /// What the written-out defaults say of themselves.
 const PROFILES_README: &str = include_str!("../../assets/profiles/defaults/README.md");
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
+const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
+const FONTS_LICENSES: [(&str, &str); 2] = [
+    (
+        "OFL.txt",
+        include_str!("../../assets/fonts/defaults/OFL.txt"),
+    ),
+    (
+        "STIX-Font-License-2010.txt",
+        include_str!("../../assets/fonts/defaults/STIX-Font-License-2010.txt"),
+    ),
+];
 
 /// The base, parsed once.
 pub static BASE_TABLE: LazyLock<Table> = LazyLock::new(|| {
@@ -106,16 +138,16 @@ pub fn lexicon_lines() -> impl Iterator<Item = &'static str> {
 pub fn write_profiles(folder: &Path) -> Result<bool, HistoryError> {
     let files = PROFILES
         .iter()
-        .map(|(name, text)| (format!("{name}.toml"), *text))
+        .map(|(name, text)| (format!("{name}.toml"), text.as_bytes()))
         .chain([
-            ("base.toml".to_owned(), BASE),
-            ("README.md".to_owned(), PROFILES_README),
+            ("base.toml".to_owned(), BASE.as_bytes()),
+            ("README.md".to_owned(), PROFILES_README.as_bytes()),
         ]);
 
     write_folder(
         &folder.join(DEFAULTS_FOLDER),
         &files.collect::<Vec<_>>(),
-        "toml",
+        &["toml"],
     )
 }
 
@@ -128,33 +160,58 @@ pub fn write_profiles(folder: &Path) -> Result<bool, HistoryError> {
 pub fn write_lexicon(folder: &Path) -> Result<bool, HistoryError> {
     let files = LEXICON
         .iter()
-        .map(|(name, text)| ((*name).to_owned(), *text))
+        .map(|(name, text)| ((*name).to_owned(), text.as_bytes()))
         .chain([
-            ("README.md".to_owned(), LEXICON_README),
-            ("LICENSE.md".to_owned(), LEXICON_LICENSE),
+            ("README.md".to_owned(), LEXICON_README.as_bytes()),
+            ("LICENSE.md".to_owned(), LEXICON_LICENSE.as_bytes()),
         ]);
 
     write_folder(
         &folder.join(DEFAULTS_FOLDER),
         &files.collect::<Vec<_>>(),
-        "txt",
+        &["txt"],
+    )
+}
+
+/// Writes the fonts pinax carries into `folder`'s `defaults/`, with their
+/// licenses, as [`write_profiles`] writes the profiles.
+///
+/// # Errors
+///
+/// When the folder cannot be read or written.
+pub fn write_fonts(folder: &Path) -> Result<bool, HistoryError> {
+    let files = FONTS
+        .iter()
+        .map(|(name, data)| ((*name).to_owned(), *data))
+        .chain(
+            FONTS_LICENSES
+                .iter()
+                .map(|(name, text)| ((*name).to_owned(), text.as_bytes())),
+        )
+        .chain([("README.md".to_owned(), FONTS_README.as_bytes())]);
+
+    write_folder(
+        &folder.join(DEFAULTS_FOLDER),
+        &files.collect::<Vec<_>>(),
+        &crate::project::paths::FONT_EXTENSIONS,
     )
 }
 
 /// Makes `folder` hold `files`, each as given, and no other file ending in
-/// `.<owned>`: writes each that differs, takes the strays away.
+/// one of the `owned` extensions: writes each that differs, takes the
+/// strays away.
 fn write_folder(
     folder: &Path,
-    files: &[(String, &str)],
-    owned: &str,
+    files: &[(String, &[u8])],
+    owned: &[&str],
 ) -> Result<bool, HistoryError> {
     std::fs::create_dir_all(folder).map_err(|source| HistoryError::io(folder, source))?;
     let mut is_written = false;
     for (name, text) in files {
         let path = folder.join(name);
-        let is_same = std::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+        let is_same = std::fs::read(&path).is_ok_and(|bytes| bytes == *text);
         if !is_same {
-            write_atomically(&path, text.as_bytes())?;
+            write_atomically(&path, text)?;
             is_written = true;
         }
     }
@@ -164,7 +221,9 @@ fn write_folder(
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         let is_stray = path.is_file()
-            && path.extension().is_some_and(|extension| extension == owned)
+            && path.extension().is_some_and(|extension| {
+                owned.iter().any(|own| extension.eq_ignore_ascii_case(own))
+            })
             && !files.iter().any(|(own, _)| *own == name);
         if is_stray {
             std::fs::remove_file(&path).map_err(|source| HistoryError::io(&path, source))?;
@@ -245,5 +304,34 @@ mod tests {
         assert!(write_lexicon(&lexicon).expect("written"));
         assert!(lexicon.join("defaults/physics.txt").is_file());
         assert!(lexicon.join("defaults/LICENSE.md").is_file());
+    }
+
+    #[test]
+    fn the_fonts_pinax_carries_are_written_with_their_licenses_and_kept_so() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let fonts = folder.path().join("fonts");
+        assert!(write_fonts(&fonts).expect("written"));
+        let defaults = fonts.join(DEFAULTS_FOLDER);
+        for (name, data) in FONTS {
+            assert_eq!(
+                std::fs::read(defaults.join(name)).ok().as_deref(),
+                Some(data)
+            );
+        }
+        for name in ["OFL.txt", "STIX-Font-License-2010.txt", "README.md"] {
+            assert!(defaults.join(name).is_file(), "{name}");
+        }
+        assert!(!write_fonts(&fonts).expect("read"), "nothing differs");
+
+        std::fs::write(defaults.join("Stray.TTF"), "").expect("written");
+        std::fs::write(defaults.join("STIXIntegralsD-Bold.otf"), "").expect("written");
+        assert!(write_fonts(&fonts).expect("written"));
+        assert!(!defaults.join("Stray.TTF").exists(), "only pinax's fonts");
+        assert_eq!(
+            std::fs::read(defaults.join("STIXIntegralsD-Bold.otf"))
+                .ok()
+                .map(|data| data.len()),
+            Some(FONTS[2].1.len())
+        );
     }
 }

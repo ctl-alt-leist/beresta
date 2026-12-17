@@ -1,13 +1,16 @@
 //! `pinax profiles`: the profile in force, the sources of its settings, the
-//! profiles the project can be set through, the document's information, the
-//! bibliography, and any problems with them. It also writes pinax's default
-//! profiles and lexicon out to the configuration folder, where the writer can
-//! read them and copy one to change it.
+//! profiles the project can be set through, the fonts it is set in and
+//! where each was found, the document's information, the bibliography, and
+//! any problems with them. It also writes pinax's default
+//! profiles, lexicon, and fonts out to the configuration folder, where the
+//! writer can read them and copy one to change it.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use pinax::defaults;
+use pinax::document::layout::fonts::{self, FontBook, FontOrigin};
+use pinax::document::layout::style::Style;
 use pinax::project::profile::available;
 use pinax::project::{ProfileSource, Project};
 
@@ -27,6 +30,9 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     if let Some(folder) = pinax::config::lexicon() {
         drop(defaults::write_lexicon(&folder));
     }
+    if let Some(folder) = pinax::config::fonts() {
+        drop(defaults::write_fonts(&folder));
+    }
 
     writeln!(output, "project       {}", root.display())?;
     writeln!(output, "profile       {}", profile.name)?;
@@ -39,6 +45,35 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         writeln!(output, "{label:<13} {source}")?;
     }
     writeln!(output, "profiles      {}", profiles.join(", "))?;
+    writeln!(output)?;
+    let style = Style::from_profile(profile).0;
+    let found = fonts::found(&mut FontBook::for_project(root), &style);
+    for (position, font) in found.iter().enumerate() {
+        let label = if position == 0 { "fonts" } else { "" };
+        let family = font.family.as_deref().unwrap_or("(none of them)");
+        let origin = match &font.origin {
+            Some(FontOrigin::Pinax) => "pinax".to_owned(),
+            Some(FontOrigin::Project(path)) => shown(path, root),
+            Some(FontOrigin::Configuration(path) | FontOrigin::Installed(path)) => {
+                path.display().to_string()
+            }
+            None => font.asked.join(", "),
+        };
+        let device = if font
+            .origin
+            .as_ref()
+            .is_some_and(FontOrigin::is_this_device_only)
+        {
+            ", this device only"
+        } else {
+            ""
+        };
+        writeln!(
+            output,
+            "{label:<13} {:<13} {family} ({origin}{device})",
+            font.role
+        )?;
+    }
     writeln!(output)?;
     writeln!(
         output,
