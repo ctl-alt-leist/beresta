@@ -26,7 +26,7 @@ use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
 use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};
-use crate::project::{Entry, EntryKind, Project, Reference};
+use crate::project::{Entry, EntryKind, Project};
 
 /// Where a block is set: its left edge and its width.
 #[derive(Clone, Copy)]
@@ -1070,7 +1070,7 @@ impl<'a> Flow<'a> {
                         .filter_map(|key| {
                             bibliography
                                 .get(key)
-                                .map(|work| (self.citation_label(key), describe(work)))
+                                .map(|work| (self.document.citation_label(key), work.describe()))
                         })
                         .collect()
                 });
@@ -1104,21 +1104,6 @@ impl<'a> Flow<'a> {
                 );
             }
         }
-    }
-
-    /// How the list of references labels the work `key`: its number or
-    /// its key, in brackets, as citations print it.
-    fn citation_label(&self, key: &str) -> String {
-        let label = match self.document.citation_style {
-            CitationStyle::Numbered => self
-                .document
-                .citation_numbers
-                .get(key)
-                .map_or_else(|| key.to_owned(), ToString::to_string),
-            CitationStyle::Key => key.to_owned(),
-        };
-
-        format!("[{label}]")
     }
 
     fn footnote_number(&mut self, label: &str) -> usize {
@@ -1662,29 +1647,6 @@ fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {
         to: (left + width, 0.0),
         style,
     }
-}
-
-/// A work as the list of references prints it: its authors and year, its
-/// title, and where it appeared, each part only when the work has it.
-fn describe(work: &Reference) -> String {
-    let mut text = work.authors.clone();
-    if let Some(year) = &work.year {
-        text.push_str(" (");
-        text.push_str(year);
-        text.push(')');
-    }
-    let parts = [Some(work.title.as_str()), work.publication.as_deref()];
-    for part in parts.into_iter().flatten().filter(|part| !part.is_empty()) {
-        if !text.is_empty() {
-            text.push_str(". ");
-        }
-        text.push_str(part.trim_end_matches('.'));
-    }
-    if !text.is_empty() {
-        text.push('.');
-    }
-
-    text
 }
 
 /// The image a paragraph holds when it holds nothing else, as an embed

@@ -182,6 +182,31 @@ impl NoteView {
         .unwrap_or(0)
     }
 
+    /// The source position of what is drawn at `(x, y)`: the start of a
+    /// construct drawn there, or the stop at or left of the point, which
+    /// begins the character it is over; none between lines or left of one.
+    #[must_use]
+    pub fn under(&self, x: f32, y: f32) -> Option<usize> {
+        let line = self
+            .lines
+            .iter()
+            .find(|line| !line.is_block && line.top <= y && y < line.top + line.height)?;
+        let construct = line
+            .constructs
+            .iter()
+            .find(|construct| construct.left <= x && x < construct.right);
+        // Beside the line no stop is left of the point, or the last is its
+        // end, which no mark holds.
+        let character = line
+            .stops
+            .iter()
+            .filter(|stop| stop.x <= x)
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .map(|stop| stop.offset);
+
+        construct.map(|construct| construct.offset).or(character)
+    }
+
     /// The rectangles that show a selection from `from` to `to`: on each
     /// line, from its first stop in the range to its last, as `(x, top,
     /// width, height)`.

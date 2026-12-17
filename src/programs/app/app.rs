@@ -876,6 +876,18 @@ impl ApplicationHandler<Wake> for App {
                 }
                 self.request_redraw();
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let pointer = points(self.pointer);
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.press_aside(pointer)
+                {
+                    self.request_redraw();
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let press = Press {
                     key: event.logical_key.clone(),

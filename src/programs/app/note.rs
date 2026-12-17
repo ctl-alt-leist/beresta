@@ -14,6 +14,7 @@ use pinax::document::layout::pages::Item;
 use pinax::document::layout::style::Style;
 use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
+use pinax::editor::asides::{self, Aside, Sources};
 use pinax::editor::completion::Names;
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
@@ -214,7 +215,45 @@ pub struct NotePane {
     /// Whether the last key jumped, so the cursor is brought into the
     /// middle of the window rather than just inside it.
     jumped: bool,
+    /// What a citation or a footnote's mark shows, while it is shown.
+    pub aside: Option<Shown>,
+    /// The works the note cites, set below it, when it cites any.
+    references: Option<NoteView>,
 }
+
+/// What a mark shows beside the text: its works or its footnote, set in a
+/// box beneath its line.
+pub struct Shown {
+    /// The mark's place in the note.
+    pub span: Range<usize>,
+    /// Whether it shows the bibliography's entries as written, which stays
+    /// until put away rather than following the pointer.
+    pub raw: bool,
+    /// What it shows, laid out.
+    view: NoteView,
+    /// The box's top-left corner, in the column's points.
+    origin: (f32, f32),
+    /// The box's width and height.
+    size: (f32, f32),
+}
+
+/// The room around what a box shows, in the column's points.
+const ASIDE_PAD: f32 = 10.0;
+
+/// The space between the note and the works it cites, in lines of text.
+const REFERENCES_GAP_LINES: f32 = 3.0;
+
+/// The box's border and its ground.
+const ASIDE_BORDER: Color = Color {
+    red: 0xd8,
+    green: 0xd4,
+    blue: 0xc8,
+};
+const ASIDE_GROUND: Color = Color {
+    red: 0xfc,
+    green: 0xfb,
+    blue: 0xf7,
+};
 
 impl NotePane {
     /// The note at `path`, opened in its project's style.
@@ -246,6 +285,8 @@ impl NotePane {
             notes: Vec::new(),
             completing: None,
             jumped: false,
+            aside: None,
+            references: None,
         };
         pane.relayout();
 
@@ -300,6 +341,14 @@ impl NotePane {
     /// Does what a key asks at `now`; true when the note changed or moved.
     pub fn key(&mut self, action: Action, now: Instant) -> bool {
         self.tell_time(now);
+        // A key puts a box away, and Escape does only that, keeping the
+        // cursor up; a modifier pressed alone leaves it.
+        let put_away = action != Action::Nothing && self.aside.take().is_some();
+        let action = if put_away && action == Action::Run(Command::PutCursorDown) {
+            Action::Nothing
+        } else {
+            action
+        };
         // With no cursor, keys that would move or edit wait for a click.
         let is_without_cursor = matches!(
             action,
@@ -366,7 +415,7 @@ impl NotePane {
             self.completing = if is_typing { self.offer() } else { None };
         }
 
-        handled
+        handled || put_away
     }
 
     /// What a key does while names are offered: Up and Down move the
@@ -586,6 +635,121 @@ impl NotePane {
         self.view =
             self.editor
                 .lay_out_in(&self.style, &mut self.book, setting.as_ref(), self.width);
+        let heading = self
+            .among
+            .as_ref()
+            .and_then(|among| {
+                among
+                    .project
+                    .profile
+                    .setting("bibliography.references_heading_text")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "References".to_owned());
+        let listed = asides::references(
+            self.editor.text(),
+            self.editor.tree(),
+            self.sources(),
+            &heading,
+        );
+        self.references = listed.map(|source| {
+            Editor::new(&source).lay_out_in(&self.style, &mut self.book, None, self.width)
+        });
+    }
+
+    /// Where the note's citations are looked up.
+    fn sources(&self) -> Sources<'_> {
+        Sources {
+            bibliography: self
+                .among
+                .as_ref()
+                .and_then(|among| among.project.bibliography.as_ref()),
+            document: self.among.as_ref().map(|among| &among.document),
+        }
+    }
+
+    /// The space the works the note cites take below it, with the gap
+    /// before them.
+    fn references_height(&self) -> f32 {
+        self.references.as_ref().map_or(0.0, |references| {
+            REFERENCES_GAP_LINES * self.style.text.size + references.height
+        })
+    }
+
+    /// Shows what the mark at `(x, y)` of the column shows, a citation's
+    /// works or with `raw` its bibliography entries, or a footnote's text,
+    /// in a box beneath its line, kept within a window `height` of the
+    /// column's points tall. Without `raw` the box follows the pointer,
+    /// leaving when it leaves the mark and its box; a raw box stays until
+    /// put away. True when what is shown changed.
+    pub fn show_aside(&mut self, (x, y): (f32, f32), raw: bool, height: f64) -> bool {
+        let is_over_box = self.aside.as_ref().is_some_and(|shown| {
+            let (left, top) = shown.origin;
+            (left..left + shown.size.0).contains(&x) && (top..top + shown.size.1).contains(&y)
+        });
+        let found = self.view.under(x, y).and_then(|offset| {
+            asides::aside_at(
+                self.editor.text(),
+                self.editor.tree(),
+                offset,
+                self.sources(),
+                raw,
+            )
+        });
+        let is_kept = is_over_box || self.aside.as_ref().is_some_and(|shown| shown.raw && !raw);
+        let is_same = match (&found, &self.aside) {
+            (Some(aside), Some(shown)) => aside.span == shown.span && raw == shown.raw,
+            _ => false,
+        };
+        let changed = match found {
+            Some(_) if is_same || (is_kept && !raw) => false,
+            Some(aside) => {
+                self.aside = Some(self.set_aside(aside, (x, y), raw, height));
+                true
+            }
+            None if is_kept => false,
+            None => self.aside.take().is_some(),
+        };
+
+        changed
+    }
+
+    /// Lays out what `aside` shows, in a box under the line at `(x, y)`,
+    /// or above it when the window has no room below.
+    fn set_aside(&mut self, aside: Aside, (x, y): (f32, f32), raw: bool, height: f64) -> Shown {
+        let width = (0.7 * self.width).min(34.0 * self.style.text.size);
+        let view = Editor::new(&aside.source).lay_out_in(
+            &self.style,
+            &mut self.book,
+            None,
+            width - 2.0 * ASIDE_PAD,
+        );
+        let size = (width, view.height + 2.0 * ASIDE_PAD);
+        let line = self
+            .view
+            .lines
+            .iter()
+            .find(|line| line.top <= y && y < line.top + line.height);
+        let (line_top, line_bottom) =
+            line.map_or((y, y), |line| (line.top, line.top + line.height));
+        let gap = 0.3 * self.style.text.size;
+        let window_bottom = self.scroll + height - f64::from(self.top());
+        let below = line_bottom + gap;
+        let top = if f64::from(below + size.1) > window_bottom && line_top - gap - size.1 > 0.0 {
+            line_top - gap - size.1
+        } else {
+            below
+        };
+        let left = (x - 2.0 * ASIDE_PAD).clamp(0.0, (self.width - width).max(0.0));
+
+        Shown {
+            span: aside.span,
+            raw,
+            view,
+            origin: (left, top),
+            size,
+        }
     }
 
     /// Writes the note, replacing the file at once so a reader never sees
@@ -629,6 +793,7 @@ impl NotePane {
         first: Option<usize>,
     ) -> usize {
         self.editor.set_pointer_down(true);
+        self.aside = None;
         let offset = first.unwrap_or_else(|| self.view.hit(x, y));
         let text = self.editor.text();
         let (anchor, head) = match (count, extend) {
@@ -716,7 +881,7 @@ impl NotePane {
     /// window `height` of the column's points tall.
     #[must_use]
     pub fn column_height(&self, height: f64) -> f64 {
-        f64::from(self.top() + self.view.height) + BOTTOM_SHARE * height
+        f64::from(self.top() + self.view.height + self.references_height()) + BOTTOM_SHARE * height
     }
 
     /// Scrolls so the cursor is in a window `height` of the column's points
@@ -812,6 +977,37 @@ impl NotePane {
                 color: CARET,
             });
         }
+        if let Some(references) = &self.references {
+            let below = self.view.height + REFERENCES_GAP_LINES * self.style.text.size;
+            items.extend(
+                references
+                    .items
+                    .iter()
+                    .cloned()
+                    .map(|item| item.moved(0.0, below)),
+            );
+        }
+        if let Some(shown) = &self.aside {
+            let (left, top) = shown.origin;
+            items.push(Item::Fill {
+                origin: (left - 1.0, top - 1.0),
+                size: (shown.size.0 + 2.0, shown.size.1 + 2.0),
+                color: ASIDE_BORDER,
+            });
+            items.push(Item::Fill {
+                origin: shown.origin,
+                size: shown.size,
+                color: ASIDE_GROUND,
+            });
+            items.extend(
+                shown
+                    .view
+                    .items
+                    .iter()
+                    .cloned()
+                    .map(|item| item.moved(left + ASIDE_PAD, top + ASIDE_PAD)),
+            );
+        }
 
         items
     }
@@ -878,6 +1074,76 @@ mod tests {
             ),
             Action::Run(Command::Math)
         );
+    }
+
+    #[test]
+    fn a_mark_shows_its_work_or_its_footnote_while_the_pointer_rests_on_it() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[bibliography]\nreferences_file = \"library.toml\"\n",
+        )
+        .expect("the profile is written");
+        std::fs::write(
+            root.path().join("library.toml"),
+            "[[papers]]\nhandle = \"page-1993\"\nyear = 1993\n\
+             title = \"Information in Black Hole Radiation\"\nauthors = \"Don N. Page\"\n",
+        )
+        .expect("the library is written");
+        let text = "Radiation [@page-1993] and a note[^n].\n\n[^n]: A footnote.\n";
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, text).expect("the note is written");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        pane.editor.set_has_cursor(true);
+        let height = 800.0;
+        let point_of = |pane: &NotePane, at: &str| {
+            let caret = pane
+                .view
+                .caret(text.find(at).expect("the mark"))
+                .expect("a place");
+            (caret.x + 0.5, caret.top + 0.5 * caret.height)
+        };
+        let citation = text.find("[@").expect("a citation")..text.find(" and").expect("and");
+        let footnote = text.find("[^n]").expect("a footnote mark");
+        let shown = |pane: &NotePane| {
+            pane.aside
+                .as_ref()
+                .map(|shown| (shown.span.clone(), shown.raw))
+        };
+
+        // The works the note cites are listed below it.
+        let bare = f64::from(pane.top() + pane.view.height) + BOTTOM_SHARE * height;
+        assert!(pane.column_height(height) > bare + 20.0);
+        assert!(pane.items(&[]).iter().any(|item| matches!(
+            item,
+            Item::Text { run, .. } if run.text.contains("Page") && !text.contains("Page")
+        )));
+
+        let on_citation = point_of(&pane, "[@");
+        assert!(pane.show_aside(on_citation, false, height));
+        assert_eq!(shown(&pane), Some((citation.clone(), false)));
+        assert!(
+            !pane.show_aside(on_citation, false, height),
+            "resting changes nothing"
+        );
+        let off = (pane.width + 40.0, on_citation.1);
+        assert!(pane.show_aside(off, false, height));
+        assert_eq!(shown(&pane), None, "it leaves with the pointer");
+        pane.show_aside(point_of(&pane, "[^n]"), false, height);
+        assert_eq!(shown(&pane), Some((footnote..footnote + 4, false)));
+
+        // A right press shows the entry as written, which stays until put away.
+        assert!(pane.show_aside(on_citation, true, height));
+        assert_eq!(shown(&pane), Some((citation, true)));
+        pane.show_aside(off, false, height);
+        assert!(pane.aside.is_some(), "it stays as the pointer leaves");
+        assert!(pane.key(Action::Run(Command::PutCursorDown), Instant::now()));
+        assert_eq!(shown(&pane), None);
+        assert!(pane.editor.has_cursor(), "Escape put away only the box");
+        pane.show_aside(on_citation, true, height);
+        pane.press(off.0, off.1, false, 1, None);
+        assert_eq!(shown(&pane), None, "a click puts it away");
     }
 
     #[test]

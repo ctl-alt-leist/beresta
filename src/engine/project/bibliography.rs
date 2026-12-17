@@ -48,6 +48,32 @@ struct LibraryFile {
     papers: Vec<Reference>,
 }
 
+impl Reference {
+    /// The work as a list of references gives it: its authors, its year,
+    /// its title, and where it was published.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut text = self.authors.clone();
+        if let Some(year) = &self.year {
+            text.push_str(" (");
+            text.push_str(year);
+            text.push(')');
+        }
+        let parts = [Some(self.title.as_str()), self.publication.as_deref()];
+        for part in parts.into_iter().flatten().filter(|part| !part.is_empty()) {
+            if !text.is_empty() {
+                text.push_str(". ");
+            }
+            text.push_str(part.trim_end_matches('.'));
+        }
+        if !text.is_empty() {
+            text.push('.');
+        }
+
+        text
+    }
+}
+
 impl Bibliography {
     /// Reads the bibliography at `path`, which may lie outside the project.
     /// A handle that appears twice is reported in `issues`, and the first
@@ -89,6 +115,34 @@ impl Bibliography {
     #[must_use]
     pub fn get(&self, handle: &str) -> Option<&Reference> {
         self.references.get(handle)
+    }
+
+    /// The entry for `handle` as the file writes it, from its table's
+    /// header to the next table; none when the file cannot be read or holds
+    /// no such entry.
+    #[must_use]
+    pub fn entry_source(&self, handle: &str) -> Option<String> {
+        let text = std::fs::read_to_string(&self.path).ok()?;
+        let names = |line: &str| {
+            line.trim()
+                .strip_prefix("handle")
+                .map(str::trim_start)
+                .and_then(|rest| rest.strip_prefix('='))
+                .is_some_and(|value| value.trim().trim_matches('"') == handle)
+        };
+        let mut tables: Vec<Vec<&str>> = Vec::new();
+        for line in text.lines() {
+            match tables.last_mut() {
+                Some(table) if !line.trim_start().starts_with('[') => table.push(line),
+                _ => tables.push(vec![line]),
+            }
+        }
+        let entry = tables
+            .into_iter()
+            .find(|table| table.iter().any(|line| names(line)))
+            .map(|table| table.join("\n").trim_end().to_owned());
+
+        entry
     }
 }
 

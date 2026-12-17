@@ -9,6 +9,7 @@
 //! ([`Editor::run`]) decide what the edit is. The window draws the state and
 //! feeds it keys; [`preview`] says what is drawn rendered and what as source.
 
+pub mod asides;
 pub mod change;
 mod commands;
 pub mod completion;

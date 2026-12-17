@@ -773,8 +773,31 @@ impl Workspace {
             panel.hovered = row;
             changed
         });
+        let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
 
-        control_changed || row_changed || result_changed
+        control_changed || row_changed || result_changed || aside_changed
+    }
+
+    /// A right press at `point`: a citation there shows its works as the
+    /// bibliography file writes them. True when what is drawn changed.
+    pub fn press_aside(&mut self, point: (f32, f32)) -> bool {
+        self.show_aside(point, true)
+    }
+
+    /// Shows what a mark at `point` of the note shows, with `raw` its
+    /// bibliography entries as written; true when what is drawn changed.
+    fn show_aside(&mut self, point: (f32, f32), raw: bool) -> bool {
+        let on_note = self.region_at(point) == Region::Desk && self.paged.is_none();
+        let column = self.in_column(point);
+        let height = self.visible_height();
+
+        self.note.as_mut().is_some_and(|pane| {
+            if on_note {
+                pane.show_aside(column, raw, height)
+            } else {
+                !pane.aside.as_ref().is_some_and(|shown| shown.raw) && pane.aside.take().is_some()
+            }
+        })
     }
 
     /// The button was let go.

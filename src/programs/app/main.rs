@@ -95,6 +95,9 @@ struct Request {
     search: Option<String>,
     /// Whether the note's pages are shown first, in place of the note.
     is_paged: bool,
+    /// Text in the note the pointer rests on first, and whether it was
+    /// pressed with the right button, showing what a mark there shows.
+    hover: Option<(String, bool)>,
 }
 
 impl Request {
@@ -111,6 +114,11 @@ impl Request {
                 request.find = arguments
                     .next()
                     .map(|value| value.to_string_lossy().into_owned());
+            } else if argument == "--hover" || argument == "--entry" {
+                let is_raw = argument == "--entry";
+                request.hover = arguments
+                    .next()
+                    .map(|value| (value.to_string_lossy().into_owned(), is_raw));
             } else if argument == "--type" {
                 request.typed = arguments
                     .next()
@@ -206,6 +214,17 @@ fn main() -> ExitCode {
                 workspace.show_find();
                 workspace.edit_find(&FieldChange::Type(query.clone()));
             }
+            if let Some((text, is_raw)) = &request.hover {
+                let height = workspace.visible_height();
+                if let Some(pane) = workspace.note.as_mut()
+                    && let Some(offset) = pane.editor.text().find(text.as_str())
+                    && let Some(caret) = pane.view.caret(offset + 1)
+                {
+                    pane.scroll = (f64::from(caret.top) - 0.3 * height).max(0.0);
+                    let point = (caret.x, caret.top + 0.5 * caret.height);
+                    pane.show_aside(point, *is_raw, height);
+                }
+            }
         }
         if let Some(path) = &request.snapshot {
             snapshot(&mut app, path)
@@ -252,6 +271,8 @@ mod tests {
             "gauge field",
             "--type",
             "[@",
+            "--entry",
+            "[@page",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -266,6 +287,7 @@ mod tests {
                 find: Some("gauge field".to_owned()),
                 search: None,
                 is_paged: false,
+                hover: Some(("[@page".to_owned(), true)),
             }
         );
         let request = Request::parse(["--pages", "Book"].iter().map(std::ffi::OsString::from));

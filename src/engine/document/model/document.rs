@@ -72,6 +72,21 @@ pub struct Document {
 }
 
 impl Document {
+    /// How a citation of the work `key` prints, and the list of references
+    /// labels it: its number or its key, in brackets.
+    #[must_use]
+    pub fn citation_label(&self, key: &str) -> String {
+        let label = match self.citation_style {
+            CitationStyle::Numbered => self
+                .citation_numbers
+                .get(key)
+                .map_or_else(|| key.to_owned(), ToString::to_string),
+            CitationStyle::Key => key.to_owned(),
+        };
+
+        format!("[{label}]")
+    }
+
     /// Reads and numbers every note of `project`.
     ///
     /// # Errors
