@@ -313,7 +313,7 @@ impl App {
                         );
                         let seen_at = paged.view.zoom * scale;
                         if let Some(image) =
-                            paged.pdf.as_mut().and_then(|pdf| pdf.image(n, seen_at))
+                            paged.source.pdf_mut().and_then(|pdf| pdf.image(n, seen_at))
                         {
                             // Each page fills the slot of the first, whatever its own size.
                             let fitted = Affine::scale_non_uniform(
@@ -324,7 +324,7 @@ impl App {
                                 .draw_image(&ImageBrush::new(image.clone()), transform * fitted);
                         }
                     }
-                    if let Some(pdf) = paged.pdf.as_mut() {
+                    if let Some(pdf) = paged.source.pdf_mut() {
                         // A page just above or below stays drawn for a short scroll.
                         pdf.keep(&(visible.start.saturating_sub(1)..visible.end + 1));
                     }
@@ -846,6 +846,8 @@ impl ApplicationHandler<Wake> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
         match wake {
             Wake::Changed(paths) => {
+                // An image changed on disk is decoded again where it is next drawn.
+                self.painter.forget(&paths);
                 if let Mode::Workspace(workspace) = &mut self.mode
                     && workspace.take_in(&paths)
                 {

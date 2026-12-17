@@ -24,6 +24,7 @@ use crate::vault::Vault;
 use crate::view::PageView;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::render::screen::PAPER;
+use pinax::document::render::svg;
 use pinax::editor::follow::Destination;
 use pinax::editor::outline::{self, Heading};
 
@@ -114,11 +115,11 @@ const CITE_SLOT: f32 = 108.0;
 
 /// The open note's pages, as they print, shown in place of the note.
 pub struct Paged {
-    /// The fonts the pages use; none for a PDF's, which are drawn whole.
+    /// The fonts the pages use; none for a PDF's or an image's, which
+    /// draw no text of their own.
     pub book: Option<FontBook>,
-    /// The PDF the pages are drawn from, when they are a PDF's rather than
-    /// the open note's.
-    pub pdf: Option<PdfPages>,
+    /// What the pages are.
+    pub source: Source,
     /// Every page's size, in points.
     pub page_size: (f32, f32),
     /// The pages, and where the desk looks at them.
@@ -132,6 +133,26 @@ const PAGE_CUSHION: f32 = 36.0;
 /// The width of a US Letter page, in points: the page a window is fitted
 /// to when nothing is open.
 const LETTER_WIDTH: f32 = 612.0;
+
+/// What the pages on the desk are.
+pub enum Source {
+    /// The open note's, as they print.
+    Note,
+    /// A PDF's.
+    Pdf(PdfPages),
+    /// An image, alone on its page.
+    Image(PathBuf),
+}
+
+impl Source {
+    /// The PDF the pages are drawn from, if they are a PDF's.
+    pub fn pdf_mut(&mut self) -> Option<&mut PdfPages> {
+        match self {
+            Self::Pdf(pdf) => Some(pdf),
+            _ => None,
+        }
+    }
+}
 
 /// A button of the chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +289,8 @@ impl Workspace {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
         if is_pdf {
             self.open_pdf(path);
+        } else if is_image(path) {
+            self.open_image(path);
         } else if crate::note::is_editable(path) {
             self.open_note(path);
         } else {
@@ -313,7 +336,7 @@ impl Workspace {
                 self.note = None;
                 self.paged = Some(Paged {
                     book: None,
-                    pdf: Some(pdf),
+                    source: Source::Pdf(pdf),
                     page_size: size,
                     view,
                 });
@@ -326,19 +349,61 @@ impl Workspace {
         }
     }
 
-    /// The PDF shown, if one is.
+    /// Shows the image at `path` alone on a page of its size, made no
+    /// wider than the desk, in place of the open note, which is saved; one
+    /// that cannot be read leaves a message.
+    fn open_image(&mut self, path: &Path) {
+        self.save();
+        match svg::image_size(path) {
+            Some((image_width, image_height)) => {
+                let (_, _, width, height) = self.desk();
+                let room = (width - 2.0 * PAGE_CUSHION) / self.zoom();
+                let scale = (room / image_width).min(1.0);
+                let size = (scale * image_width, scale * image_height);
+                let page = Page {
+                    items: vec![Item::Image {
+                        path: path.to_owned(),
+                        origin: (0.0, 0.0),
+                        size,
+                    }],
+                };
+                let page_size = (f64::from(size.0), f64::from(size.1));
+                let mut view =
+                    PageView::new(vec![page], page_size, (f64::from(width), f64::from(height)));
+                view.zoom = f64::from(self.zoom());
+                self.note = None;
+                self.paged = Some(Paged {
+                    book: None,
+                    source: Source::Image(path.to_owned()),
+                    page_size: size,
+                    view,
+                });
+                self.message = None;
+                self.sidebar.set_active(&self.vault.root, Some(path));
+            }
+            None => {
+                self.message = Some(format!("{} cannot be read as an image", path.display()));
+            }
+        }
+    }
+
+    /// The PDF or the image shown, if one is.
     #[must_use]
-    pub fn pdf_path(&self) -> Option<PathBuf> {
-        self.paged
-            .as_ref()
-            .and_then(|paged| paged.pdf.as_ref())
-            .map(|pdf| pdf.path.clone())
+    pub fn shown_file(&self) -> Option<PathBuf> {
+        self.paged.as_ref().and_then(|paged| match &paged.source {
+            Source::Note => None,
+            Source::Pdf(pdf) => Some(pdf.path.clone()),
+            Source::Image(path) => Some(path.clone()),
+        })
     }
 
     fn open_note(&mut self, path: &Path) {
         self.save();
         // The note's own pages follow it; a PDF's do not.
-        let was_paged = self.paged.take().is_some_and(|paged| paged.pdf.is_none());
+        let was_paged = self
+            .paged
+            .take()
+            .is_some_and(|paged| matches!(paged.source, Source::Note));
         let opened = NotePane::open(path.to_owned());
         match opened {
             Ok(mut pane) => {
@@ -374,7 +439,7 @@ impl Workspace {
     pub fn title(&self) -> String {
         let vault = self.vault.name();
         let shown = self.note.as_ref().map(NotePane::title).or_else(|| {
-            self.pdf_path().and_then(|path| {
+            self.shown_file().and_then(|path| {
                 path.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
             })
@@ -558,7 +623,7 @@ impl Workspace {
                 view.zoom = f64::from(self.zoom());
                 self.paged = Some(Paged {
                     book: Some(laid_out.book),
-                    pdf: None,
+                    source: Source::Note,
                     page_size: size,
                     view,
                 });
@@ -1108,10 +1173,10 @@ impl Workspace {
         if profile_changed {
             self.fit_note();
         }
-        let pdf_changed = self.pdf_path().filter(|path| paths.contains(path));
-        if let Some(path) = &pdf_changed {
+        let file_changed = self.shown_file().filter(|path| paths.contains(path));
+        if let Some(path) = &file_changed {
             let scroll = self.paged.as_ref().map_or(0.0, |paged| paged.view.scroll);
-            self.open_pdf(path);
+            self.open(path);
             if let Some(paged) = self.paged.as_mut() {
                 paged.view.scroll = scroll.clamp(0.0, paged.view.max_scroll());
             }
@@ -1127,7 +1192,7 @@ impl Workspace {
             }
         }
 
-        tree_changed || note_changed || pages_changed || pdf_changed.is_some()
+        tree_changed || note_changed || pages_changed || file_changed.is_some()
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -1219,7 +1284,7 @@ impl Workspace {
         ];
         let is_hovered = self.hovered == Some(Control::Sidebar);
         items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
-        let pdf_name = self.pdf_path().and_then(|path| {
+        let pdf_name = self.shown_file().and_then(|path| {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
         });
@@ -1337,6 +1402,15 @@ impl Workspace {
     pub fn note_path(&self) -> Option<PathBuf> {
         self.note.as_ref().map(|pane| pane.path.clone())
     }
+}
+
+/// Whether `path` is an image the app shows: an SVG, a PNG, or a JPEG.
+fn is_image(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["svg", "png", "jpg", "jpeg"]
+            .iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+    })
 }
 
 /// Whether `path` is a file the note's style comes from: a profile in a
@@ -1466,7 +1540,7 @@ mod tests {
         workspace.open(&root.path().join("One.md"));
         workspace.open(&pdf);
         assert!(workspace.note.is_none());
-        assert_eq!(workspace.pdf_path(), Some(pdf.clone()));
+        assert_eq!(workspace.shown_file(), Some(pdf.clone()));
         assert!(
             workspace.title().starts_with("Two.pdf"),
             "{}",
@@ -1577,7 +1651,7 @@ mod tests {
         );
         follow(&mut workspace, "[@page");
         assert_eq!(
-            workspace.pdf_path(),
+            workspace.shown_file(),
             Some(std::fs::canonicalize(&pdf).expect("it is there"))
         );
         follow(&mut workspace, "[@kogut");
@@ -1636,16 +1710,50 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_open_leaves_the_note_open() {
-        let (root, mut workspace) = workspace(&["One.md", "drawing.png"]);
+    fn an_image_opens_on_the_desk_no_wider_than_it_and_a_note_opens_after_it() {
+        let (root, mut workspace) = workspace(&["One.md", ".pinax/"]);
+        let image = root.path().join("wide.svg");
+        std::fs::write(
+            &image,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="1000"></svg>"#,
+        )
+        .expect("the image is written");
         workspace.open(&root.path().join("One.md"));
-        workspace.open(&root.path().join("drawing.png"));
+        workspace.open(&image);
+        assert!(workspace.note.is_none());
+        assert_eq!(workspace.shown_file(), Some(image.clone()));
+        let paged = workspace.paged.as_ref().expect("a page");
+        let (width, height) = paged.page_size;
+        let desk_width = workspace.desk().2 / workspace.zoom();
+        assert!(
+            width < desk_width && (width / height - 4.0).abs() < 0.01,
+            "{width} {height}"
+        );
+        assert!(matches!(
+            paged.view.pages[0].items.as_slice(),
+            [Item::Image { path, .. }] if *path == image
+        ));
+        workspace.open(&root.path().join("One.md"));
+        assert!(
+            workspace.paged.is_none(),
+            "a note after an image opens as a note"
+        );
+        std::fs::write(root.path().join("bad.png"), "no image").expect("written");
+        workspace.open(&root.path().join("bad.png"));
+        assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_leaves_the_note_open() {
+        let (root, mut workspace) = workspace(&["One.md", "drawing.gif"]);
+        workspace.open(&root.path().join("One.md"));
+        workspace.open(&root.path().join("drawing.gif"));
         assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
         assert!(
             workspace
                 .message
                 .as_deref()
-                .is_some_and(|text| text.starts_with("drawing.png"))
+                .is_some_and(|text| text.starts_with("drawing.gif"))
         );
     }
 

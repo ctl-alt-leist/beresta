@@ -69,6 +69,12 @@ impl Painter {
         }
     }
 
+    /// Lets go of the images at `paths`, so each is read again from its
+    /// file where it is next drawn.
+    pub fn forget(&mut self, paths: &[PathBuf]) {
+        self.images.retain(|path, _| !paths.contains(path));
+    }
+
     /// Draws one item.
     pub fn draw_item(
         &mut self,
@@ -233,6 +239,27 @@ mod tests {
         );
         std::fs::write(&path, "no svg").expect("written");
         assert!(decode(&path).is_none());
+    }
+
+    #[test]
+    fn an_image_forgotten_is_read_again_from_its_file() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("box.svg");
+        let svg = |width: u32| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="100"><rect width="{width}" height="100"/></svg>"#
+            )
+        };
+        std::fs::write(&path, svg(400)).expect("written");
+        let mut painter = Painter::new();
+        let height = |painter: &mut Painter| painter.image(&path).map(|image| image.height);
+        assert_eq!(height(&mut painter), Some(600));
+        std::fs::write(&path, svg(100)).expect("written");
+        assert_eq!(height(&mut painter), Some(600), "held until forgotten");
+        painter.forget(&[folder.path().join("other.svg")]);
+        assert_eq!(height(&mut painter), Some(600));
+        painter.forget(std::slice::from_ref(&path));
+        assert_eq!(height(&mut painter), Some(2400), "a square drawn again");
     }
 
     #[test]
