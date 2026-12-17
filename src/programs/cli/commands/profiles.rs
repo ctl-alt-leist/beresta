@@ -1,8 +1,8 @@
 //! `pinax profiles`: the profile in force, the sources of its settings, the
 //! profiles the project can be set through, the document's information, the
 //! bibliography, and any problems with them. It also writes pinax's default
-//! profiles out to the configuration folder, where the writer can read them
-//! and copy one to change it.
+//! profiles and lexicon out to the configuration folder, where the writer can
+//! read them and copy one to change it.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -23,6 +23,9 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     // not there to read.
     if let Some(folder) = pinax::config::profiles() {
         drop(defaults::write_profiles(&folder));
+    }
+    if let Some(folder) = pinax::config::lexicon() {
+        drop(defaults::write_lexicon(&folder));
     }
 
     writeln!(output, "project       {}", root.display())?;

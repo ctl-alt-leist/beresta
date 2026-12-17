@@ -248,10 +248,13 @@ impl App {
                 pinax_app::spelling::move_learned(&old, global);
             }
         }
-        // pinax's profiles are written out where the writer can read them;
+        // pinax's defaults are written out where the writer can read them;
         // one that cannot be written is still read from the app itself.
         if let Some(profiles) = pinax::config::profiles() {
             drop(pinax::defaults::write_profiles(&profiles));
+        }
+        if let Some(lexicon) = &global {
+            drop(pinax::defaults::write_lexicon(lexicon));
         }
         workspace.spelling = Spelling::new(global);
         workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);

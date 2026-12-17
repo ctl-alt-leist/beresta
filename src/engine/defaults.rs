@@ -1,10 +1,10 @@
 //! The built-in defaults, embedded from `assets/` so that the engine carries
 //! exactly one copy of them and every program reads the same values: the
-//! base every profile rests on, and the default profiles (`defaults/book`,
-//! `defaults/article`, and the journals').
+//! base every profile rests on, the default profiles (`defaults/book`,
+//! `defaults/article`, and the journals'), and the default lexicon.
 //!
 //! The defaults are also written out, into the configuration folder's
-//! `profiles/defaults/`, so the writer can read them
+//! `profiles/defaults/` and `lexicon/defaults/`, so the writer can read them
 //! and copy one to change it. pinax reads its own embedded copies, never
 //! those files, so a default means the same thing to every writer of one
 //! version of pinax; the files are rewritten whenever they differ.
@@ -21,8 +21,8 @@ use crate::history::store::write_atomically;
 /// laid over it.
 pub const BASE: &str = include_str!("../../assets/profiles/defaults/base.toml");
 
-/// The folder, within a profiles folder, that holds pinax's defaults, and
-/// the prefix that names one.
+/// The folder, within a profiles folder or a lexicon folder, that holds
+/// pinax's defaults, and the prefix that names one.
 pub const DEFAULTS_FOLDER: &str = "defaults";
 
 /// The default profiles, by name within `defaults/`.
@@ -45,8 +45,28 @@ const PROFILES: [(&str, &str); 4] = [
     ),
 ];
 
+/// The default lexicon, by file name within `defaults/`: words a line each,
+/// in the dictionary's own form, a word with the endings it takes after a
+/// slash (`bivector/SM`).
+const LEXICON: [(&str, &str); 3] = [
+    (
+        "mathematics.txt",
+        include_str!("../../assets/lexicon/defaults/mathematics.txt"),
+    ),
+    (
+        "physics.txt",
+        include_str!("../../assets/lexicon/defaults/physics.txt"),
+    ),
+    (
+        "scientists.txt",
+        include_str!("../../assets/lexicon/defaults/scientists.txt"),
+    ),
+];
+
 /// What the written-out defaults say of themselves.
 const PROFILES_README: &str = include_str!("../../assets/profiles/defaults/README.md");
+const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
+const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 
 /// The base, parsed once.
 pub static BASE_TABLE: LazyLock<Table> = LazyLock::new(|| {
@@ -70,6 +90,11 @@ pub fn profile_names() -> impl Iterator<Item = &'static str> {
     PROFILES.iter().map(|(name, _)| *name)
 }
 
+/// The default lexicon's lines, every file's together.
+pub fn lexicon_lines() -> impl Iterator<Item = &'static str> {
+    LEXICON.iter().flat_map(|(_, text)| text.lines())
+}
+
 /// Writes the default profiles into `folder`'s `defaults/`, with the base
 /// and a note saying what they are, when they differ from what is there;
 /// a `.toml` file there that is not a default is taken away, so the folder
@@ -91,6 +116,28 @@ pub fn write_profiles(folder: &Path) -> Result<bool, HistoryError> {
         &folder.join(DEFAULTS_FOLDER),
         &files.collect::<Vec<_>>(),
         "toml",
+    )
+}
+
+/// Writes the default lexicon into `folder`'s `defaults/`, as
+/// [`write_profiles`] writes the profiles.
+///
+/// # Errors
+///
+/// When the folder cannot be read or written.
+pub fn write_lexicon(folder: &Path) -> Result<bool, HistoryError> {
+    let files = LEXICON
+        .iter()
+        .map(|(name, text)| ((*name).to_owned(), *text))
+        .chain([
+            ("README.md".to_owned(), LEXICON_README),
+            ("LICENSE.md".to_owned(), LEXICON_LICENSE),
+        ]);
+
+    write_folder(
+        &folder.join(DEFAULTS_FOLDER),
+        &files.collect::<Vec<_>>(),
+        "txt",
     )
 }
 
@@ -193,5 +240,10 @@ mod tests {
             "only pinax's profiles"
         );
         assert!(defaults.join("notes.md").exists(), "other files are left");
+
+        let lexicon = folder.path().join("lexicon");
+        assert!(write_lexicon(&lexicon).expect("written"));
+        assert!(lexicon.join("defaults/physics.txt").is_file());
+        assert!(lexicon.join("defaults/LICENSE.md").is_file());
     }
 }

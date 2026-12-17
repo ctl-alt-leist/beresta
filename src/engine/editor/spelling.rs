@@ -31,13 +31,24 @@ pub struct Speller {
 }
 
 impl Speller {
-    /// The American English dictionary; `None` only if the dictionary
+    /// The American English dictionary, with pinax's default lexicon, the
+    /// words of mathematics and physics and the names of their makers, taken
+    /// into it with the endings each takes; `None` only if the dictionary
     /// pinax carries could not be read.
     #[must_use]
     pub fn english() -> Option<Self> {
         Dictionary::new(ENGLISH_AFFIXES, ENGLISH_WORDS)
             .ok()
-            .map(|dictionary| Self { dictionary })
+            .map(|mut dictionary| {
+                for line in crate::defaults::lexicon_lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                {
+                    // A line the dictionary cannot read is passed over.
+                    drop(dictionary.add(line));
+                }
+                Self { dictionary }
+            })
     }
 
     /// Whether `word` is spelled rightly.
@@ -268,6 +279,26 @@ mod tests {
         assert_eq!(
             speller.suggestions("Quilfeather", &[&mine, &names])[0],
             "Quillfeather"
+        );
+    }
+
+    #[test]
+    fn the_words_of_mathematics_and_physics_and_their_makers_come_with_pinax() {
+        let speller = Speller::english().expect("the dictionary reads");
+        let text = "Noether\u{2019}s bivectors and the fermions of an abelian cohomology, \
+                    though not the bivectorz.\n";
+        let editor = Editor::new(text);
+        let marked: Vec<&str> = speller
+            .misspelled(text, editor.tree(), &[])
+            .into_iter()
+            .map(|word| &text[word])
+            .collect();
+
+        assert_eq!(marked, ["bivectorz"]);
+        assert!(
+            speller
+                .suggestions("bivectr", &[])
+                .contains(&"bivector".to_owned())
         );
     }
 }
