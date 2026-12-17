@@ -16,6 +16,7 @@ use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
 use pinax::editor::asides::{self, Aside, Sources};
 use pinax::editor::completion::Names;
+use pinax::editor::highlight;
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
 use pinax::project::images::reachable_images;
@@ -718,13 +719,18 @@ impl NotePane {
     /// Lays out what `aside` shows, in a box under the line at `(x, y)`,
     /// or above it when the window has no room below.
     fn set_aside(&mut self, aside: Aside, (x, y): (f32, f32), raw: bool, height: f64) -> Shown {
-        let width = (0.7 * self.width).min(34.0 * self.style.text.size);
-        let view = Editor::new(&aside.source).lay_out_in(
-            &self.style,
-            &mut self.book,
-            None,
-            width - 2.0 * ASIDE_PAD,
-        );
+        let width = if aside.is_toml {
+            (0.9 * self.width).min(46.0 * self.style.text.size)
+        } else {
+            (0.7 * self.width).min(34.0 * self.style.text.size)
+        };
+        let inner = width - 2.0 * ASIDE_PAD;
+        let view = if aside.is_toml {
+            let lines: Vec<_> = aside.source.lines().map(highlight::toml).collect();
+            NoteView::code(&lines, &self.style, &mut self.book, inner)
+        } else {
+            Editor::new(&aside.source).lay_out_in(&self.style, &mut self.book, None, inner)
+        };
         let size = (width, view.height + 2.0 * ASIDE_PAD);
         let line = self
             .view

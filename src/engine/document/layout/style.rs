@@ -323,6 +323,27 @@ pub struct Style {
     /// it stands in for: a monospaced face looks larger than the text at
     /// the same size.
     pub source_scale: f32,
+    /// The colors the editor gives code, kind by kind.
+    pub syntax: SyntaxColors,
+}
+
+/// The colors the editor gives code, `[editor.syntax]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyntaxColors {
+    /// Words of the language.
+    pub keyword: Color,
+    /// Strings.
+    pub string: Color,
+    /// Numbers.
+    pub number: Color,
+    /// Comments.
+    pub comment: Color,
+    /// Names being defined or called: in TOML, keys.
+    pub function: Color,
+    /// Names of kinds: in TOML, table headers.
+    pub type_name: Color,
+    /// Operators.
+    pub operator: Color,
 }
 
 /// Quotations.
@@ -587,6 +608,15 @@ impl Reader<'_> {
             footnote_size: self.length("layout.footnotes.font_size", base, base),
             footnote_line_height: self.number("layout.footnotes.line_height", 1.4),
             source_scale: self.number("editor.source_scale", 0.85),
+            syntax: SyntaxColors {
+                keyword: self.color("editor.syntax.keyword"),
+                string: self.color("editor.syntax.string"),
+                number: self.color("editor.syntax.number"),
+                comment: self.color("editor.syntax.comment"),
+                function: self.color("editor.syntax.function"),
+                type_name: self.color("editor.syntax.type"),
+                operator: self.color("editor.syntax.operator"),
+            },
             quotes: QuoteStyle {
                 rule: self.rule("layout.quotes.rule"),
                 indent: self.length("layout.quotes.indent", base, base),

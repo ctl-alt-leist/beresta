@@ -23,8 +23,11 @@ pub struct Sources<'a> {
 pub struct Aside {
     /// The mark's place in the note.
     pub span: Range<usize>,
-    /// What it shows, as Markdown.
+    /// What it shows: Markdown, or TOML when `is_toml`.
     pub source: String,
+    /// Whether it shows the bibliography's entries as the file writes
+    /// them, which are TOML.
+    pub is_toml: bool,
 }
 
 impl Sources<'_> {
@@ -49,22 +52,20 @@ impl Sources<'_> {
     fn work(&self, key: &str, raw: bool) -> String {
         let work = self.bibliography.and_then(|bibliography| {
             if raw {
-                // Indented, a code block without fence lines to show.
-                bibliography.entry_source(key).map(|entry| {
-                    entry
-                        .lines()
-                        .map(|line| format!("    {line}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
+                bibliography.entry_source(key)
             } else {
                 bibliography
                     .get(key)
                     .map(|work| format!("**{}** {}", self.label(key), work.describe()))
             }
         });
+        let missing = if raw {
+            format!("# No work {key} in the bibliography.")
+        } else {
+            format!("*No work `{key}` in the bibliography.*")
+        };
 
-        work.unwrap_or_else(|| format!("*No work `{key}` in the bibliography.*"))
+        work.unwrap_or(missing)
     }
 }
 
@@ -96,7 +97,13 @@ pub fn aside_at(
         Some(footnote(text, tree, label).unwrap_or_else(|| format!("*No footnote `{label}`.*")))
     };
 
-    source.map(|source| Aside { span, source })
+    let is_toml = raw && mark.kind == SyntaxKind::Citation;
+
+    source.map(|source| Aside {
+        span,
+        source,
+        is_toml,
+    })
 }
 
 /// The works a note cites that the bibliography holds, under `heading`, in
@@ -247,8 +254,13 @@ mod tests {
         assert_eq!(noted.source, "The field $A$ is\na connection.");
         let raw = aside(text, "@page", &bibliography, true).expect("an aside");
         assert!(
-            raw.source
-                .starts_with("    [[papers]]\n    handle = \"page-1993\"\n    year = 1993\n"),
+            raw.is_toml
+                && raw
+                    .source
+                    .starts_with("[[papers]]\nhandle = \"page-1993\"\nyear = 1993\n")
+                && raw
+                    .source
+                    .ends_with("\n\n# No work nobody in the bibliography."),
             "{}",
             raw.source
         );

@@ -186,7 +186,7 @@ error_color = "#b42318"             # math that fails to typeset, unknown citati
 error_background = "#fdecea"
 
 [editor.syntax]
-# Colors of code inside fenced blocks.
+# Colors of code: inside fenced blocks, and a bibliography entry shown on a right press.
 keyword = "#8839ef"
 string = "#40a02b"
 number = "#fe640b"

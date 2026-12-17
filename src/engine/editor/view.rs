@@ -18,6 +18,7 @@ use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::units::Color;
 use crate::document::model::Document;
 use crate::editor::Editor;
+use crate::editor::highlight::Token;
 use crate::editor::preview::{Look, Preview};
 use crate::editor::text;
 use crate::project::Project;
@@ -54,6 +55,10 @@ pub struct ViewLine {
     /// footnote mark, inline math, which a click anywhere on enters at
     /// their start, as it does a block.
     pub constructs: Vec<Construct>,
+    /// Where a cursor on it stands, from its top, and how tall: the height
+    /// of its letters, not of the whole line with its spacing and whatever
+    /// tall math it holds.
+    pub caret: (f32, f32),
 }
 
 /// A construct drawn in place of its source, across a line.
@@ -78,6 +83,10 @@ pub struct Caret {
     pub height: f32,
 }
 
+/// How tall a cursor is where no text sizes it, in ems of the body text:
+/// about a serif's ascent and descent together.
+const CARET_EMS: f32 = 1.1;
+
 /// The laid-out note.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteView {
@@ -92,6 +101,85 @@ pub struct NoteView {
 }
 
 impl NoteView {
+    /// Lines of code laid out `width` wide in the source look, each piece
+    /// in the color `[editor.syntax]` gives its kind, a long line wrapping
+    /// at its spaces. Nothing in it is a place for a cursor.
+    #[must_use]
+    pub fn code(
+        lines: &[Vec<(&str, Token)>],
+        style: &Style,
+        book: &mut FontBook,
+        width: f32,
+    ) -> NoteView {
+        let fonts = MathFonts::of(style, book);
+        let empty = Editor::new("");
+        let mut builder = Builder {
+            text: "",
+            preview: empty.preview(),
+            style,
+            setter: Setter {
+                book,
+                hyphenates: false,
+            },
+            fonts,
+            width,
+            y: 0.0,
+            items: Vec::new(),
+            lines: Vec::new(),
+            in_quote: false,
+            setting: None,
+        };
+        let look = builder.source_look(style.code.block_size);
+        let syntax = &style.syntax;
+        for line in lines {
+            let mut pieces = Pieces::default();
+            for (piece, token) in line {
+                let color = match token {
+                    Token::Plain => look.color,
+                    Token::Keyword => syntax.keyword,
+                    Token::String => syntax.string,
+                    Token::Number => syntax.number,
+                    Token::Comment => syntax.comment,
+                    Token::Function => syntax.function,
+                    Token::Type => syntax.type_name,
+                    Token::Operator => syntax.operator,
+                };
+                let colored = TextLook {
+                    color,
+                    ..look.clone()
+                };
+                // Spaces between words are where a long line may wrap.
+                let mut words = piece.split(' ').peekable();
+                while let Some(word) = words.next() {
+                    pieces.text(word, &colored, Origin::Verbatim(0));
+                    if words.peek().is_some() {
+                        pieces.space();
+                    }
+                }
+            }
+            if pieces.list.is_empty() {
+                let height = look.size * style.code.block_line_height;
+                builder.empty_line(0.0, height, 0);
+            } else {
+                builder.set(
+                    &pieces,
+                    0.0,
+                    width,
+                    Align::Left,
+                    style.code.block_line_height,
+                    Vec::new(),
+                );
+            }
+        }
+
+        NoteView {
+            items: builder.items,
+            lines: Vec::new(),
+            width,
+            height: builder.y,
+        }
+    }
+
     /// The line, by its place in the column, and the stop a cursor at
     /// `offset` stands at: the stop at that position, or else the nearest
     /// before it, or the first; at a line's wrap, the earlier line.
@@ -139,8 +227,8 @@ impl NoteView {
     pub fn caret(&self, offset: usize) -> Option<Caret> {
         self.locate(offset).map(|(n, stop)| Caret {
             x: stop.x,
-            top: self.lines[n].top,
-            height: self.lines[n].height,
+            top: self.lines[n].top + self.lines[n].caret.0,
+            height: self.lines[n].caret.1,
         })
     }
 
@@ -525,6 +613,14 @@ impl Builder<'_> {
             ));
             stops.sort_by(|a, b| a.x.total_cmp(&b.x));
             let (height, baseline) = line_box(&line, line_height);
+            let caret = if line.text_ascent + line.text_descent > 0.0 {
+                (
+                    baseline - line.text_ascent,
+                    line.text_ascent + line.text_descent,
+                )
+            } else {
+                self.caret_amid(height)
+            };
             self.items.extend(line_items(line, left, self.y + baseline));
             self.lines.push(ViewLine {
                 top: self.y,
@@ -532,6 +628,7 @@ impl Builder<'_> {
                 stops,
                 is_block: false,
                 constructs,
+                caret,
             });
             self.y += height;
         }
@@ -617,15 +714,25 @@ impl Builder<'_> {
         stops
     }
 
+    /// A cursor's place on a line `height` tall with no text to size it:
+    /// as tall as a line of body text's letters, in its middle.
+    fn caret_amid(&self, height: f32) -> (f32, f32) {
+        let tall = (CARET_EMS * self.style.text.size).min(height);
+
+        (0.5 * (height - tall), tall)
+    }
+
     /// A line holding nothing, `height` tall, a cursor at `offset` standing
     /// at `left`.
     fn empty_line(&mut self, left: f32, height: f32, offset: usize) {
+        let caret = self.caret_amid(height);
         self.lines.push(ViewLine {
             top: self.y,
             height,
             stops: vec![Stop { x: left, offset }],
             is_block: false,
             constructs: Vec::new(),
+            caret,
         });
         self.y += height;
     }
@@ -713,6 +820,7 @@ impl Builder<'_> {
                 height,
                 is_block: true,
                 constructs: Vec::new(),
+                caret: self.caret_amid(height),
                 stops: vec![
                     Stop {
                         x: left,
@@ -841,6 +949,7 @@ impl Builder<'_> {
                     height,
                     is_block: true,
                     constructs: Vec::new(),
+                    caret: self.caret_amid(height),
                     stops: vec![
                         Stop {
                             x: left,
@@ -884,6 +993,7 @@ impl Builder<'_> {
             height,
             is_block: true,
             constructs: Vec::new(),
+            caret: self.caret_amid(height),
             stops: vec![
                 Stop {
                     x: left,
@@ -1119,6 +1229,83 @@ mod tests {
             caption_lines.len() < source_lines / 2,
             "{} set lines for {source_lines} source lines",
             caption_lines.len()
+        );
+    }
+
+    #[test]
+    fn code_is_set_in_the_colors_of_its_kinds_and_wraps_a_long_line() {
+        let style = style();
+        let mut book = FontBook::new();
+        let long = format!("\"{}\"", ["word"; 40].join(" "));
+        let lines = vec![
+            crate::editor::highlight::toml("year = 1993"),
+            crate::editor::highlight::toml(&long),
+        ];
+        let set = NoteView::code(&lines, &style, &mut book, 300.0);
+        let color_of = |text: &str| {
+            set.items.iter().find_map(|item| match item {
+                Item::Text { run, .. } if run.text == text => Some(run.color),
+                _ => None,
+            })
+        };
+        assert_eq!(color_of("year"), Some(style.syntax.function));
+        assert_eq!(color_of("1993"), Some(style.syntax.number));
+        assert_eq!(color_of("="), Some(style.syntax.operator));
+        assert_eq!(color_of("word"), Some(style.syntax.string));
+        let rows: Vec<f32> = set
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { origin, .. } => Some(origin.1),
+                _ => None,
+            })
+            .fold(Vec::new(), |mut rows, y| {
+                if !rows.iter().any(|row: &f32| (row - y).abs() < 0.01) {
+                    rows.push(y);
+                }
+                rows
+            });
+        assert!(rows.len() > 2, "the long line wraps: {} rows", rows.len());
+        let right = set
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { origin, run } => Some(origin.0 + run.width()),
+                _ => None,
+            })
+            .fold(0.0, f32::max);
+        assert!(right <= 300.0 + 0.01, "{right}");
+    }
+
+    #[test]
+    fn a_cursor_is_as_tall_as_the_letters_whatever_its_line_holds() {
+        let text = "Plain words, and $\\dfrac{\\sum_n a_n}{\\prod_m b_m}$ beside them.\n\n$$\nx = 1\n$$\n\nEnd.";
+        let size = style().text.size;
+        let shown = view(text, text.len());
+        let plain = shown.caret(2).expect("a caret in the words");
+        let line = shown
+            .lines
+            .iter()
+            .find(|line| line.stops.iter().any(|stop| stop.offset == 2))
+            .expect("its line");
+        assert!(
+            line.height > 2.0 * size,
+            "the fraction makes the line tall: {}",
+            line.height
+        );
+        assert!(
+            (0.9 * size..1.3 * size).contains(&plain.height),
+            "the cursor is the letters' height: {}",
+            plain.height
+        );
+        assert!(plain.top >= line.top && plain.top + plain.height <= line.top + line.height);
+        let display = shown
+            .caret(text.find("$$").expect("a display"))
+            .expect("a caret before the display");
+        assert!(
+            (display.height - CARET_EMS * size).abs() < 0.01,
+            "before a display, the size of a line's letters: {}",
+            display.height
         );
     }
 
