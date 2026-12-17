@@ -170,6 +170,7 @@ line_length = 120                   # the longest a paragraph's source line runs
 
 [source.checks]
 # The house layout pinax check holds the source to; pinax format mends what is mechanical.
+heading_numbers = true              # a heading leaves its number to the profile (pinax format takes one out)
 figure_width = true                 # a ::: figure names its width
 table_columns = true                # a table's pipes line up (pinax format aligns them)
 display_rows = true                 # an aligned display's rows break with \\ \\ (pinax format doubles a lone \\)

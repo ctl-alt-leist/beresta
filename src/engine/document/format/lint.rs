@@ -1,10 +1,11 @@
-//! The formatting lint: figures, tables, and display equations held to the
-//! house layout. A figure names its width; a table's pipes line up; the
-//! rows of an aligned display break with `\\ \\`; a display holds one
-//! relation to a line, a scope qualifier aside; and a display's source
-//! lines stay short. Each rule is turned on or off in the profile's
-//! `[source.checks]`, and the two that are mechanical, the table's columns
-//! and the doubled row break, are fixed by `fix`.
+//! The formatting lint: headings, figures, tables, and display equations
+//! held to the house layout. A heading leaves its number to the profile; a
+//! figure names its width; a table's pipes line up; the rows of an aligned
+//! display break with `\\ \\`; a display holds one relation to a line, a
+//! scope qualifier aside; and a display's source lines stay short. Each rule
+//! is turned on or off in the profile's `[source.checks]`, and the three that
+//! are mechanical, the heading's number, the table's columns, and the
+//! doubled row break, are fixed by `fix`.
 
 use std::ops::Range;
 
@@ -21,6 +22,8 @@ use crate::project::Profile;
     reason = "each rule is a switch of its own, as the profile writes it"
 )]
 pub struct Rules {
+    /// A heading does not write its own number, which the profile gives.
+    pub heading_numbers: bool,
     /// A `::: figure` names its width.
     pub figure_width: bool,
     /// A table's pipes line up.
@@ -37,6 +40,7 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Self {
         Self {
+            heading_numbers: true,
             figure_width: true,
             table_columns: true,
             display_rows: true,
@@ -64,6 +68,7 @@ impl Rules {
             .unwrap_or(held.display_line_length);
 
         Self {
+            heading_numbers: flag("heading_numbers", held.heading_numbers),
             figure_width: flag("figure_width", held.figure_width),
             table_columns: flag("table_columns", held.table_columns),
             display_rows: flag("display_rows", held.display_rows),
@@ -94,6 +99,17 @@ pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
     for block in blocks(&tree) {
         let span = block.span.start..block.span.end;
         match block.kind {
+            SyntaxKind::AtxHeading(_)
+                if rules.heading_numbers && written_number(source, block).is_some() =>
+            {
+                found.push(Finding {
+                    line: line_of(span.start),
+                    message: "the heading writes its own number; the profile numbers headings, \
+                              and pinax format takes it out"
+                        .to_owned(),
+                    is_fixed: true,
+                });
+            }
             SyntaxKind::Directive
                 if rules.figure_width && is_figure_without_width(source, block) =>
             {
@@ -156,8 +172,8 @@ pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
     found
 }
 
-/// `source` with what `rules` can mend mended: tables aligned and lone row
-/// breaks doubled. Nothing else changes.
+/// `source` with what `rules` can mend mended: headings' own numbers taken
+/// out, tables aligned, and lone row breaks doubled. Nothing else changes.
 #[must_use]
 pub fn fix(source: &str, rules: &Rules) -> String {
     let tree = parse(source);
@@ -166,6 +182,9 @@ pub fn fix(source: &str, rules: &Rules) -> String {
     for block in blocks(&tree) {
         let span = block.span.start..block.span.end;
         match block.kind {
+            SyntaxKind::AtxHeading(_) if rules.heading_numbers => {
+                edits.extend(written_number(source, block).map(|number| (number, String::new())));
+            }
             SyntaxKind::Table if rules.table_columns => {
                 let aligned = aligned_table(source, block);
                 if aligned != source[span.clone()] {
@@ -209,6 +228,39 @@ fn blocks(tree: &SyntaxNode) -> Vec<&SyntaxNode> {
     }
 
     found
+}
+
+// ============================================================================
+// Headings
+// ============================================================================
+
+/// Where `heading` writes its own number, with the space after it: `2. `,
+/// `2.1 `, `IV. `. A number is digits joined by periods, with at least one
+/// period, so that a year is not taken for one, or a Roman numeral closed by
+/// a period, and words follow it.
+fn written_number(source: &str, heading: &SyntaxNode) -> Option<Range<usize>> {
+    let marks_end = heading
+        .child(SyntaxKind::HeadingMark)
+        .map_or(heading.span.start, |mark| mark.span.end);
+    let line = &source[marks_end..heading.span.end];
+    let start = marks_end + (line.len() - line.trim_start().len());
+    let text = &source[start..heading.span.end];
+    let token = text.split_whitespace().next().unwrap_or("");
+    let is_decimal = token.contains('.')
+        && token
+            .trim_end_matches('.')
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    let is_roman = token.len() > 1
+        && token.ends_with('.')
+        && token[..token.len() - 1]
+            .chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C'));
+    let rest = text[token.len()..].trim_start();
+    let has_words = rest.chars().next().is_some_and(char::is_alphabetic);
+    let end = heading.span.end - rest.len();
+
+    ((is_decimal || is_roman) && has_words).then_some(start..end)
 }
 
 // ============================================================================
@@ -449,6 +501,29 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_that_writes_its_own_number_is_found_and_the_number_taken_out() {
+        let source = "# 1. Title\n\n## 2. The Model\n\n### 2.1 Its Parts\n\n## IV. Later\n\n\
+                      ## 1999 Was a Year\n\n## 3.5\n\n## Plain\n\n## I am\n";
+        let rules = Rules::default();
+        let lines: Vec<usize> = findings(source, &rules)
+            .iter()
+            .map(|finding| finding.line)
+            .collect();
+        assert_eq!(lines, [1, 3, 5, 7]);
+        assert_eq!(
+            fix(source, &rules),
+            "# Title\n\n## The Model\n\n### Its Parts\n\n## Later\n\n\
+             ## 1999 Was a Year\n\n## 3.5\n\n## Plain\n\n## I am\n"
+        );
+        let off = Rules {
+            heading_numbers: false,
+            ..rules
+        };
+        assert_eq!(findings(source, &off), []);
+        assert_eq!(fix(source, &off), source);
+    }
+
+    #[test]
     fn a_figure_names_its_width_on_its_closing_line_or_its_opening_one() {
         let source = "::: figure a.svg\n\nA caption.\n\n:::\n\n::: figure b.svg\n\nB.\n\n:::{width = 0.8}\n\n\
                       ::: figure c.svg {width = 0.5}\n\nC.\n\n:::\n\n::: note\n\nNot a figure.\n\n:::\n";
@@ -513,8 +588,8 @@ mod tests {
         let mut profile = Profile::defaults();
         assert_eq!(Rules::from_profile(&profile), Rules::default());
         let checks: toml::Table = toml::from_str(
-            "figure_width = false\ntable_columns = false\ndisplay_rows = false\n\
-             display_relations = false\ndisplay_line_length = 100\n",
+            "heading_numbers = false\nfigure_width = false\ntable_columns = false\n\
+             display_rows = false\ndisplay_relations = false\ndisplay_line_length = 100\n",
         )
         .expect("the checks parse");
         profile
@@ -527,6 +602,7 @@ mod tests {
         assert_eq!(
             rules,
             Rules {
+                heading_numbers: false,
                 figure_width: false,
                 table_columns: false,
                 display_rows: false,

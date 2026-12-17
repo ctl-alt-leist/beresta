@@ -369,6 +369,9 @@ enum Origin {
     Verbatim(usize),
     /// The piece stands for this span as a whole, as a bullet for its mark.
     Atom(Span),
+    /// The piece stands for no source, as a heading's number does, and is
+    /// stepped over: its one stop is after it, at this position.
+    Drawn(usize),
 }
 
 /// Pieces of a paragraph with where each came from: an origin for each
@@ -568,13 +571,66 @@ impl Builder<'_> {
     /// The pieces of an inline container: the source between its children,
     /// and each child as what it is.
     fn inline(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
-        let mut position = node.span.start;
-        for child in &node.children {
+        self.inline_between(node, node.span.start, node.span.end, look, out);
+    }
+
+    /// The part of `node` from `from` to `to`, its children that lie within.
+    fn inline_between(
+        &mut self,
+        node: &SyntaxNode,
+        from: usize,
+        to: usize,
+        look: &TextLook,
+        out: &mut Pieces,
+    ) {
+        let mut position = from;
+        for child in node
+            .children
+            .iter()
+            .filter(|child| child.span.start >= from && child.span.end <= to)
+        {
             self.source_text(position, child.span.start, look, out);
             self.inline_node(child, look, out);
             position = child.span.end.max(position);
         }
-        self.source_text(position, node.span.end, look, out);
+        self.source_text(position, to, look, out);
+    }
+
+    /// The number the document prints a heading with, if its level is
+    /// numbered, from the note's place in the document.
+    fn heading_number(&self, start: usize) -> Option<String> {
+        self.setting.and_then(|setting| {
+            setting
+                .document
+                .notes
+                .get(setting.index)
+                .and_then(|entry| entry.numbers.headings.get(&start))
+                .map(|number| number.trim_end().to_owned())
+        })
+    }
+
+    /// A heading's text, its number drawn after its marks: the number is the
+    /// document's, made by the profile, so it stands for no source and the
+    /// cursor steps over it.
+    fn heading_text(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
+        let span = node.span;
+        let number = self.heading_number(span.start);
+        let marks_end = node
+            .child(SyntaxKind::HeadingMark)
+            .filter(|mark| mark.span.start == span.start)
+            .map_or(span.start, |mark| mark.span.end);
+        let spaces = self.text[marks_end..span.end]
+            .chars()
+            .take_while(|character| *character == ' ' || *character == '\t')
+            .count();
+        let content = marks_end + spaces;
+        self.inline_between(node, span.start, content, look, out);
+        if let Some(number) = number.filter(|number| !number.is_empty()) {
+            out.space();
+            out.text(&number, look, Origin::Drawn(content));
+            out.space();
+        }
+        self.inline_between(node, content, span.end, look, out);
     }
 
     fn inline_node(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
@@ -735,6 +791,12 @@ impl Builder<'_> {
                         stops.push(Stop {
                             x: pen,
                             offset: base + run.text.len(),
+                        });
+                    }
+                    Origin::Drawn(offset) => {
+                        stops.push(Stop {
+                            x: x + run.width(),
+                            offset: *offset,
                         });
                     }
                     Origin::Atom(span) => {
@@ -1020,7 +1082,7 @@ impl Builder<'_> {
                 let (before, after) = (headings.space_before, headings.space_after);
                 self.y += before;
                 let mut pieces = Pieces::default();
-                self.inline(node, &look, &mut pieces);
+                self.heading_text(node, &look, &mut pieces);
                 self.set(&pieces, left, width, align, line_height, Vec::new());
                 self.y += after;
             }
@@ -1697,6 +1759,13 @@ mod tests {
     /// As `view_among`, with `files` written into the project first.
     fn view_among_with(text: &str, cursor: Option<usize>, files: &[(&str, &str)]) -> NoteView {
         let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/profiles/book.toml"),
+            "[equations]\nnumbered = true\n",
+        )
+        .expect("the profile is written");
+        // The files come after, so one may be a profile of the test's own.
         for (name, contents) in files {
             let path = root.path().join(name);
             if let Some(folder) = path.parent() {
@@ -1704,12 +1773,6 @@ mod tests {
             }
             std::fs::write(path, contents).expect("the file is written");
         }
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
-        std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
-            "[equations]\nnumbered = true\n",
-        )
-        .expect("the profile is written");
         std::fs::write(root.path().join("Note.md"), text).expect("the note is written");
         let project = Project::open(root.path(), None).expect("the project opens");
         let document = Document::read(&project).expect("it reads");
@@ -1832,6 +1895,45 @@ mod tests {
         let view = view("", 0);
         assert_eq!(view.lines.len(), 1);
         assert!(view.caret(0).is_some());
+    }
+
+    #[test]
+    fn a_heading_shows_the_number_its_profile_gives_it_and_the_cursor_steps_over_it() {
+        let text = "# Title\n\n## First\n\n## Second\n\nText.\n";
+        let profile = "[typography.headings]\nsection_numbered = true\n\
+            section_number_style = \"upper-roman\"\nnumber_suffix_text = \". \"\n";
+        let files = [(".pinax/profiles/book.toml", profile)];
+        let drawn = view_among_with(text, None, &files);
+        let shown = texts(&drawn);
+        assert!(shown.contains("I.First"), "{shown}");
+        assert!(shown.contains("II.Second"), "{shown}");
+        let second = text.find("Second").expect("the heading");
+        let stops = offsets(&drawn);
+        assert!(
+            !stops
+                .iter()
+                .any(|stop| *stop > second - 4 && *stop < second)
+        );
+        let number = drawn
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { origin, run } if run.text == "II." => Some(origin.0 + run.width()),
+                _ => None,
+            })
+            .expect("the number is drawn");
+        assert!(
+            x(&drawn, second) >= number - 1e-3,
+            "the cursor stands after it"
+        );
+        let editing = view_among_with(text, Some(second + 2), &files);
+        let shown = texts(&editing);
+        assert!(shown.contains("##II.Second"), "{shown}");
+        let plain = view_among_with(text, None, &[]);
+        assert!(
+            !texts(&plain).contains("I."),
+            "a profile that does not number"
+        );
     }
 
     #[test]
