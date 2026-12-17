@@ -38,9 +38,9 @@
   <g font-family="Menlo, monospace" font-size="12.5">
     <text x="60" y="206" fill="#2f6fb0">1. Fibers.md</text>
     <text x="60" y="226" fill="#2f6fb0">+figures/  +code/  +papers/</text>
-    <text x="60" y="246" fill="#2f6fb0">.pinax/book.toml</text>
+    <text x="60" y="246" fill="#2f6fb0">.pinax/profiles/</text>
     <text x="290" y="206" fill="#9a958a">_drafts/</text>
-    <text x="290" y="226" fill="#9a958a">.pinax/build/</text>
+    <text x="290" y="226" fill="#9a958a">.pinax/history/</text>
     <text x="290" y="246" fill="#9a958a">.git/  .obsidian/</text>
   </g>
   <text x="60" y="270" font-size="12" fill="#2f6fb0">versioned and synced</text>

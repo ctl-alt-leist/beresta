@@ -259,7 +259,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let root = directory.path();
         for (path, text) in [
-            (".pinax/book.toml", "[layout]\n"),
+            (".pinax/profiles/book.toml", "[layout]\n"),
             (".pinax/build/out.pdf", "built"),
             ("+document.toml", "title = \"T\"\n"),
             ("1. Fibers.md", "# Fibers\n"),
@@ -292,7 +292,7 @@ mod tests {
             [
                 "+document.toml",
                 "+figures/torus.svg",
-                ".pinax/book.toml",
+                ".pinax/profiles/book.toml",
                 "1. Fibers.md",
                 "2. Field/1. Links.md",
             ]

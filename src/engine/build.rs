@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn the_works_cited_are_listed_at_the_end_as_they_are_cited() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
         std::fs::write(
             root.path().join("works.toml"),
             "[[papers]]\nhandle = \"page-1993\"\nauthors = \"Don N. Page\"\nyear = 1993\n\
@@ -247,8 +247,11 @@ mod tests {
             )
         };
 
-        std::fs::write(root.path().join(".pinax/book.toml"), profile("numbered"))
-            .expect("the profile");
+        std::fs::write(
+            root.path().join(".pinax/profiles/book.toml"),
+            profile("numbered"),
+        )
+        .expect("the profile");
         let numbered = drawn_text(&lay_out(&note, None).expect("it lays out").pages);
         assert!(numbered.contains("References"), "{numbered}");
         assert!(
@@ -261,7 +264,11 @@ mod tests {
         assert!(numbered.contains("(1993)."), "{numbered}");
         assert!(numbered.contains("71."), "{numbered}");
 
-        std::fs::write(root.path().join(".pinax/book.toml"), profile("key")).expect("the profile");
+        std::fs::write(
+            root.path().join(".pinax/profiles/book.toml"),
+            profile("key"),
+        )
+        .expect("the profile");
         let by_key = drawn_text(&lay_out(&note, None).expect("it lays out").pages);
         assert!(
             by_key.replace(' ', "").contains("[page-1993]DonN.Page"),
@@ -275,8 +282,8 @@ mod tests {
     #[test]
     fn an_svg_figure_is_sized_by_its_view_and_printed_as_vectors() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
-        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("the profile");
         std::fs::create_dir(root.path().join("+figures")).expect("the figures");
         std::fs::write(
             root.path().join("+figures/wide.svg"),

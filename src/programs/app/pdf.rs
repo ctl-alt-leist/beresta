@@ -135,7 +135,7 @@ mod tests {
 
     /// A PDF made by the engine's own writer.
     fn written(folder: &Path) -> PathBuf {
-        std::fs::create_dir(folder.join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(folder.join(".pinax/profiles")).expect("the anchor is made");
         let note = folder.join("Note.md");
         std::fs::write(&note, "# One\n\nWords.\n").expect("the note is written");
 

@@ -71,7 +71,7 @@ fn files_lists_the_notes_from_any_path_inside_the_project() {
 #[test]
 fn check_passes_on_a_clean_project() {
     let project = tempfile::tempdir().expect("a temporary directory");
-    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::create_dir_all(project.path().join(".pinax/profiles")).expect("the project directory");
     std::fs::write(
         project.path().join("1. Note.md"),
         "# Note\n\nA paragraph.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n",
@@ -111,7 +111,7 @@ fn the_sample_has_no_problems_but_those_of_its_layout() {
 #[test]
 fn check_fails_when_a_reference_names_nothing() {
     let project = tempfile::tempdir().expect("a temporary directory");
-    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::create_dir_all(project.path().join(".pinax/profiles")).expect("the project directory");
     std::fs::write(
         project.path().join("1. Note.md"),
         "# Note\n\nAs [@eq:missing] shows.\n\n$$\na = b\n$$ {#present  numbered = true}\n\nBy [@eq:present].\n",
@@ -128,9 +128,9 @@ fn check_fails_when_a_reference_names_nothing() {
 #[test]
 fn check_fails_when_the_configuration_has_problems() {
     let project = tempfile::tempdir().expect("a temporary directory");
-    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::create_dir_all(project.path().join(".pinax/profiles")).expect("the project directory");
     std::fs::write(
-        project.path().join(".pinax/book.toml"),
+        project.path().join(".pinax/profiles/book.toml"),
         "[output.pdf]\nengine = \"weasyprint\"\n",
     )
     .expect("the profile");
@@ -138,7 +138,7 @@ fn check_fails_when_the_configuration_has_problems() {
     let output = pinax(&["check", &path]);
 
     assert!(!output.status.success());
-    assert!(stdout(&output).contains(".pinax/book.toml: output is not read by pinax"));
+    assert!(stdout(&output).contains(".pinax/profiles/book.toml: output is not read by pinax"));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn build_writes_the_pdf_beside_the_directory_built() {
     let parent = tempfile::tempdir().expect("a temporary directory");
     let project = parent.path().join("Book");
     let chapter = project.join("1. Start");
-    std::fs::create_dir_all(project.join(".pinax")).expect("the project directory");
+    std::fs::create_dir_all(project.join(".pinax/profiles")).expect("the project directory");
     std::fs::create_dir(&chapter).expect("the chapter");
     std::fs::write(chapter.join("1. Note.md"), "# Note\n\nSome text.\n").expect("the note");
 
@@ -200,7 +200,7 @@ fn history_names_restores_and_syncs_a_project() {
     let pad = place.path().join("pad");
     let cloud = place.path().join("cloud");
     for root in [&desk, &pad] {
-        std::fs::create_dir_all(root.join(".pinax")).expect("a project");
+        std::fs::create_dir_all(root.join(".pinax/profiles")).expect("a project");
     }
     let note = desk.join("1. Fibers.md");
     std::fs::write(&note, "Draft.\n").expect("written");

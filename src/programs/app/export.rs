@@ -64,7 +64,7 @@ mod tests {
         let project = root.path().join("Book");
         // A project with no profile file of its own builds with the
         // defaults.
-        std::fs::create_dir_all(project.join(".pinax")).expect("made");
+        std::fs::create_dir_all(project.join(".pinax/profiles")).expect("made");
         let note = project.join("1. One.md");
         std::fs::write(&note, "# One\n\nSome text.\n").expect("written");
         std::fs::write(project.join("2. Two.md"), "# Two\n\nMore text.\n").expect("written");
@@ -87,7 +87,7 @@ mod tests {
         assert!(run(&root.path().join("Missing.md"), None).is_err());
         let refused = run(&note, Some("article")).expect_err("no such profile");
         assert!(refused.contains("article"), "{refused}");
-        std::fs::write(project.join(".pinax/article.toml"), "").expect("written");
+        std::fs::write(project.join(".pinax/profiles/article.toml"), "").expect("written");
         assert!(run(&note, Some("article")).is_ok());
     }
 }

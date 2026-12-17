@@ -32,7 +32,7 @@ use pinax::document::render::svg;
 use pinax::editor::Editor;
 use pinax::editor::follow::Destination;
 use pinax::editor::outline::{self, Heading};
-use pinax::project::paths::{PROJECT_DIRECTORY, WORDS_FILE};
+use pinax::project::paths::{LEXICON_FILE, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -1120,7 +1120,7 @@ impl Workspace {
             .filter(|root| root.join(PROJECT_DIRECTORY).is_dir());
 
         Sources {
-            project_words: root.map(|root| root.join(PROJECT_DIRECTORY).join(WORDS_FILE)),
+            project_lexicon: root.map(|root| root.join(PROJECT_DIRECTORY).join(LEXICON_FILE)),
             references: project
                 .and_then(|among| among.project.bibliography.as_ref())
                 .map(|bibliography| bibliography.path.clone()),
@@ -2180,15 +2180,19 @@ fn is_image(path: &Path) -> bool {
 }
 
 /// Whether `path` is a file the note's style comes from: a profile in a
-/// `.pinax` folder, or a document's `+document.toml`.
+/// `.pinax/profiles` folder, or a document's `+document.toml`.
 fn is_profile(path: &Path) -> bool {
     let is_toml = path
         .extension()
         .is_some_and(|extension| extension == "toml");
-    let in_anchor = path
-        .parent()
+    let folder = path.parent();
+    let in_anchor = folder
         .and_then(Path::file_name)
-        .is_some_and(|folder| folder == ".pinax");
+        .is_some_and(|name| name == PROFILES_DIRECTORY)
+        && folder
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == PROJECT_DIRECTORY);
     let is_document = path
         .file_name()
         .is_some_and(|name| name == "+document.toml");
@@ -2534,7 +2538,7 @@ mod tests {
     #[test]
     fn a_pdf_opens_in_pages_in_place_of_the_note_and_a_note_opens_after_it() {
         let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         let pdf = pinax::build::build(&root.path().join("Two.md"), None)
             .expect("the note builds")
             .output;
@@ -2602,7 +2606,8 @@ mod tests {
 
     #[test]
     fn the_last_sync_is_a_quiet_word_at_the_end_of_the_status_bar() {
-        let (root, mut workspace) = workspace(&["Book/.pinax/book.toml", "Book/1. One.md"]);
+        let (root, mut workspace) =
+            workspace(&["Book/.pinax/profiles/book.toml", "Book/1. One.md"]);
         workspace.open(&root.path().join("Book/1. One.md"));
         let status = |workspace: &mut Workspace| -> Vec<String> {
             workspace
@@ -2633,21 +2638,21 @@ mod tests {
     #[test]
     fn a_profile_chosen_from_the_status_bar_sets_every_note_its_project_has_it_for() {
         let (root, mut workspace) = workspace(&[
-            "Book/.pinax/book.toml",
-            "Book/.pinax/article.toml",
+            "Book/.pinax/profiles/book.toml",
+            "Book/.pinax/profiles/article.toml",
             "Book/1. One.md",
             "Book/2. Two.md",
-            "Loose/.pinax/book.toml",
+            "Loose/.pinax/profiles/book.toml",
             "Loose/Other.md",
         ]);
         let book = root.path().join("Book");
-        std::fs::write(book.join(".pinax/book.toml"), "").expect("written");
+        std::fs::write(book.join(".pinax/profiles/book.toml"), "").expect("written");
         std::fs::write(
-            book.join(".pinax/article.toml"),
+            book.join(".pinax/profiles/article.toml"),
             "[typography]\nbase_size = \"14pt\"\n\n[layout]\npaper_size = \"a5\"\n",
         )
         .expect("written");
-        std::fs::write(root.path().join("Loose/.pinax/book.toml"), "").expect("written");
+        std::fs::write(root.path().join("Loose/.pinax/profiles/book.toml"), "").expect("written");
         workspace.open(&book.join("1. One.md"));
         let pane = workspace.note.as_ref().expect("a note");
         assert_eq!(pane.profiles, ["article", "book"]);
@@ -2700,10 +2705,10 @@ mod tests {
     /// Gerard 't Hooft, with the writer's words kept in the vault's
     /// `config/`; the vault, and the project's root.
     fn spelled_among_references(text: &str) -> (tempfile::TempDir, Workspace, PathBuf) {
-        let (root, mut workspace) = workspace(&["Book/.pinax/book.toml", "Book/One.md"]);
+        let (root, mut workspace) = workspace(&["Book/.pinax/profiles/book.toml", "Book/One.md"]);
         let book = root.path().join("Book");
         std::fs::write(
-            book.join(".pinax/book.toml"),
+            book.join(".pinax/profiles/book.toml"),
             "[bibliography]\nreferences_file = \"works.toml\"\n",
         )
         .expect("written");
@@ -2713,7 +2718,7 @@ mod tests {
         )
         .expect("written");
         std::fs::write(book.join("One.md"), text).expect("written");
-        workspace.spelling = Spelling::new(Some(root.path().join("config/words.txt")));
+        workspace.spelling = Spelling::new(Some(root.path().join("config/lexicon.txt")));
         workspace.open(&book.join("One.md"));
 
         (root, workspace, book)
@@ -2787,7 +2792,7 @@ mod tests {
             matches!(offer, Offer::Learn(_, Place::Project))
         });
         assert_eq!(
-            std::fs::read_to_string(book.join(".pinax/words.txt"))
+            std::fs::read_to_string(book.join(".pinax/lexicon.txt"))
                 .ok()
                 .as_deref(),
             Some("holonomies\n")
@@ -2824,7 +2829,7 @@ mod tests {
             std::fs::write(path, text).expect("it is written");
         };
         write(
-            ".pinax/book.toml",
+            ".pinax/profiles/book.toml",
             "[bibliography]\nreferences_file = \"library.toml\"\n",
         );
         write(
@@ -3106,7 +3111,7 @@ mod tests {
 
     #[test]
     fn the_open_note_takes_in_an_edit_and_a_profile_restyles_it() {
-        let (root, mut workspace) = workspace(&[".pinax/book.toml", "One.md"]);
+        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md"]);
         let one = root.path().join("One.md");
         workspace.open(&one);
         std::fs::write(&one, "changed").expect("written");
@@ -3115,7 +3120,7 @@ mod tests {
             workspace.note.as_ref().expect("a note").editor.text(),
             "changed"
         );
-        let profile = root.path().join(".pinax/book.toml");
+        let profile = root.path().join(".pinax/profiles/book.toml");
         assert!(workspace.take_in(&[profile]));
         assert!(is_profile(&root.path().join("+document.toml")));
         assert!(!is_profile(&root.path().join("data.toml")));
@@ -3295,9 +3300,9 @@ mod tests {
 
     #[test]
     fn the_view_switch_shows_the_notes_pages_and_the_note_again() {
-        let (root, mut workspace) = workspace(&[".pinax/book.toml", "One.md", "Two.md"]);
+        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md", "Two.md"]);
         std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
-        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("written");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
         workspace.open(&root.path().join("One.md"));
         let left = workspace.sidebar.width() + 14.0;
         let status = 800.0 - 0.5 * STATUS;
@@ -3313,9 +3318,9 @@ mod tests {
 
     #[test]
     fn a_view_chosen_outright_is_shown_whatever_was_shown_before() {
-        let (root, mut workspace) = workspace(&[".pinax/book.toml", "One.md"]);
+        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md"]);
         std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
-        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("written");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
         workspace.open(&root.path().join("One.md"));
         assert_eq!(workspace.shown().desk, Desk::Editor);
         for desk in [
@@ -3390,15 +3395,19 @@ mod tests {
 
     #[test]
     fn the_citation_switch_prints_works_by_number_or_by_key_in_every_note() {
-        let (root, mut workspace) =
-            workspace(&[".pinax/book.toml", "1. One.md", "2. Two.md", "works.toml"]);
+        let (root, mut workspace) = workspace(&[
+            ".pinax/profiles/book.toml",
+            "1. One.md",
+            "2. Two.md",
+            "works.toml",
+        ]);
         std::fs::write(
             root.path().join("works.toml"),
             "[[papers]]\nhandle = \"page-1993\"\n\n[[papers]]\nhandle = \"wald-1984\"\n",
         )
         .expect("written");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[bibliography]\nreferences_file = \"works.toml\"\n",
         )
         .expect("written");

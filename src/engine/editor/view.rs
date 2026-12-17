@@ -1390,8 +1390,8 @@ mod tests {
     /// The default style, as a project with an empty profile has it.
     fn style() -> Style {
         let root = tempfile::tempdir().expect("a temporary directory");
-        let anchor = root.path().join(".pinax");
-        std::fs::create_dir(&anchor).expect("the anchor is made");
+        let anchor = root.path().join(".pinax/profiles");
+        std::fs::create_dir_all(&anchor).expect("the anchor is made");
         std::fs::write(anchor.join("book.toml"), "").expect("the profile is written");
         let mut issues = Vec::new();
         let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");
@@ -1704,9 +1704,9 @@ mod tests {
             }
             std::fs::write(path, contents).expect("the file is written");
         }
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");

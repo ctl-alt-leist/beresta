@@ -15,7 +15,7 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     let root = &project.root;
     let profile = &project.profile;
     let document = &project.document;
-    let profiles = available(root).unwrap_or_default();
+    let profiles = available(root);
     let presets: Vec<String> = defaults::preset_names()
         .map(|name| format!("{}{name}", defaults::PRESET_PREFIX))
         .collect();

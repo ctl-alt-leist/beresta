@@ -1,0 +1,39 @@
+//! The writer's configuration folder: what they choose for every project,
+//! beside what each project chooses for itself. Its profiles are offered to
+//! every project, a project's own of the same name coming first, and its
+//! lexicon counts in every note.
+
+use std::path::PathBuf;
+
+use crate::project::paths::{LEXICON_FILE, PROFILES_DIRECTORY};
+
+/// The variable naming the configuration folder, for a test or a second
+/// setup.
+pub const CONFIG_VARIABLE: &str = "PINAX_CONFIG_DIR";
+
+/// The configuration folder: as `PINAX_CONFIG_DIR` says; or else
+/// `$XDG_CONFIG_HOME/pinax`; or else `~/.config/pinax`, on every system.
+#[must_use]
+pub fn folder() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let system = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".config")))
+        .map(|config| config.join("pinax"));
+
+    std::env::var_os(CONFIG_VARIABLE)
+        .map(PathBuf::from)
+        .or(system)
+}
+
+/// The folder of the profiles offered to every project.
+#[must_use]
+pub fn profiles() -> Option<PathBuf> {
+    folder().map(|folder| folder.join(PROFILES_DIRECTORY))
+}
+
+/// The writer's lexicon, for every project.
+#[must_use]
+pub fn lexicon() -> Option<PathBuf> {
+    folder().map(|folder| folder.join(LEXICON_FILE))
+}

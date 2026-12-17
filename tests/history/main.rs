@@ -128,7 +128,7 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
     let world = world();
     world.desk.write("1. Fibers.md", NOTE);
     world.desk.write("+figures/torus.svg", "<svg/>");
-    world.desk.write(".pinax/book.toml", "[layout]\n");
+    world.desk.write(".pinax/profiles/book.toml", "[layout]\n");
     world.desk.write("_scratch/idea.md", "Mine.\n");
     world.desk.sync(&world.storage);
     let report = world.pad.sync(&world.storage);
@@ -145,7 +145,7 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
         Some("<svg/>")
     );
     assert_eq!(
-        world.pad.read(".pinax/book.toml").as_deref(),
+        world.pad.read(".pinax/profiles/book.toml").as_deref(),
         Some("[layout]\n")
     );
     assert_eq!(world.pad.read("_scratch/idea.md"), None);
@@ -261,7 +261,7 @@ fn a_deletion_reaches_the_other_device_and_empties_its_directory() {
 fn the_folder_a_project_syncs_through_is_read_without_beginning_a_history() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let project = place.path().join("Book");
-    fs::create_dir_all(project.join(".pinax")).expect("made");
+    fs::create_dir_all(project.join(".pinax/profiles")).expect("made");
     assert_eq!(pinax::history::sync_folder(&project), None);
     assert!(!project.join(".pinax/history").exists());
 

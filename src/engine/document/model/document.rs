@@ -431,9 +431,9 @@ mod tests {
     /// the default profile.
     fn project(notes: &[(&str, &str)]) -> (tempfile::TempDir, Project) {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");

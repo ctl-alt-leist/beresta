@@ -69,9 +69,9 @@ mod tests {
     #[test]
     fn format_wraps_what_check_reports_and_check_is_then_quiet() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");

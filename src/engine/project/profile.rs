@@ -1,5 +1,7 @@
-//! Profiles: how a document is set. A profile in `.pinax/<name>.toml` may
-//! extend other profiles and the built-in presets, and is laid over the
+//! Profiles: how a document is set. A profile, `<name>.toml`, is the
+//! project's in `.pinax/profiles/` or the writer's, for every project, in
+//! the configuration folder's `profiles/`, the project's coming first. It
+//! may extend other profiles and the built-in presets, and is laid over the
 //! default profile, so every key has a value and every value has one source.
 
 use std::fmt;
@@ -10,7 +12,7 @@ use toml::{Table, Value};
 use crate::defaults::{self, PRESET_PREFIX, PROFILE_TABLE};
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
-use crate::project::paths::{Membership, PROJECT_DIRECTORY, normalize};
+use crate::project::paths::{Membership, PROFILES_DIRECTORY, PROJECT_DIRECTORY, normalize};
 
 /// The profile used when neither `--as` nor `+document.toml` names one.
 pub const DEFAULT_PROFILE: &str = "book";
@@ -71,14 +73,31 @@ impl Profile {
         name: Option<&str>,
         issues: &mut Vec<Issue>,
     ) -> Result<Self, ProjectError> {
+        Self::resolve_among(root, crate::config::profiles().as_deref(), name, issues)
+    }
+
+    /// Resolves the profile called `name` as [`Profile::resolve`] does,
+    /// with the writer's profiles, for every project, in `global`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Profile::resolve`].
+    pub fn resolve_among(
+        root: &Path,
+        global: Option<&Path>,
+        name: Option<&str>,
+        issues: &mut Vec<Issue>,
+    ) -> Result<Self, ProjectError> {
         let profile_name = name.unwrap_or(DEFAULT_PROFILE);
-        let path = root
-            .join(PROJECT_DIRECTORY)
-            .join(format!("{profile_name}.toml"));
+        let file_name = format!("{profile_name}.toml");
+        let own = profiles_folder(root).join(&file_name);
+        let found = std::iter::once(own.clone())
+            .chain(global.map(|global| global.join(&file_name)))
+            .find(|path| path.is_file());
         let mut sources = vec![ProfileSource::Defaults];
         let mut settings = PROFILE_TABLE.clone();
-        let file = match (path.is_file(), name) {
-            (true, _) => {
+        let file = match (found, name) {
+            (Some(path), _) => {
                 let mut loader = Loader {
                     chain: Vec::new(),
                     sources: &mut sources,
@@ -91,11 +110,11 @@ impl Profile {
 
                 Ok(Some(path))
             }
-            (false, Some(_)) => Err(ProjectError::ProfileNotFound {
+            (None, Some(_)) => Err(ProjectError::ProfileNotFound {
                 name: profile_name.to_owned(),
-                path,
+                path: own,
             }),
-            (false, None) => Ok(None),
+            (None, None) => Ok(None),
         }?;
 
         Ok(Self {
@@ -127,33 +146,45 @@ impl Profile {
     }
 }
 
-/// The names of the profiles in the project at `root`, in order.
-///
-/// # Errors
-///
-/// When `.pinax/` cannot be read.
-pub fn available(root: &Path) -> Result<Vec<String>, ProjectError> {
-    let directory = root.join(PROJECT_DIRECTORY);
-    let read_error = |source| ProjectError::Read {
-        path: directory.clone(),
-        source,
-    };
-    let mut names = Vec::new();
+/// The folder of the project's own profiles, `.pinax/profiles/`.
+#[must_use]
+pub fn profiles_folder(root: &Path) -> PathBuf {
+    root.join(PROJECT_DIRECTORY).join(PROFILES_DIRECTORY)
+}
 
-    for item in std::fs::read_dir(&directory).map_err(read_error)? {
-        let path = item.map_err(read_error)?.path();
-        let relative = Path::new(PROJECT_DIRECTORY).join(path.file_name().unwrap_or_default());
+/// The names of the profiles the project at `root` can be set through, in
+/// order: its own and the writer's, for every project, each name once.
+#[must_use]
+pub fn available(root: &Path) -> Vec<String> {
+    available_among(root, crate::config::profiles().as_deref())
+}
 
-        if path.is_file() && Membership::of(&relative) == Membership::Profile {
-            names.extend(
-                path.file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned()),
-            );
-        }
-    }
+/// The names of the profiles as [`available`] gives them, with the
+/// writer's profiles in `global`.
+#[must_use]
+pub fn available_among(root: &Path, global: Option<&Path>) -> Vec<String> {
+    let folders = std::iter::once(profiles_folder(root)).chain(global.map(Path::to_path_buf));
+    let mut names: Vec<String> = folders
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|item| item.path())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default();
+            let relative = Path::new(PROJECT_DIRECTORY)
+                .join(PROFILES_DIRECTORY)
+                .join(name);
+            path.is_file() && Membership::of(&relative) == Membership::Profile
+        })
+        .filter_map(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .collect();
     names.sort();
+    names.dedup();
 
-    Ok(names)
+    names
 }
 
 /// Loads profiles through their `extends`, remembering the chain being
@@ -346,8 +377,8 @@ mod tests {
 
     fn project(profiles: &[(&str, &str)]) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join(PROJECT_DIRECTORY);
-        std::fs::create_dir(&directory).unwrap();
+        let directory = profiles_folder(root.path());
+        std::fs::create_dir_all(&directory).unwrap();
         for (name, text) in profiles {
             std::fs::write(directory.join(format!("{name}.toml")), text).unwrap();
         }
@@ -423,6 +454,53 @@ mod tests {
         );
         assert_eq!(profile.sources.len(), 3);
         assert_eq!(profile.sources[0], ProfileSource::Defaults);
+    }
+
+    #[test]
+    fn the_writers_profiles_serve_every_project_and_a_projects_own_comes_first() {
+        let root = project(&[("book", "[typography]\nbase_size = \"12pt\"\n")]);
+        let global = tempfile::tempdir().unwrap();
+        std::fs::write(
+            global.path().join("book.toml"),
+            "[typography]\nbase_size = \"9pt\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            global.path().join("prl.toml"),
+            "extends = \"pinax:physical-review\"\n[typography]\nbase_size = \"10pt\"\n",
+        )
+        .unwrap();
+        std::fs::write(global.path().join("notes.txt"), "").unwrap();
+        let size = |name: Option<&str>| {
+            let profile =
+                Profile::resolve_among(root.path(), Some(global.path()), name, &mut Vec::new())
+                    .unwrap();
+            profile
+                .setting("typography.base_size")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        assert_eq!(
+            size(None).as_deref(),
+            Some("12pt"),
+            "the project's own first"
+        );
+        assert_eq!(size(Some("prl")).as_deref(), Some("10pt"));
+        assert_eq!(
+            available_among(root.path(), Some(global.path())),
+            ["book", "prl"]
+        );
+        assert_eq!(available_among(root.path(), None), ["book"]);
+
+        let bare = project(&[]);
+        let profile =
+            Profile::resolve_among(bare.path(), Some(global.path()), None, &mut Vec::new())
+                .unwrap();
+        assert_eq!(profile.file, Some(global.path().join("book.toml")));
+        assert!(matches!(
+            Profile::resolve_among(bare.path(), None, Some("prl"), &mut Vec::new()),
+            Err(ProjectError::ProfileNotFound { .. })
+        ));
     }
 
     #[test]

@@ -153,8 +153,8 @@ mod tests {
     #[test]
     fn a_figure_written_in_html_is_named_with_its_line() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor");
-        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("the profile");
         std::fs::write(
             root.path().join("Note.md"),
             "Text.\n\n<figure>\n<img src=\"a.svg\">\n</figure>\n\n<div>kept</div>\n",

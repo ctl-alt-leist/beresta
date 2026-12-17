@@ -310,7 +310,11 @@ mod tests {
     #[test]
     fn a_note_opens_in_the_remembered_vault_when_that_holds_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        for file in ["Book/.pinax/book.toml", "Book/One.md", "Loose/Two.md"] {
+        for file in [
+            "Book/.pinax/profiles/book.toml",
+            "Book/One.md",
+            "Loose/Two.md",
+        ] {
             let path = root.path().join(file);
             std::fs::create_dir_all(path.parent().expect("a parent")).expect("it is made");
             std::fs::write(&path, file).expect("the file is written");

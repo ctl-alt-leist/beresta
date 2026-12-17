@@ -9,6 +9,7 @@
 //! `docs/1. Plan.md`.
 
 pub mod build;
+pub mod config;
 pub mod defaults;
 pub mod document;
 pub mod editor;

@@ -793,8 +793,8 @@ mod tests {
     /// The style of a project whose profile is `settings`, over the defaults.
     fn style_with(settings: &str) -> Style {
         let root = tempfile::tempdir().expect("a temporary directory");
-        let anchor = root.path().join(".pinax");
-        std::fs::create_dir(&anchor).expect("the anchor is made");
+        let anchor = root.path().join(".pinax/profiles");
+        std::fs::create_dir_all(&anchor).expect("the anchor is made");
         std::fs::write(anchor.join("book.toml"), settings).expect("the profile is written");
         let mut issues = Vec::new();
         let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");

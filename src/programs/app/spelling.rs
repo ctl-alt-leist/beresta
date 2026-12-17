@@ -3,8 +3,8 @@
 //! file changes; and the words of the open note none of them knows, found
 //! again when the note or a vocabulary changes.
 //!
-//! Three vocabularies count: the writer's words for every project, kept in
-//! the configuration folder; the open note's project's words, kept in its
+//! Three vocabularies count: the writer's lexicon for every project, kept in
+//! the configuration folder; the open note's project's lexicon, kept in its
 //! `.pinax/` and shared with it; and the names of the authors its references
 //! list. The last is never copied anywhere: the references file is the
 //! source, so a name added to it or taken out counts at once.
@@ -32,8 +32,8 @@ pub enum Place {
 /// writer's own words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sources {
-    /// The project's words file, when the note is in a project.
-    pub project_words: Option<PathBuf>,
+    /// The project's lexicon, when the note is in a project.
+    pub project_lexicon: Option<PathBuf>,
     /// The references file the project's profile names, if any.
     pub references: Option<PathBuf>,
 }
@@ -41,7 +41,7 @@ pub struct Sources {
 /// What a vocabulary is read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// A words file.
+    /// A lexicon.
     Words,
     /// A references file, of whose authors' names it is made.
     Names,
@@ -61,7 +61,7 @@ pub struct Spelling {
     pub is_on: bool,
     /// The dictionary, once read; `None` until spelling is first wanted.
     speller: Option<Speller>,
-    /// The writer's words file, for every project, if words are kept.
+    /// The writer's lexicon, for every project, if words are kept.
     global: Option<PathBuf>,
     /// The vocabularies read, by the file each comes from.
     kept: HashMap<PathBuf, Kept>,
@@ -89,7 +89,7 @@ impl Spelling {
     /// The files of the vocabularies `sources` brings, with how each is
     /// read: the writer's own words first.
     fn files(&self, sources: &Sources) -> Vec<(PathBuf, Kind)> {
-        let words = self.global.iter().chain(&sources.project_words);
+        let words = self.global.iter().chain(&sources.project_lexicon);
 
         words
             .map(|path| (path.clone(), Kind::Words))
@@ -189,7 +189,7 @@ impl Spelling {
     /// kept.
     #[must_use]
     pub fn places(&self, sources: &Sources) -> Vec<Place> {
-        let project = sources.project_words.as_ref().map(|_| Place::Project);
+        let project = sources.project_lexicon.as_ref().map(|_| Place::Project);
         let everywhere = self.global.as_ref().map(|_| Place::Everywhere);
 
         project.into_iter().chain(everywhere).collect()
@@ -200,7 +200,7 @@ impl Spelling {
     /// still left unmarked while the app is open.
     pub fn learn(&mut self, word: &str, place: Place, sources: &Sources) {
         let path = match place {
-            Place::Project => sources.project_words.as_ref(),
+            Place::Project => sources.project_lexicon.as_ref(),
             Place::Everywhere => self.global.as_ref(),
         };
         let is_kept = path.is_some_and(|path| vocabulary::add_word(path, word).is_ok());
@@ -250,13 +250,13 @@ mod tests {
     #[test]
     fn a_word_learned_for_a_project_stays_there_and_one_learned_everywhere_goes_everywhere() {
         let folder = tempfile::tempdir().expect("a temporary directory");
-        let global = folder.path().join("config/words.txt");
+        let global = folder.path().join("config/lexicon.txt");
         let book = Sources {
-            project_words: Some(folder.path().join("Book/.pinax/words.txt")),
+            project_lexicon: Some(folder.path().join("Book/.pinax/lexicon.txt")),
             references: None,
         };
         let essay = Sources {
-            project_words: Some(folder.path().join("Essay/.pinax/words.txt")),
+            project_lexicon: Some(folder.path().join("Essay/.pinax/lexicon.txt")),
             references: None,
         };
         let editor = Editor::new("The holonomies of anyons are recieved and wrnog.\n");
@@ -281,7 +281,7 @@ mod tests {
         let mut again = Spelling::new(Some(global));
         assert_eq!(words(&mut again, &editor, &book), ["recieved", "wrnog"]);
         assert_eq!(
-            std::fs::read_to_string(folder.path().join("Book/.pinax/words.txt"))
+            std::fs::read_to_string(folder.path().join("Book/.pinax/lexicon.txt"))
                 .ok()
                 .as_deref(),
             Some("holonomies\n")
@@ -304,7 +304,7 @@ mod tests {
         };
         std::fs::write(&references, entry("thooft-1974", "Gerard 't Hooft")).expect("written");
         let sources = Sources {
-            project_words: None,
+            project_lexicon: None,
             references: Some(references.clone()),
         };
         let editor = Editor::new("As Hooft and Schrödinger showed.\n");
@@ -338,7 +338,7 @@ mod tests {
     fn words_learned_before_move_into_the_writers_own() {
         let folder = tempfile::tempdir().expect("a temporary directory");
         let old = folder.path().join("state/words.txt");
-        let global = folder.path().join("config/words.txt");
+        let global = folder.path().join("config/lexicon.txt");
         std::fs::create_dir_all(folder.path().join("state")).expect("made");
         std::fs::write(&old, "spinor\nanyon\n").expect("written");
         move_learned(&old, &global);

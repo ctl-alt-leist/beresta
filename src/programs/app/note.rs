@@ -171,13 +171,10 @@ fn named_key(key: NamedKey) -> Option<&'static str> {
     }
 }
 
-/// The profiles of the project holding `path`, by name, in order; none for
-/// a note in no project.
+/// The profiles the project holding `path` can be set through, its own and
+/// the writer's, by name, in order; none for a note in no project.
 fn profiles_of(path: &Path) -> Vec<String> {
-    pinax::project::find_root(path)
-        .ok()
-        .and_then(|root| profile::available(&root).ok())
-        .unwrap_or_default()
+    pinax::project::find_root(path).map_or_else(|_| Vec::new(), |root| profile::available(&root))
 }
 
 /// What a note is set among: its project, the project read as one
@@ -1438,9 +1435,9 @@ mod tests {
     #[test]
     fn a_reference_shows_its_equation_as_it_prints_while_the_pointer_rests_on_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -1486,9 +1483,9 @@ mod tests {
     #[test]
     fn a_mark_shows_its_work_or_its_footnote_while_the_pointer_rests_on_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[bibliography]\nreferences_file = \"library.toml\"\n",
         )
         .expect("the profile is written");
@@ -1630,8 +1627,9 @@ mod tests {
     /// profile, and the directory that holds it.
     fn pane(text: &str) -> (tempfile::TempDir, NotePane) {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
-        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("the profile is written");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "")
+            .expect("the profile is written");
         let path = root.path().join("Note.md");
         std::fs::write(&path, text).expect("the note is written");
         let mut pane = NotePane::open(path).expect("the note opens");
@@ -1739,7 +1737,7 @@ mod tests {
         )
         .expect("the bibliography");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[bibliography]\nreferences_file = \"works.toml\"\n",
         )
         .expect("the profile");
@@ -1874,7 +1872,7 @@ mod tests {
     #[test]
     fn the_last_line_break_is_kept_in_the_file_and_shown_only_when_asked() {
         let root = tempfile::tempdir().expect("a folder");
-        std::fs::create_dir(root.path().join(".pinax")).expect("made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("made");
         let path = root.path().join("Note.md");
         std::fs::write(&path, "# Title\n\nLast line.\n").expect("written");
         let mut pane = NotePane::open(path.clone()).expect("it opens");
@@ -1895,7 +1893,7 @@ mod tests {
 
         // The profile can show the line again, the text unchanged.
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[editor]\nfinal_empty_line = true\n",
         )
         .expect("written");
@@ -1960,7 +1958,7 @@ mod tests {
         let (root, mut pane) = pane("text");
         let before = pane.style.text.size;
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[typography]\nbase_size = \"20pt\"\n",
         )
         .expect("written");
@@ -1985,9 +1983,9 @@ mod tests {
     #[test]
     fn an_equation_typed_above_another_numbers_it_again() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/book.toml"),
+            root.path().join(".pinax/profiles/book.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -2026,9 +2024,9 @@ mod tests {
     #[test]
     fn typing_wraps_the_paragraph_to_the_projects_line_length() {
         let folder = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir(folder.path().join(".pinax")).expect("the anchor");
+        std::fs::create_dir_all(folder.path().join(".pinax/profiles")).expect("the anchor");
         std::fs::write(
-            folder.path().join(".pinax/book.toml"),
+            folder.path().join(".pinax/profiles/book.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");

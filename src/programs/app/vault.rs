@@ -201,7 +201,12 @@ pub(crate) mod tests {
 
     #[test]
     fn hidden_files_are_left_out_and_notes_are_found_in_folders() {
-        let root = vault_of(&[".pinax/book.toml", ".DS_Store", "Part/Note.md", "data.json"]);
+        let root = vault_of(&[
+            ".pinax/profiles/book.toml",
+            ".DS_Store",
+            "Part/Note.md",
+            "data.json",
+        ]);
         let vault = Vault::read(root.path());
         assert_eq!(names(&vault.nodes), ["Part", "data.json"]);
         let notes: Vec<&str> = vault.notes().iter().map(|note| note.shown_name()).collect();

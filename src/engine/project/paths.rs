@@ -7,9 +7,14 @@ use std::path::{Component, Path, PathBuf};
 /// The directory that marks a project's root and holds its profiles.
 pub const PROJECT_DIRECTORY: &str = ".pinax";
 
-/// The project's own words for spelling, one to a line, in `.pinax/`:
-/// shared with the project, never compiled.
-pub const WORDS_FILE: &str = "words.txt";
+/// The directory of profiles, `<name>.toml` each: in `.pinax/` for the
+/// project's, and in the configuration folder for every project's.
+pub const PROFILES_DIRECTORY: &str = "profiles";
+
+/// The lexicon, words taken as spelled rightly, one to a line: in `.pinax/`
+/// for the project's, shared with it and never compiled, and in the
+/// configuration folder for every project's.
+pub const LEXICON_FILE: &str = "lexicon.txt";
 
 /// The file, at the project root, that says what the document is.
 pub const DOCUMENT_FILE: &str = "+document.toml";
@@ -126,16 +131,23 @@ impl Membership {
 
 /// The membership a name has on its own, given the names below it.
 fn own_membership(name: &str, below: &[String]) -> Membership {
-    let is_profile_file = below.len() == 1
-        && Prefix::of(&below[0]) != Prefix::Hidden
-        && Path::new(&below[0])
-            .extension()
-            .is_some_and(|extension| extension == "toml");
-    let is_words_file = below.len() == 1 && below[0] == WORDS_FILE;
+    // `.pinax/profiles/` itself counts as a profile, so the history opens it.
+    let is_profile = match below {
+        [directory] => directory == PROFILES_DIRECTORY,
+        [directory, file] => {
+            directory == PROFILES_DIRECTORY
+                && Prefix::of(file) != Prefix::Hidden
+                && Path::new(file)
+                    .extension()
+                    .is_some_and(|extension| extension == "toml")
+        }
+        _ => false,
+    };
+    let is_lexicon = below.len() == 1 && below[0] == LEXICON_FILE;
     let membership = if name == PROJECT_DIRECTORY {
-        if is_profile_file {
+        if is_profile {
             Membership::Profile
-        } else if is_words_file {
+        } else if is_lexicon {
             Membership::Auxiliary
         } else {
             Membership::Local
@@ -235,10 +247,10 @@ mod tests {
     }
 
     #[test]
-    fn the_projects_words_are_shared_and_the_rest_of_its_directory_kept_home() {
-        assert_eq!(membership(".pinax/words.txt"), Membership::Auxiliary);
-        assert!(membership(".pinax/words.txt").is_shared());
-        assert_eq!(membership(".pinax/history/words.txt"), Membership::Local);
+    fn the_projects_lexicon_is_shared_and_the_rest_of_its_directory_kept_home() {
+        assert_eq!(membership(".pinax/lexicon.txt"), Membership::Auxiliary);
+        assert!(membership(".pinax/lexicon.txt").is_shared());
+        assert_eq!(membership(".pinax/history/lexicon.txt"), Membership::Local);
         assert_eq!(membership(".pinax/notes.txt"), Membership::Local);
     }
 
@@ -256,12 +268,22 @@ mod tests {
 
     #[test]
     fn profiles_are_shared_and_the_rest_of_the_project_directory_is_local() {
-        assert_eq!(membership(".pinax/book.toml"), Membership::Profile);
+        assert_eq!(membership(".pinax/profiles/book.toml"), Membership::Profile);
+        assert_eq!(membership(".pinax/profiles"), Membership::Profile);
+        assert_eq!(membership(".pinax/book.toml"), Membership::Local);
+        assert_eq!(
+            membership(".pinax/profiles/old/book.toml"),
+            Membership::Local
+        );
+        assert_eq!(membership(".pinax/profiles/notes.txt"), Membership::Local);
         assert_eq!(membership(".pinax/build/note.pdf"), Membership::Local);
         assert_eq!(membership(".pinax/build/book.toml"), Membership::Local);
-        assert_eq!(membership(".pinax/.hidden.toml"), Membership::Local);
         assert_eq!(
-            membership("+audio/.pinax/audio.toml"),
+            membership(".pinax/profiles/.hidden.toml"),
+            Membership::Local
+        );
+        assert_eq!(
+            membership("+audio/.pinax/profiles/audio.toml"),
             Membership::Auxiliary
         );
         assert_eq!(membership("+audio/.pinax/build/a.pdf"), Membership::Local);
