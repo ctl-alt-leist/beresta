@@ -25,6 +25,7 @@ use crate::watch::{self, Watcher};
 use pinax_app::export::{self, Scope};
 use pinax_app::files::FileAction;
 use pinax_app::note::{self, Action};
+use pinax_app::spelling::Spelling;
 use pinax_app::state::{self, Remembered};
 use pinax_app::ui::{self, LabelLook, MUTED, Ui};
 use pinax_app::view::{self, DESK, LINE, PageView};
@@ -221,6 +222,8 @@ impl App {
         }
         let mut workspace = Workspace::new(root, points(self.window_size));
         workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
+        workspace.spelling = Spelling::new(self.state_folder.as_deref().map(state::learned_words));
+        workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);
         let note = note
             .map(Path::to_owned)
             .or_else(|| self.remembered.note_in(root));
@@ -343,15 +346,18 @@ impl App {
                         self.painter
                             .draw_item(&mut self.scene, &item, &pane.book, column);
                     }
-                } else if let Some(pane) = &workspace.note {
+                } else if workspace.note.is_some() {
+                    let misspelled = workspace.misspellings();
                     let marks = workspace.find_marks();
                     let (x, y) = workspace.column_origin();
                     let column = window
                         * Affine::translate((f64::from(x), f64::from(y)))
                         * Affine::scale(f64::from(workspace.zoom()));
-                    for item in pane.items(&marks) {
-                        self.painter
-                            .draw_item(&mut self.scene, &item, &pane.book, column);
+                    if let Some(pane) = &workspace.note {
+                        for item in pane.items(&marks, &misspelled) {
+                            self.painter
+                                .draw_item(&mut self.scene, &item, &pane.book, column);
+                        }
                     }
                 }
                 // The chrome is drawn over the page, which may run under it
@@ -581,9 +587,9 @@ impl App {
                 if workspace.quick_open.is_some() {
                     quick_open_key(workspace, event);
                     true
-                } else if workspace.file_menu.is_some() && !command {
-                    // A key closes the file menu and does nothing more.
-                    workspace.file_menu = None;
+                } else if workspace.context_menu.is_some() && !command {
+                    // A key closes the context menu and does nothing more.
+                    workspace.context_menu = None;
                     true
                 } else if workspace.sidebar.renaming.is_some() && !command {
                     rename_key(workspace, event);
@@ -663,6 +669,15 @@ impl App {
                         pane.reveal_cursor(height);
                         handled
                     })
+                }
+                _ => false,
+            },
+            Deed::ToggleSpelling => match &mut self.mode {
+                Mode::Workspace(workspace) => {
+                    workspace.spelling.is_on = !workspace.spelling.is_on;
+                    self.remembered.spelling = Some(workspace.spelling.is_on);
+                    self.remember();
+                    true
                 }
                 _ => false,
             },

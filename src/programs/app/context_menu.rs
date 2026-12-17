@@ -1,0 +1,256 @@
+//! The small menu a right click opens beside the pointer: a row's file
+//! actions, or a misspelled word's corrections.
+
+use std::ops::Range;
+use std::path::PathBuf;
+
+use pinax::document::layout::pages::Item;
+use pinax::document::render::screen::PAPER;
+
+use crate::files::FileAction;
+use crate::ui::{self, BORDER, HOVER, LabelLook, MUTED, Ui};
+
+/// What choosing an item of the menu does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Does something to a file or folder.
+    File(FileAction, PathBuf),
+    /// Puts `to` in place of the misspelled word at `word`.
+    Respell {
+        /// Where the word is in the note.
+        word: Range<usize>,
+        /// The word to put there.
+        to: String,
+    },
+    /// Takes the word as spelled rightly from now on.
+    Learn(String),
+    /// Leaves the word unmarked while the app is open.
+    Ignore(String),
+}
+
+/// A menu beside the pointer: each item's text, and what it does, or
+/// nothing for a line of the menu that only says something.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextMenu {
+    /// The items, in order.
+    pub entries: Vec<(String, Option<Offer>)>,
+    /// Its top left corner in the window.
+    pub origin: (f32, f32),
+    /// The item under the pointer, by its place.
+    pub hovered: Option<usize>,
+}
+
+/// The menu's width.
+const MENU_WIDTH: f32 = 170.0;
+/// The height of an item of the menu.
+const MENU_ROW: f32 = 24.0;
+/// The space above and below the items.
+const MENU_PAD: f32 = 5.0;
+
+impl ContextMenu {
+    /// The menu of `entries`, its corner at `point` and kept inside a
+    /// window `size` big.
+    #[must_use]
+    pub fn new(entries: Vec<(String, Option<Offer>)>, point: (f32, f32), size: (f32, f32)) -> Self {
+        let mut menu = Self {
+            entries,
+            origin: (0.0, 0.0),
+            hovered: None,
+        };
+        let (width, height) = menu.size();
+        menu.origin = (
+            point.0.min(size.0 - width).max(0.0),
+            point.1.min(size.1 - height).max(0.0),
+        );
+
+        menu
+    }
+
+    /// The menu of a row of the file tree, acting on `path`.
+    #[must_use]
+    pub fn of_file(path: &std::path::Path, point: (f32, f32), size: (f32, f32)) -> Self {
+        let entries = FileAction::OFFERED
+            .iter()
+            .map(|action| {
+                (
+                    action.label().to_owned(),
+                    Some(Offer::File(*action, path.to_owned())),
+                )
+            })
+            .collect();
+
+        Self::new(entries, point, size)
+    }
+
+    /// The menu of the misspelled word at `word`, which reads `spelled`:
+    /// the words it may have been meant to be, then learning it and
+    /// ignoring it.
+    #[must_use]
+    pub fn of_misspelling(
+        word: Range<usize>,
+        spelled: &str,
+        suggestions: Vec<String>,
+        point: (f32, f32),
+        size: (f32, f32),
+    ) -> Self {
+        let mut entries: Vec<(String, Option<Offer>)> = suggestions
+            .into_iter()
+            .map(|to| {
+                let offer = Offer::Respell {
+                    word: word.clone(),
+                    to: to.clone(),
+                };
+                (to, Some(offer))
+            })
+            .collect();
+        if entries.is_empty() {
+            entries.push(("No Guesses".to_owned(), None));
+        }
+        entries.push((
+            "Learn Spelling".to_owned(),
+            Some(Offer::Learn(spelled.to_owned())),
+        ));
+        entries.push((
+            "Ignore Spelling".to_owned(),
+            Some(Offer::Ignore(spelled.to_owned())),
+        ));
+
+        Self::new(entries, point, size)
+    }
+
+    /// How big the menu is.
+    #[must_use]
+    pub fn size(&self) -> (f32, f32) {
+        #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
+        let rows = self.entries.len() as f32;
+
+        (MENU_WIDTH, 2.0 * MENU_PAD + rows * MENU_ROW)
+    }
+
+    /// The place of the item at `point` that does something, if one is
+    /// there.
+    #[must_use]
+    pub fn index_at(&self, point: (f32, f32)) -> Option<usize> {
+        let x = point.0 - self.origin.0;
+        let y = point.1 - self.origin.1 - MENU_PAD;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the point is checked to be over the items"
+        )]
+        let index = ((0.0..MENU_WIDTH).contains(&x) && y >= 0.0).then(|| (y / MENU_ROW) as usize);
+
+        index.filter(|index| {
+            self.entries
+                .get(*index)
+                .is_some_and(|(_, offer)| offer.is_some())
+        })
+    }
+
+    /// What the item at `point` does, if one is there.
+    #[must_use]
+    pub fn offer_at(&self, point: (f32, f32)) -> Option<&Offer> {
+        self.index_at(point)
+            .and_then(|index| self.entries[index].1.as_ref())
+    }
+
+    /// The middle of the item that does `offer`, if the menu has it.
+    #[must_use]
+    pub fn point_of(&self, offer: &Offer) -> Option<(f32, f32)> {
+        let index = self
+            .entries
+            .iter()
+            .position(|(_, each)| each.as_ref() == Some(offer));
+        #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
+        index.map(|index| {
+            (
+                self.origin.0 + 0.5 * MENU_WIDTH,
+                self.origin.1 + MENU_PAD + (index as f32 + 0.5) * MENU_ROW,
+            )
+        })
+    }
+
+    /// What is drawn.
+    pub fn items(&self, ui: &mut Ui) -> Vec<Item> {
+        let (left, top) = self.origin;
+        let (width, height) = self.size();
+        let mut items = vec![
+            ui::fill((left - 1.0, top - 1.0), (width + 2.0, height + 2.0), BORDER),
+            ui::fill((left, top), (width, height), PAPER),
+        ];
+        for (n, (text, offer)) in self.entries.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
+            let row_top = top + MENU_PAD + n as f32 * MENU_ROW;
+            if self.hovered == Some(n) {
+                items.push(ui::fill(
+                    (left + 4.0, row_top),
+                    (width - 8.0, MENU_ROW),
+                    HOVER,
+                ));
+            }
+            let look = if offer.is_some() {
+                LabelLook::PLAIN
+            } else {
+                LabelLook {
+                    color: MUTED,
+                    ..LabelLook::PLAIN
+                }
+            };
+            let baseline = ui::baseline_in(row_top, MENU_ROW, look);
+            items.extend(ui.label(text, look, (left + 14.0, baseline), width - 28.0));
+        }
+
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_stays_in_the_window_and_finds_its_items() {
+        let path = std::path::Path::new("a.md");
+        let menu = ContextMenu::of_file(path, (990.0, 790.0), (1000.0, 800.0));
+        let (width, height) = menu.size();
+        assert!((menu.origin.0 - (1000.0 - width)).abs() < 0.01);
+        assert!((menu.origin.1 - (800.0 - height)).abs() < 0.01);
+        let at = |n: f32| {
+            menu.offer_at((
+                menu.origin.0 + 10.0,
+                menu.origin.1 + MENU_PAD + (n + 0.5) * MENU_ROW,
+            ))
+            .cloned()
+        };
+        assert_eq!(
+            at(0.0),
+            Some(Offer::File(FileAction::NewNote, path.to_owned()))
+        );
+        assert_eq!(
+            at(3.0),
+            Some(Offer::File(FileAction::Trash, path.to_owned()))
+        );
+        assert_eq!(at(5.0), None);
+        assert_eq!(
+            menu.offer_at((menu.origin.0 - 1.0, menu.origin.1 + 10.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_word_with_no_guesses_says_so_and_offers_only_learning_and_ignoring() {
+        let menu =
+            ContextMenu::of_misspelling(4..9, "xqzzt", Vec::new(), (10.0, 10.0), (800.0, 600.0));
+        let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["No Guesses", "Learn Spelling", "Ignore Spelling"]);
+        let first = (
+            menu.origin.0 + 10.0,
+            menu.origin.1 + MENU_PAD + 0.5 * MENU_ROW,
+        );
+        assert_eq!(
+            menu.offer_at(first),
+            None,
+            "the line that only says something is not chosen"
+        );
+    }
+}

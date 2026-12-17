@@ -22,6 +22,7 @@ pub mod jumps;
 pub mod outline;
 pub mod preview;
 pub mod selection;
+pub mod spelling;
 pub mod text;
 pub mod view;
 
@@ -276,6 +277,19 @@ impl Editor {
         }
     }
 
+    /// Puts `with` in place of the text from `from` to `to`, as one edit
+    /// undone alone, the cursor after it.
+    pub fn replace(&mut self, from: usize, to: usize, with: &str) {
+        let end = from + with.len();
+        self.history.close_group();
+        self.dispatch(Transaction {
+            changes: ChangeSet::one(Change::replace(from, to, with)),
+            selection: Some(Selection::cursor(end)),
+            kind: EditKind::Other,
+        });
+        self.history.close_group();
+    }
+
     /// Takes back the last group of edits; false when there is none.
     pub fn undo(&mut self) -> bool {
         let group = self.history.undo();
@@ -464,7 +478,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{editor, marked, type_keys};
+    use super::testing::{editor, editor_at, marked, type_keys};
     use super::*;
 
     #[test]
@@ -569,5 +583,15 @@ mod tests {
     #[test]
     fn a_note_opens_with_the_cursor_put_down() {
         assert!(!Editor::new("# Title").has_cursor());
+    }
+
+    #[test]
+    fn a_word_replaced_whole_is_undone_alone() {
+        let mut editor = editor_at("The recieved word.", 18);
+        type_keys(&mut editor, " More");
+        editor.replace(4, 12, "received");
+        assert_eq!(marked(&editor), "The received| word. More");
+        editor.undo();
+        assert_eq!(editor.text(), "The recieved word. More");
     }
 }

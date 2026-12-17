@@ -4,6 +4,7 @@
 //! keys, and a clipboard: the macOS app in `main.rs`, and later the iPad's.
 
 pub mod completing;
+pub mod context_menu;
 pub mod export;
 pub mod files;
 pub mod find;
@@ -14,6 +15,7 @@ pub mod quick_open;
 pub mod reading;
 pub mod search;
 pub mod sidebar;
+pub mod spelling;
 pub mod state;
 pub mod ui;
 pub mod vault;

@@ -24,6 +24,7 @@ krilla = "0.8"
 rustybuzz = "0.20"
 serde = { version = "1.0.230", features = ["derive"] }
 similar = "3.3.0"
+spellbook = "0.4"
 thiserror = "2.0.21"
 toml = "1.2.3"
 # Drawing to a screen, behind the `screen` feature so the command and the

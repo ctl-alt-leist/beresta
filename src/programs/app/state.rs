@@ -18,6 +18,9 @@ pub struct Remembered {
     /// The zoom step last chosen.
     #[serde(default)]
     pub zoom_step: Option<usize>,
+    /// Whether misspelled words are marked, once chosen.
+    #[serde(default)]
+    pub spelling: Option<bool>,
     /// The note last open in each vault, keyed by the vault's folder.
     #[serde(default)]
     pub notes: BTreeMap<PathBuf, PathBuf>,
@@ -51,6 +54,13 @@ impl Remembered {
     pub fn note_in(&self, vault: &Path) -> Option<PathBuf> {
         self.notes.get(vault).filter(|note| note.is_file()).cloned()
     }
+}
+
+/// The file of the words the writer has taught the dictionary, in the
+/// state's `folder`.
+#[must_use]
+pub fn learned_words(folder: &Path) -> PathBuf {
+    folder.join("words.txt")
 }
 
 /// Where the state is kept: as the environment says, or else the system's

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use pinax::document::layout::pages::{Item, Page};
 use pinax::document::model::CitationStyle;
 
-use crate::files::{self, FileAction, FileMenu, Renaming};
+use crate::context_menu::{ContextMenu, Offer};
+use crate::files::{self, FileAction, Renaming};
 use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane, Opened};
 use crate::outline::Outline;
@@ -21,6 +22,7 @@ use crate::reading::Reading;
 use crate::search::Hit;
 use crate::sidebar::Sidebar;
 use crate::sidebar::{HEADER, WIDTH};
+use crate::spelling::Spelling;
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
 use crate::view::PageView;
@@ -187,6 +189,8 @@ pub struct Shown {
     pub desk: Desk,
     /// How citations print while editing.
     pub citations: CitationStyle,
+    /// Whether misspelled words are marked.
+    pub is_spelling: bool,
 }
 
 /// What the pages on the desk are.
@@ -293,8 +297,11 @@ pub struct Workspace {
     pub outline: Option<Outline>,
     /// The reader, while the project is read in place of the note.
     pub reading: Option<Reading>,
-    /// The menu a right click on a row of the file tree opened.
-    pub file_menu: Option<FileMenu>,
+    /// The menu a right click opened, on a row of the file tree or on a
+    /// misspelled word.
+    pub context_menu: Option<ContextMenu>,
+    /// The dictionary, and whether misspelled words are marked.
+    pub spelling: Spelling,
     /// A file or folder to show in the Finder.
     pub wants_reveal: Option<PathBuf>,
     /// The notes edited and left, most recent last: each with its editor,
@@ -341,7 +348,8 @@ impl Workspace {
             search: None,
             outline: None,
             reading: None,
-            file_menu: None,
+            context_menu: None,
+            spelling: Spelling::new(None),
             wants_reveal: None,
             composing: String::new(),
             kept: Vec::new(),
@@ -779,6 +787,7 @@ impl Workspace {
             panel: self.panel_shows(),
             desk: self.desk_shows(),
             citations,
+            is_spelling: self.spelling.is_on,
         }
     }
 
@@ -920,16 +929,13 @@ impl Workspace {
     /// A press at `point` at the time `now`, which tells a double click
     /// from two clicks.
     pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
-        // An open file menu takes the press, doing what was chosen or only
-        // closing; a name being written is kept by a press on its row and
-        // taken by any other.
-        let menu = self.file_menu.take();
-        let chosen = menu.as_ref().and_then(|menu| {
-            menu.action_at(point)
-                .map(|action| (action, menu.path.clone()))
-        });
-        if let Some((action, path)) = chosen {
-            self.act(action, &path);
+        // An open context menu takes the press, doing what was chosen or
+        // only closing; a name being written is kept by a press on its row
+        // and taken by any other.
+        let menu = self.context_menu.take();
+        let chosen = menu.as_ref().and_then(|menu| menu.offer_at(point).cloned());
+        if let Some(offer) = chosen {
+            self.take_offer(offer);
         }
         let is_on_renaming = self.sidebar.renaming.as_ref().is_some_and(|renaming| {
             self.target_at(point) == Target::Tree
@@ -967,13 +973,81 @@ impl Workspace {
                 .map_or_else(|| self.vault.root.clone(), |row| row.node.path.clone())
         });
         self.commit_rename();
-        match path {
-            Some(path) => {
-                self.file_menu = Some(FileMenu::new(path, point, self.size));
+        let misspelled = self.misspelled_at(point);
+        match (path, misspelled) {
+            (Some(path), _) => {
+                self.context_menu = Some(ContextMenu::of_file(&path, point, self.size));
                 true
             }
-            None => self.show_aside(point, true),
+            (None, Some(word)) => {
+                let spelled = self.note.as_ref().map_or_else(String::new, |pane| {
+                    pane.editor.text()[word.clone()].to_owned()
+                });
+                let suggestions = self.spelling.suggestions(&spelled);
+                self.context_menu = Some(ContextMenu::of_misspelling(
+                    word,
+                    &spelled,
+                    suggestions,
+                    point,
+                    self.size,
+                ));
+                true
+            }
+            (None, None) => self.show_aside(point, true),
         }
+    }
+
+    /// Does what an item of the context menu offers.
+    pub fn take_offer(&mut self, offer: Offer) {
+        match offer {
+            Offer::File(action, path) => self.act(action, &path),
+            Offer::Respell { word, to } => {
+                let height = self.visible_height();
+                if let Some(pane) = self.note.as_mut() {
+                    pane.editor.replace(word.start, word.end, &to);
+                    pane.relayout();
+                    pane.reveal_cursor(height);
+                }
+            }
+            Offer::Learn(word) => self.spelling.learn(&word),
+            Offer::Ignore(word) => self.spelling.ignore(&word),
+        }
+    }
+
+    /// The words of the open note marked as misspelled: none in a plain
+    /// file, and none while the note is read or paged; the word the cursor
+    /// is in is left unmarked while it is being written.
+    pub fn misspellings(&mut self) -> Vec<Range<usize>> {
+        let is_shown = self.reading.is_none() && self.paged.is_none();
+        let spelling = &mut self.spelling;
+        self.note
+            .as_ref()
+            .filter(|pane| is_shown && pane.language.is_none())
+            .map_or_else(Vec::new, |pane| {
+                let head = pane.editor.selection().main().head;
+                let has_cursor = pane.editor.has_cursor();
+                spelling
+                    .misspelled(&pane.editor)
+                    .into_iter()
+                    .filter(|word| !(has_cursor && word.start <= head && head <= word.end))
+                    .collect()
+            })
+    }
+
+    /// The misspelled word at `point` of the note, if one is there.
+    fn misspelled_at(&mut self, point: (f32, f32)) -> Option<Range<usize>> {
+        let on_note = self.region_at(point) == Region::Desk;
+        let column = self.in_column(point);
+        let offset = self
+            .note
+            .as_ref()
+            .filter(|_| on_note)
+            .and_then(|pane| pane.view.under(column.0, column.1));
+        offset.and_then(|offset| {
+            self.misspellings()
+                .into_iter()
+                .find(|word| word.start <= offset && offset <= word.end)
+        })
     }
 
     /// Does `action` to `path`: a new note or folder goes in it, when it is
@@ -1646,7 +1720,7 @@ impl Workspace {
             changed
         });
         let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
-        let menu_changed = self.file_menu.as_mut().is_some_and(|menu| {
+        let menu_changed = self.context_menu.as_mut().is_some_and(|menu| {
             let item = menu.index_at(point);
             let changed = item != menu.hovered;
             menu.hovered = item;
@@ -1849,7 +1923,7 @@ impl Workspace {
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
         }
-        if let Some(menu) = self.file_menu.as_ref() {
+        if let Some(menu) = self.context_menu.as_ref() {
             items.extend(menu.items(&mut self.ui));
         }
 
@@ -2069,20 +2143,15 @@ mod tests {
     /// Chooses `action` from the file menu of the row named `name`.
     fn choose_from_menu(workspace: &mut Workspace, name: &str, action: FileAction) {
         assert!(workspace.press_secondary(row_named(workspace, name)));
-        let menu = workspace.file_menu.as_ref().expect("the file menu");
-        let n = FileMenu::ACTIONS
-            .iter()
-            .position(|each| *each == action)
-            .expect("offered");
-        let (width, _) = FileMenu::size();
-        #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
-        let point = (
-            menu.origin.0 + 0.5 * width,
-            menu.origin.1 + 5.0 + (n as f32 + 0.5) * 24.0,
-        );
-        assert_eq!(menu.action_at(point), Some(action));
+        let menu = workspace.context_menu.as_ref().expect("the file menu");
+        let (_, Some(Offer::File(_, path))) = &menu.entries[0] else {
+            panic!("a file's menu");
+        };
+        let offer = Offer::File(action, path.clone());
+        let point = menu.point_of(&offer).expect("offered");
+        assert_eq!(menu.offer_at(point), Some(&offer));
         workspace.press(point, false);
-        assert!(workspace.file_menu.is_none(), "a choice closes the menu");
+        assert!(workspace.context_menu.is_none(), "a choice closes the menu");
     }
 
     fn type_name(workspace: &mut Workspace, name: &str) {
@@ -2441,6 +2510,77 @@ mod tests {
             x + zoom * f32::midpoint(first.x, last.x),
             y + zoom * (first.top + 0.5 * first.height),
         )
+    }
+
+    #[test]
+    fn a_misspelled_word_is_marked_and_a_right_click_corrects_learns_or_ignores_it() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let text = "The fiber is recieved, the holonomies wrnog.\n";
+        std::fs::write(root.path().join("One.md"), text).expect("written");
+        workspace.open(&root.path().join("One.md"));
+        let marked = |workspace: &mut Workspace| -> Vec<String> {
+            let text = workspace
+                .note
+                .as_ref()
+                .expect("a note")
+                .editor
+                .text()
+                .to_owned();
+            workspace
+                .misspellings()
+                .into_iter()
+                .map(|word| text[word].to_owned())
+                .collect()
+        };
+        assert_eq!(marked(&mut workspace), ["recieved", "holonomies", "wrnog"]);
+
+        let choose = |workspace: &mut Workspace, word: &str, offer: &dyn Fn(&Offer) -> bool| {
+            assert!(workspace.press_secondary(point_on(workspace, word)));
+            let menu = workspace.context_menu.as_ref().expect("the spelling menu");
+            let chosen = menu
+                .entries
+                .iter()
+                .find_map(|(_, each)| each.as_ref().filter(|each| offer(each)))
+                .cloned()
+                .expect("offered");
+            let point = menu.point_of(&chosen).expect("drawn");
+            workspace.press(point, false);
+            assert!(workspace.context_menu.is_none());
+        };
+        choose(
+            &mut workspace,
+            "recieved",
+            &|offer| matches!(offer, Offer::Respell { to, .. } if to == "received"),
+        );
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(
+            pane.editor.text(),
+            text.replace("recieved", "received").trim_end()
+        );
+        choose(&mut workspace, "holonomies", &|offer| {
+            matches!(offer, Offer::Learn(_))
+        });
+        choose(&mut workspace, "wrnog", &|offer| {
+            matches!(offer, Offer::Ignore(_))
+        });
+        assert_eq!(marked(&mut workspace), Vec::<String>::new());
+
+        let pane = workspace.note.as_mut().expect("a note");
+        let at = pane.editor.text().len();
+        pane.editor.replace(at, at, " anothr");
+        pane.editor.set_has_cursor(true);
+        pane.relayout();
+        assert_eq!(
+            marked(&mut workspace),
+            Vec::<String>::new(),
+            "not while it is written"
+        );
+        let pane = workspace.note.as_mut().expect("a note");
+        pane.editor.select(0, 0);
+        assert_eq!(marked(&mut workspace), ["anothr"]);
+        workspace.spelling.is_on = false;
+        assert_eq!(marked(&mut workspace), Vec::<String>::new());
+        assert!(!workspace.shown().is_spelling);
     }
 
     #[test]

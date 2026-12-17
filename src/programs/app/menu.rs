@@ -71,6 +71,8 @@ pub enum Deed {
     Run(Command),
     /// Shows the workspace this way, whatever it showed before.
     Show(View),
+    /// Marks misspelled words, or stops marking them.
+    ToggleSpelling,
     /// Sizes the window, the menu showing `key` and answering it itself.
     Fit {
         /// The size.
@@ -177,6 +179,8 @@ pub enum Choice {
     Desk(Desk),
     /// Prints citations this way while editing.
     Citations(CitationStyle),
+    /// Marks misspelled words, or stops marking them.
+    Spelling,
     /// Zooms in.
     ZoomIn,
     /// Zooms out.
@@ -234,6 +238,7 @@ impl Choice {
             Self::Desk(Desk::Pages) => press("p", COMMAND | shift),
             Self::Desk(Desk::Reader) => press("r", COMMAND),
             Self::Citations(style) => Deed::Show(View::Citations(style)),
+            Self::Spelling => Deed::ToggleSpelling,
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
             Self::ActualSize => press("0", COMMAND),
@@ -272,6 +277,7 @@ impl Choice {
             Self::Panel(panel) => Some(shown.panel == panel),
             Self::Desk(desk) => Some(shown.desk == desk),
             Self::Citations(style) => Some(shown.citations == style),
+            Self::Spelling => Some(shown.is_spelling),
             _ => None,
         }
     }
@@ -360,6 +366,10 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Separator,
                         Item("Search the Vault…", Choice::Panel(Panel::Search)),
                     ],
+                ),
+                Menu(
+                    "Spelling",
+                    vec![Mark("Mark Misspelled Words", Choice::Spelling)],
                 ),
             ],
         ),
@@ -789,6 +799,7 @@ mod tests {
             panel: Panel::Outline,
             desk: Desk::Reader,
             citations: CitationStyle::Numbered,
+            is_spelling: false,
         };
         let marks: Vec<&str> = marked
             .iter()

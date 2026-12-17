@@ -1,13 +1,8 @@
 //! Managing files from the sidebar: a new note or folder, a file renamed,
-//! one moved to the Trash, one shown in the Finder; and the small menu a
-//! right click on a row opens to offer them.
+//! one moved to the Trash, one shown in the Finder, as the context menu of
+//! a row offers them.
 
 use std::path::{Path, PathBuf};
-
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::PAPER;
-
-use crate::ui::{self, BORDER, HOVER, LabelLook, Ui};
 
 /// What can be done to a file or folder of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +20,15 @@ pub enum FileAction {
 }
 
 impl FileAction {
+    /// What a row's context menu offers, in order.
+    pub const OFFERED: [Self; 5] = [
+        Self::NewNote,
+        Self::NewFolder,
+        Self::Rename,
+        Self::Trash,
+        Self::Reveal,
+    ];
+
     /// What the menu calls it.
     #[must_use]
     pub fn label(self) -> &'static str {
@@ -35,112 +39,6 @@ impl FileAction {
             Self::Trash => "Move to Trash",
             Self::Reveal => "Show in Finder",
         }
-    }
-}
-
-/// The menu a right click on a row opens.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FileMenu {
-    /// The file or folder it acts on.
-    pub path: PathBuf,
-    /// Its top left corner in the window.
-    pub origin: (f32, f32),
-    /// The item under the pointer, by its place.
-    pub hovered: Option<usize>,
-}
-
-/// The menu's width.
-const MENU_WIDTH: f32 = 170.0;
-/// The height of an item of the menu.
-const MENU_ROW: f32 = 24.0;
-/// The space above and below the items.
-const MENU_PAD: f32 = 5.0;
-
-impl FileMenu {
-    /// What the menu offers, in order.
-    pub const ACTIONS: [FileAction; 5] = [
-        FileAction::NewNote,
-        FileAction::NewFolder,
-        FileAction::Rename,
-        FileAction::Trash,
-        FileAction::Reveal,
-    ];
-
-    /// The menu for `path`, its corner at `point` and kept inside a window
-    /// `size` big.
-    #[must_use]
-    pub fn new(path: PathBuf, point: (f32, f32), size: (f32, f32)) -> Self {
-        let (width, height) = Self::size();
-        let origin = (
-            point.0.min(size.0 - width).max(0.0),
-            point.1.min(size.1 - height).max(0.0),
-        );
-
-        Self {
-            path,
-            origin,
-            hovered: None,
-        }
-    }
-
-    /// How big the menu is.
-    #[must_use]
-    pub fn size() -> (f32, f32) {
-        #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
-        let rows = Self::ACTIONS.len() as f32;
-
-        (MENU_WIDTH, 2.0 * MENU_PAD + rows * MENU_ROW)
-    }
-
-    /// The place of the item at `point`, if one is there.
-    #[must_use]
-    pub fn index_at(&self, point: (f32, f32)) -> Option<usize> {
-        let x = point.0 - self.origin.0;
-        let y = point.1 - self.origin.1 - MENU_PAD;
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the point is checked to be over the items"
-        )]
-        let index = ((0.0..MENU_WIDTH).contains(&x) && y >= 0.0).then(|| (y / MENU_ROW) as usize);
-
-        index.filter(|index| *index < Self::ACTIONS.len())
-    }
-
-    /// The action at `point`, if one is there.
-    #[must_use]
-    pub fn action_at(&self, point: (f32, f32)) -> Option<FileAction> {
-        self.index_at(point).map(|index| Self::ACTIONS[index])
-    }
-
-    /// What is drawn.
-    pub fn items(&self, ui: &mut Ui) -> Vec<Item> {
-        let (left, top) = self.origin;
-        let (width, height) = Self::size();
-        let mut items = vec![
-            ui::fill((left - 1.0, top - 1.0), (width + 2.0, height + 2.0), BORDER),
-            ui::fill((left, top), (width, height), PAPER),
-        ];
-        for (n, action) in Self::ACTIONS.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
-            let row_top = top + MENU_PAD + n as f32 * MENU_ROW;
-            if self.hovered == Some(n) {
-                items.push(ui::fill(
-                    (left + 4.0, row_top),
-                    (width - 8.0, MENU_ROW),
-                    HOVER,
-                ));
-            }
-            let baseline = ui::baseline_in(row_top, MENU_ROW, LabelLook::PLAIN);
-            items.extend(ui.label(
-                action.label(),
-                LabelLook::PLAIN,
-                (left + 14.0, baseline),
-                width - 28.0,
-            ));
-        }
-
-        items
     }
 }
 
@@ -392,26 +290,5 @@ mod tests {
         );
         assert_eq!(moved(from, from, to), Some(to.to_owned()));
         assert_eq!(moved(Path::new("/v/Partial.md"), from, to), None);
-    }
-
-    #[test]
-    fn the_menu_stays_in_the_window_and_finds_its_items() {
-        let menu = FileMenu::new(PathBuf::from("a.md"), (990.0, 790.0), (1000.0, 800.0));
-        let (width, height) = FileMenu::size();
-        assert!((menu.origin.0 - (1000.0 - width)).abs() < 0.01);
-        assert!((menu.origin.1 - (800.0 - height)).abs() < 0.01);
-        let at = |n: f32| {
-            menu.action_at((
-                menu.origin.0 + 10.0,
-                menu.origin.1 + MENU_PAD + (n + 0.5) * MENU_ROW,
-            ))
-        };
-        assert_eq!(at(0.0), Some(FileAction::NewNote));
-        assert_eq!(at(3.0), Some(FileAction::Trash));
-        assert_eq!(at(5.0), None);
-        assert_eq!(
-            menu.action_at((menu.origin.0 - 1.0, menu.origin.1 + 10.0)),
-            None
-        );
     }
 }

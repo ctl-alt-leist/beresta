@@ -52,6 +52,18 @@ pub const SELECTED: Color = Color {
     blue: 0xfb,
 };
 
+/// The color of the dots under a misspelled word: soft, so a mark waits
+/// to be noticed rather than calling out.
+pub const MISSPELLED: Color = Color {
+    red: 0xd9,
+    green: 0x8c,
+    blue: 0x80,
+};
+
+/// The step between the dots under a misspelled word, and a dot's size.
+const DOT_STEP: f32 = 3.0;
+const DOT: f32 = 1.5;
+
 /// How long after the last change a note is saved: long enough that a
 /// burst of typing is one write, short enough that little is ever unsaved.
 pub const AUTOSAVE: Duration = Duration::from_millis(600);
@@ -1172,9 +1184,10 @@ impl NotePane {
     }
 
     /// What is drawn: `marks` and the selection behind the text, the
-    /// text, and the cursor while it is up, in the column's points.
+    /// text, dots under the `misspelled` words, and the cursor while it is
+    /// up, in the column's points.
     #[must_use]
-    pub fn items(&self, marks: &[Range<usize>]) -> Vec<Item> {
+    pub fn items(&self, marks: &[Range<usize>], misspelled: &[Range<usize>]) -> Vec<Item> {
         let range = self.editor.selection().main();
         let mut items: Vec<Item> = marks
             .iter()
@@ -1197,6 +1210,28 @@ impl NotePane {
                 }),
         );
         items.extend(self.view.items.iter().cloned());
+        items.extend(
+            misspelled
+                .iter()
+                .flat_map(|word| self.view.selection(word.start, word.end))
+                .flat_map(|(x, top, width, height)| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a word is a few dots wide"
+                    )]
+                    let count = (width / DOT_STEP).ceil().max(1.0) as usize;
+                    (0..count).map(move |n| {
+                        #[allow(clippy::cast_precision_loss, reason = "a word is a few dots wide")]
+                        let left = x + n as f32 * DOT_STEP;
+                        Item::Fill {
+                            origin: (left, top + height - DOT),
+                            size: (DOT, DOT),
+                            color: MISSPELLED,
+                        }
+                    })
+                }),
+        );
         let caret = self
             .view
             .caret(range.head)
@@ -1439,7 +1474,7 @@ mod tests {
         // The works the note cites are listed below it.
         let bare = f64::from(pane.top() + pane.view.height) + BOTTOM_SHARE * height;
         assert!(pane.column_height(height) > bare + 20.0);
-        assert!(pane.items(&[]).iter().any(|item| matches!(
+        assert!(pane.items(&[], &[]).iter().any(|item| matches!(
             item,
             Item::Text { run, .. } if run.text.contains("Page") && !text.contains("Page")
         )));
@@ -1988,5 +2023,32 @@ mod tests {
             action(&Key::Named(NamedKey::Space), Some(" "), plain()),
             Action::Type(" ".to_owned())
         );
+    }
+
+    #[test]
+    fn a_misspelled_word_is_dotted_beneath_from_its_start_to_its_end() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let text = "The fiber is recieved here.";
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, text).expect("the note is written");
+        let pane = NotePane::open(path).expect("the note opens");
+        let word = text.find("recieved").expect("the word")..text.find(" here").expect("after");
+        let dots: Vec<(f32, f32)> = pane
+            .items(&[], std::slice::from_ref(&word))
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Fill { origin, color, .. } if color == MISSPELLED => Some(origin),
+                _ => None,
+            })
+            .collect();
+        let (x, top, width, height) = pane.view.selection(word.start, word.end)[0];
+        assert!(dots.len() > 5, "{dots:?}");
+        assert!(dots.iter().all(|(left, y)| {
+            (x..x + width).contains(left) && *y >= top + 0.5 * height && *y < top + height
+        }));
+        assert!(pane.items(&[], &[]).iter().all(|item| !matches!(
+            item,
+            Item::Fill { color, .. } if *color == MISSPELLED
+        )));
     }
 }
