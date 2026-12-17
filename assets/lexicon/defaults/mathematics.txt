@@ -5,6 +5,7 @@ abampere/SM
 abcoulomb/SM
 abelian/SM
 abelianization/SM
+abelianize/DSG
 abfarad/SM
 abhenry/SM
 Abhyankar/M
@@ -225,6 +226,7 @@ Borsuk/M
 Borwein/M
 boson/SM
 bosonization/SM
+bosonize/DSG
 Bost/M
 Bosák/M
 Bott/M
@@ -294,6 +296,7 @@ catalecticant/SM
 catamorphism
 categoricity
 categorification/SM
+categorify/DSG
 catenary
 catenoid/SM
 cathetus
@@ -374,6 +377,7 @@ Collatz/M
 collinearity
 collineation/SM
 colocalization/SM
+colocalize/DSG
 cologarithm/SM
 colorable/SM
 combinatorial
@@ -384,6 +388,7 @@ commutant/SM
 comodule/SM
 Comonotonicity/M
 compactification/SM
+compactify/DSG
 computability
 computable/SM
 conchoid/SM
@@ -436,6 +441,7 @@ cyclomatic
 cyclotomic
 cylindric
 cylindrification/SM
+cylindrify/DSG
 càdlàg/SM
 Dade/M
 dalton/SM
@@ -451,6 +457,7 @@ deci/SM
 decidability
 deconvolution/SM
 defunctionalization/SM
+defunctionalize/DSG
 Degasperis/M
 Degen/M
 Dehn/M
@@ -472,6 +479,7 @@ developable/SM
 DeWitt/M
 Diaconescu/M
 diagonalizable/SM
+diagonalize/DSG
 Dialectica/M
 dialgebra/SM
 Dickman/M
@@ -496,6 +504,7 @@ Diocles/M
 diquark/SM
 directrix/SM
 discretization/SM
+discretize/DSG
 disdyakis
 disjunction/SM
 disphenocingulum/SM
@@ -701,6 +710,7 @@ Genocchi/M
 Gentzen/M
 GeoGebra/M
 geometrization/SM
+geometrize/DSG
 geometrodynamics
 geometrography/SM
 Georg/M
@@ -1202,6 +1212,7 @@ Magnus/M
 Mahalanobis/M
 Mahābhāskarīya/M
 majorization/SM
+majorize/DSG
 Malcev/M
 Malfatti/M
 Malgrange/M
@@ -1251,6 +1262,7 @@ metatheorem/SM
 metatheory/SM
 metrizable/SM
 metrization/SM
+metrize/DSG
 Metrodorus/M
 Meusnier/M
 Mian/SM
@@ -1453,6 +1465,7 @@ parallelohedron/SM
 parameterization/SM
 Parametrix/M
 parametrization/SM
+parametrize/DSG
 parastatistics
 Parikh/M
 Parkin/M
@@ -1575,6 +1588,7 @@ profinite/SM
 profunctor/SM
 projective
 projectivization/SM
+projectivize/DSG
 Prokhorov/M
 prolate/SM
 Proprism/M
@@ -1615,6 +1629,7 @@ quadtree/SM
 quantale/SM
 quantaloid/SM
 quantile/SM
+quantize/DSG
 quarkonium/SM
 quartic
 quartile/SM
@@ -1623,6 +1638,7 @@ quasideterminant/SM
 quasifield/SM
 quasigroup/SM
 quasilinearization/SM
+quasilinearize/DSG
 quasimorphism
 quasinorm/SM
 quasinormed
@@ -1668,6 +1684,7 @@ Remez/M
 Remmert/M
 rencontres
 renormalization/SM
+renormalize/DSG
 René/M
 repdigit/SM
 representability
@@ -1795,6 +1812,7 @@ Shafarevich/M
 Shapley/M
 Sharkovskii/M
 sheafification/SM
+sheafify/DSG
 Sheffer/M
 shellsort/SM
 Shelstad/M
@@ -1955,6 +1973,7 @@ Sylow/M
 Symanzik/M
 symmedian/SM
 symmetrization/SM
+symmetrize/DSG
 symplectic
 symplectomorphism
 Synergetics/M
@@ -2092,6 +2111,7 @@ unicoherent/SM
 unicyclic
 uniformitarianism
 uniformization/SM
+uniformize/DSG
 unigraph/SM
 unimodality
 unimodular

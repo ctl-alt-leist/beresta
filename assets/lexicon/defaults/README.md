@@ -8,7 +8,9 @@ does not last.
 
 Each line is a word, with the endings it takes after a slash in the
 dictionary's own letters: `S` for a plural (`bivector/SM` covers bivectors),
-`M` for a possessive (`Susskind/M` covers Susskind's).
+`M` for a possessive (`Susskind/M` covers Susskind's), and `D` and `G` for a
+verb's past and participle (`renormalize/DSG` covers renormalized and
+renormalizing).
 
 To add words of your own, put a `.txt` file beside this folder, in
 `~/.config/pinax/lexicon/` for every project or a project's

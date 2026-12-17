@@ -11,6 +11,9 @@ after a slash in the en_US dictionary's own letters:
 - ``scientists.txt``: the family names of physicists, mathematicians, and
   astronomers.
 
+The verbs a subject's nouns come from are added too, renormalize from
+renormalization, since the prose says renormalized as often as the noun.
+
 Only items with an English Wikipedia article are taken, which keeps out the
 long tail of entries no reader would meet, and only words pinax's English
 dictionary does not already know are kept. The dictionary is asked through
@@ -364,10 +367,45 @@ def lacks(words: set[str]) -> set[str]:
     return set(result.stdout.split())
 
 
-def write(name: str, heading: str, words: set[str], are_surnames: bool = False) -> None:
-    """Writes a list, sorted without regard to case, under a heading."""
+# Noun endings and the verbs they come from, with the verb's past: the
+# nouns of a subject name what its verbs do, and the prose uses the verbs.
+VERBS = [
+    ("ization", "ize", "ized"),
+    ("izable", "ize", "ized"),
+    ("ification", "ify", "ified"),
+    ("ifiable", "ify", "ified"),
+]
+
+
+def verbs_of(words: set[str]) -> set[str]:
+    """The verbs the subject's words come from (quantize from quantization,
+    diagonalize from diagonalizable) whose past the dictionary lacks, to be
+    taken with their endings. Only the endings that always come from a verb
+    are followed: an `-ation` noun may have none, as cryopreservation has
+    no cryopreservate."""
+    pasts = {}
+    for word in (word for word in words if word.islower()):
+        ending = next((verb for verb in VERBS if word.endswith(verb[0])), None)
+        if ending is not None:
+            noun_ending, verb_ending, past_ending = ending
+            stem = word[: len(word) - len(noun_ending)]
+            pasts[stem + past_ending] = stem + verb_ending
+    found = {pasts[past] for past in lacks(set(pasts))}
+
+    return found
+
+
+def write(
+    name: str,
+    heading: str,
+    words: set[str],
+    are_surnames: bool = False,
+    verbs: frozenset[str] = frozenset(),
+) -> None:
+    """Writes a list, sorted without regard to case, under a heading; a verb
+    takes the past, the third person, and the present participle."""
     lines = sorted(
-        (flagged(word, are_surnames) for word in words),
+        [flagged(word, are_surnames) for word in words - verbs] + [f"{verb}/DSG" for verb in verbs],
         key=lambda line: (line.lower(), line),
     )
     text = f"# {heading}\n# Harvested from Wikidata (CC0) by tools/lexicon/harvest.py.\n"
@@ -397,15 +435,23 @@ def labels_of(cache: Path | None) -> dict[str, list[str]]:
 def main() -> None:
     cache = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     labels = labels_of(cache)
-    lists = {name: unknown(terms(labels[name])) for name in SUBJECTS}
+    found = {name: terms(labels[name]) for name in SUBJECTS}
+    lists = {name: unknown(found[name]) for name in SUBJECTS}
+    verbs = {name: frozenset(verbs_of(found[name])) for name in SUBJECTS}
+    verbs["physics"] -= verbs["mathematics"]
     names = {word for word in words_of(labels["names"]) if is_word(word) and word[:1].isupper()}
     # A word already in a subject's list is not repeated among the names.
     taken = lists["mathematics"] | lists["physics"]
     lists["physics"] -= lists["mathematics"]
     lists["scientists"] = unknown(names) - taken
 
-    write("mathematics.txt", "The words of mathematics.", lists["mathematics"])
-    write("physics.txt", "The words of physics.", lists["physics"])
+    write(
+        "mathematics.txt",
+        "The words of mathematics.",
+        lists["mathematics"],
+        verbs=verbs["mathematics"],
+    )
+    write("physics.txt", "The words of physics.", lists["physics"], verbs=verbs["physics"])
     write(
         "scientists.txt",
         "The family names of physicists and mathematicians.",

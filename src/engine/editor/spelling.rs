@@ -286,7 +286,7 @@ mod tests {
     fn the_words_of_mathematics_and_physics_and_their_makers_come_with_pinax() {
         let speller = Speller::english().expect("the dictionary reads");
         let text = "Noether\u{2019}s bivectors and the fermions of an abelian cohomology, \
-                    though not the bivectorz.\n";
+                    quantized, renormalized, and compactified, though not the bivectorz.\n";
         let editor = Editor::new(text);
         let marked: Vec<&str> = speller
             .misspelled(text, editor.tree(), &[])
