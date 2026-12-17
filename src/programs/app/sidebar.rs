@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use pinax::document::layout::pages::Item;
+use pinax::document::render::screen::PAPER;
 
+use crate::files::Renaming;
 use crate::ui::{self, ACTIVE, BORDER, Button, CHROME, HOVER, LabelLook, MUTED, Ui};
 use crate::vault::{Node, Vault};
 
@@ -47,6 +49,8 @@ pub struct Sidebar {
     pub is_hidden: bool,
     /// The row the pointer is over, by its place in the rows.
     pub hovered: Option<usize>,
+    /// The name being written for a row's file, in place of its label.
+    pub renaming: Option<Renaming>,
 }
 
 impl Sidebar {
@@ -88,6 +92,15 @@ impl Sidebar {
             .skip(1)
             .take_while(|folder| folder.starts_with(root) && *folder != root);
         self.expanded.extend(folders.map(Path::to_owned));
+    }
+
+    /// The top of row `n`, below the window's top, as scrolled.
+    #[must_use]
+    pub fn row_top(&self, n: usize) -> f32 {
+        #[allow(clippy::cast_precision_loss, reason = "rows are few")]
+        let rows = n as f32;
+
+        HEADER + PAD - self.scroll + rows * ROW
     }
 
     /// The place among the rows of the row a point `y` below the window's
@@ -173,10 +186,8 @@ impl Sidebar {
             ui::fill((WIDTH - 1.0, 0.0), (1.0, height), BORDER),
         ];
         let rows = self.rows(vault);
-        let first = HEADER + PAD - self.scroll;
         for (n, row) in rows.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss, reason = "rows are few")]
-            let top = first + n as f32 * ROW;
+            let top = self.row_top(n);
             if top + ROW > HEADER && top < height {
                 items.extend(self.row_items(ui, row, top, self.hovered == Some(n)));
             }
@@ -218,12 +229,37 @@ impl Sidebar {
             items.extend(ui.label(chevron, look.in_color(MUTED), (left, baseline), LEAD));
         }
         let label_left = left + LEAD;
-        items.extend(ui.label(
-            node.shown_name(),
-            look,
-            (label_left, baseline),
-            WIDTH - PAD - 8.0 - label_left,
-        ));
+        let label_width = WIDTH - PAD - 8.0 - label_left;
+        let renaming = self
+            .renaming
+            .as_ref()
+            .filter(|renaming| renaming.path == node.path);
+        if let Some(renaming) = renaming {
+            // The field covers the label, the name written in it, the caret
+            // after it.
+            let field_left = label_left - 4.0;
+            let field_width = label_width + 4.0;
+            items.push(ui::fill(
+                (field_left - 1.0, top + 1.0),
+                (field_width + 2.0, ROW - 2.0),
+                BORDER,
+            ));
+            items.push(ui::fill(
+                (field_left, top + 2.0),
+                (field_width, ROW - 4.0),
+                PAPER,
+            ));
+            let plain = LabelLook::PLAIN;
+            items.extend(ui.label(&renaming.field, plain, (label_left, baseline), label_width));
+            let typed = ui.width(&renaming.field, plain).min(label_width);
+            items.push(ui::fill(
+                (label_left + typed + 1.0, top + 5.0),
+                (1.5, ROW - 10.0),
+                crate::note::CARET,
+            ));
+        } else {
+            items.extend(ui.label(node.shown_name(), look, (label_left, baseline), label_width));
+        }
 
         items
     }

@@ -20,6 +20,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+use crate::files::FileAction;
 use crate::gpu::Gpu;
 use crate::menu::{Choice, Deed, Fit, Press};
 use crate::note::{self, Action};
@@ -439,6 +440,39 @@ impl App {
 
     /// What a key does; false when it does nothing.
     fn key(&mut self, event: &Press) -> bool {
+        let before = self.open_note();
+        let handled = self.key_beneath(event);
+        self.after(before.as_deref());
+
+        handled
+    }
+
+    /// The open note's file, in the workspace.
+    fn open_note(&self) -> Option<PathBuf> {
+        match &self.mode {
+            Mode::Workspace(workspace) => workspace.note_path(),
+            _ => None,
+        }
+    }
+
+    /// After a key, a press, or a choice, with `before` the note open
+    /// before it: a file asked to be shown is shown in the Finder, and a
+    /// note opened in place of another is remembered.
+    fn after(&mut self, before: Option<&Path>) {
+        let reveal = match &mut self.mode {
+            Mode::Workspace(workspace) => workspace.wants_reveal.take(),
+            _ => None,
+        };
+        if let Some(path) = reveal {
+            reveal_in_finder(&path);
+        }
+        if self.open_note().as_deref() != before {
+            self.remember();
+        }
+        self.update_title();
+    }
+
+    fn key_beneath(&mut self, event: &Press) -> bool {
         let modifiers = event.modifiers;
         let command = modifiers.super_key() || modifiers.control_key();
         let is_open_key =
@@ -464,6 +498,16 @@ impl App {
                 };
                 if workspace.quick_open.is_some() {
                     quick_open_key(workspace, event);
+                    true
+                } else if workspace.file_menu.is_some() && !command {
+                    // A key closes the file menu and does nothing more.
+                    workspace.file_menu = None;
+                    true
+                } else if workspace.sidebar.renaming.is_some() && !command {
+                    rename_key(workspace, event);
+                    true
+                } else if letter == "n" {
+                    workspace.make_new_here(modifiers.shift_key());
                     true
                 } else if letter == "f" {
                     if modifiers.shift_key() {
@@ -526,6 +570,7 @@ impl App {
 
     /// Does what a menu item asks; false when nothing changed.
     fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) -> bool {
+        let before = self.open_note();
         let changed = match choice.deed() {
             Deed::Press(press) => self.key(&press),
             Deed::Run(command) => match &mut self.mode {
@@ -550,6 +595,17 @@ impl App {
                 self.fit_window(fit);
                 true
             }
+            Deed::File(action) => match &mut self.mode {
+                Mode::Workspace(workspace) => {
+                    if action == FileAction::Rename {
+                        workspace.rename_open();
+                    } else if let Some(path) = workspace.note_path() {
+                        workspace.act(action, &path);
+                    }
+                    true
+                }
+                _ => false,
+            },
             Deed::Quit => {
                 if let Mode::Workspace(workspace) = &mut self.mode {
                     workspace.save();
@@ -558,7 +614,7 @@ impl App {
                 false
             }
         };
-        self.update_title();
+        self.after(before.as_deref());
 
         changed
     }
@@ -578,6 +634,9 @@ impl App {
                 if let Some(address) = workspace.wants_address.take() {
                     open_address(&address);
                 }
+                if let Some(path) = workspace.wants_reveal.take() {
+                    reveal_in_finder(&path);
+                }
                 if workspace.note_path() != before || follows {
                     self.remember();
                     self.update_title();
@@ -590,6 +649,15 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Shows `path` selected in the Finder.
+fn reveal_in_finder(path: &Path) {
+    // Nothing more is done when it cannot be shown.
+    let _ = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
 }
 
 /// Opens `address` in the system's own handler for it: a web page in the
@@ -737,6 +805,20 @@ fn find_key(workspace: &mut Workspace, event: &Press, shift: bool) {
 
 /// A key while the vault search has the keyboard: the arrows choose a
 /// hit, Enter opens it, Escape closes the search.
+/// What a key does while a file's new name is written: Enter gives it the
+/// name, Escape leaves it its own, and the rest write.
+fn rename_key(workspace: &mut Workspace, event: &Press) {
+    match &event.key {
+        Key::Named(NamedKey::Enter) => workspace.commit_rename(),
+        Key::Named(NamedKey::Escape) => workspace.cancel_rename(),
+        _ => {
+            if let Some(change) = field_change(event) {
+                workspace.edit_rename(&change);
+            }
+        }
+    }
+}
+
 fn search_key(workspace: &mut Workspace, event: &Press) {
     match &event.key {
         Key::Named(NamedKey::Escape) => workspace.close_search(),
@@ -998,7 +1080,7 @@ impl ApplicationHandler<Wake> for App {
             } => {
                 let pointer = points(self.pointer);
                 if let Mode::Workspace(workspace) = &mut self.mode
-                    && workspace.press_aside(pointer)
+                    && workspace.press_secondary(pointer)
                 {
                     self.request_redraw();
                 }

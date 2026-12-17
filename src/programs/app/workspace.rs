@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use pinax::document::layout::pages::{Item, Page};
 use pinax::document::model::CitationStyle;
 
+use crate::files::{self, FileAction, FileMenu, Renaming};
 use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane, Opened};
 use crate::outline::Outline;
@@ -239,6 +240,10 @@ pub struct Workspace {
     pub outline: Option<Outline>,
     /// The reader, while the project is read in place of the note.
     pub reading: Option<Reading>,
+    /// The menu a right click on a row of the file tree opened.
+    pub file_menu: Option<FileMenu>,
+    /// A file or folder to show in the Finder.
+    pub wants_reveal: Option<PathBuf>,
     /// What has the keyboard.
     pub focus: Focus,
     /// The note's pages, while they are shown in place of the note.
@@ -276,6 +281,8 @@ impl Workspace {
             search: None,
             outline: None,
             reading: None,
+            file_menu: None,
+            wants_reveal: None,
             focus: Focus::Note,
             paged: None,
             citations: None,
@@ -667,6 +674,28 @@ impl Workspace {
     /// A press at `point` at the time `now`, which tells a double click
     /// from two clicks.
     pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
+        // An open file menu takes the press, doing what was chosen or only
+        // closing; a name being written is kept by a press on its row and
+        // taken by any other.
+        let menu = self.file_menu.take();
+        let chosen = menu.as_ref().and_then(|menu| {
+            menu.action_at(point)
+                .map(|action| (action, menu.path.clone()))
+        });
+        if let Some((action, path)) = chosen {
+            self.act(action, &path);
+        }
+        let is_on_renaming = self.sidebar.renaming.as_ref().is_some_and(|renaming| {
+            self.target_at(point) == Target::Tree
+                && self
+                    .sidebar
+                    .row_at(&self.vault, point.1)
+                    .is_some_and(|row| row.node.path == renaming.path)
+        });
+        if !is_on_renaming && menu.is_none() {
+            self.commit_rename();
+        }
+        let is_taken = menu.is_some() || is_on_renaming;
         let panel = self
             .quick_open
             .as_ref()
@@ -677,7 +706,189 @@ impl Workspace {
             Some(quick_open::Hit::Panel) | None => {}
         }
 
-        panel.is_some() || self.press_beneath(point, extend, now)
+        is_taken || panel.is_some() || self.press_beneath(point, extend, now)
+    }
+
+    /// A right press at `point`: on the file tree it opens the file menu
+    /// for the row there, or for the vault on no row; on the note, a
+    /// citation shows its works as the bibliography file writes them. True
+    /// when what is drawn changed.
+    pub fn press_secondary(&mut self, point: (f32, f32)) -> bool {
+        let on_tree = self.target_at(point) == Target::Tree;
+        let path = on_tree.then(|| {
+            self.sidebar
+                .row_at(&self.vault, point.1)
+                .map_or_else(|| self.vault.root.clone(), |row| row.node.path.clone())
+        });
+        self.commit_rename();
+        match path {
+            Some(path) => {
+                self.file_menu = Some(FileMenu::new(path, point, self.size));
+                true
+            }
+            None => self.show_aside(point, true),
+        }
+    }
+
+    /// Does `action` to `path`: a new note or folder goes in it, when it is
+    /// a folder, or beside it. The vault itself is neither renamed nor
+    /// trashed.
+    pub fn act(&mut self, action: FileAction, path: &Path) {
+        let is_root = path == self.vault.root;
+        let folder = if path.is_dir() {
+            path.to_owned()
+        } else {
+            path.parent()
+                .map_or_else(|| self.vault.root.clone(), Path::to_owned)
+        };
+        match action {
+            FileAction::NewNote => self.make_new(&folder, false),
+            FileAction::NewFolder => self.make_new(&folder, true),
+            FileAction::Rename if !is_root => self.start_rename(path),
+            FileAction::Trash if !is_root => self.trash(path),
+            FileAction::Reveal => self.wants_reveal = Some(path.to_owned()),
+            FileAction::Rename | FileAction::Trash => {}
+        }
+    }
+
+    /// Makes a new note, or folder, beside the open note, or at the top of
+    /// the vault, and starts naming it.
+    pub fn make_new_here(&mut self, is_folder: bool) {
+        let folder = self
+            .note_path()
+            .and_then(|path| path.parent().map(Path::to_owned))
+            .unwrap_or_else(|| self.vault.root.clone());
+        self.make_new(&folder, is_folder);
+    }
+
+    /// Starts renaming the open note.
+    pub fn rename_open(&mut self) {
+        if let Some(path) = self.note_path() {
+            self.start_rename(&path);
+        }
+    }
+
+    /// Makes a new untitled note, or folder, in `folder`, a note opened,
+    /// and starts naming it.
+    fn make_new(&mut self, folder: &Path, is_folder: bool) {
+        self.commit_rename();
+        let path = files::untitled(folder, is_folder);
+        match files::make(&path, is_folder) {
+            Ok(()) => {
+                self.reread_vault();
+                if !is_folder {
+                    self.open(&path);
+                }
+                self.start_rename(&path);
+            }
+            Err(message) => self.message = Some(message),
+        }
+    }
+
+    /// Starts writing a new name for `path` in its row, the file tree shown
+    /// and the folders down to it opened.
+    fn start_rename(&mut self, path: &Path) {
+        self.close_search();
+        self.outline = None;
+        self.reading = None;
+        self.sidebar.is_hidden = false;
+        let folders = path.ancestors().skip(1).take_while(|folder| {
+            folder.starts_with(&self.vault.root) && *folder != self.vault.root
+        });
+        self.sidebar.expanded.extend(folders.map(Path::to_owned));
+        self.sidebar.renaming = Some(Renaming::of(path));
+    }
+
+    /// Changes the name being written by `change`.
+    pub fn edit_rename(&mut self, change: &FieldChange) {
+        if let Some(renaming) = self.sidebar.renaming.as_mut() {
+            change.apply(&mut renaming.field);
+        }
+    }
+
+    /// Stops writing a name, the file keeping the one it has.
+    pub fn cancel_rename(&mut self) {
+        self.sidebar.renaming = None;
+    }
+
+    /// Gives the file being renamed the name written, unless another file
+    /// has it; the open note follows its file, or the folder holding it.
+    pub fn commit_rename(&mut self) {
+        if let Some(renaming) = self.sidebar.renaming.take() {
+            let from = renaming.path.clone();
+            let renamed = renaming.target().and_then(|to| {
+                if to == from {
+                    Ok(None)
+                } else {
+                    self.save();
+                    files::rename(&from, &to).map(|()| Some(to))
+                }
+            });
+            match renamed {
+                Ok(Some(to)) => self.follow_move(&from, &to),
+                Ok(None) => {}
+                Err(message) => self.message = Some(message),
+            }
+        }
+    }
+
+    /// The vault after `from` moved to `to`: the folders open and the open
+    /// note follow it, the note keeping its cursor and its place.
+    fn follow_move(&mut self, from: &Path, to: &Path) {
+        self.reread_vault();
+        self.sidebar.expanded = self
+            .sidebar
+            .expanded
+            .iter()
+            .map(|folder| files::moved(folder, from, to).unwrap_or_else(|| folder.clone()))
+            .collect();
+        let moved = self
+            .note_path()
+            .and_then(|path| files::moved(&path, from, to));
+        if let Some(path) = moved {
+            let height = self.visible_height();
+            let (head, scroll) = self.note.as_ref().map_or((0, 0.0), |pane| {
+                (pane.editor.selection().main().head, pane.scroll)
+            });
+            self.open_note(&path);
+            if let Some(pane) = self.note.as_mut() {
+                pane.go_to(head, height);
+                pane.scroll_to(scroll, height);
+            }
+        }
+    }
+
+    /// Moves `path` to the Trash, closing the open note when it goes with
+    /// it.
+    fn trash(&mut self, path: &Path) {
+        self.save();
+        match files::trash(path) {
+            Ok(()) => {
+                if self.note_path().is_some_and(|open| open.starts_with(path)) {
+                    self.note = None;
+                    self.reading = None;
+                    self.find = None;
+                    self.sidebar.active = None;
+                }
+                if self
+                    .shown_file()
+                    .is_some_and(|shown| shown.starts_with(path))
+                {
+                    self.paged = None;
+                }
+                self.reread_vault();
+            }
+            Err(message) => self.message = Some(message),
+        }
+    }
+
+    /// Reads the vault's files again, and gives the open note their names.
+    fn reread_vault(&mut self) {
+        self.vault = Vault::read(&self.vault.root);
+        let names = self.note_names();
+        if let Some(pane) = self.note.as_mut() {
+            pane.notes = names;
+        }
     }
 
     /// Follows the link, wikilink, or citation at `point` of the note: a
@@ -1193,14 +1404,19 @@ impl Workspace {
             changed
         });
         let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
+        let menu_changed = self.file_menu.as_mut().is_some_and(|menu| {
+            let item = menu.index_at(point);
+            let changed = item != menu.hovered;
+            menu.hovered = item;
+            changed
+        });
 
-        control_changed || row_changed || result_changed || heading_changed || aside_changed
-    }
-
-    /// A right press at `point`: a citation there shows its works as the
-    /// bibliography file writes them. True when what is drawn changed.
-    pub fn press_aside(&mut self, point: (f32, f32)) -> bool {
-        self.show_aside(point, true)
+        control_changed
+            || row_changed
+            || result_changed
+            || heading_changed
+            || aside_changed
+            || menu_changed
     }
 
     /// Shows what a mark at `point` of the note shows, with `raw` its
@@ -1295,11 +1511,7 @@ impl Workspace {
             .any(|path| is_shown(path) && path.exists() != self.vault.find(path).is_some());
         let profile_changed = paths.iter().any(|path| is_profile(path));
         if tree_changed {
-            self.vault = Vault::read(&self.vault.root);
-            let names = self.note_names();
-            if let Some(pane) = self.note.as_mut() {
-                pane.notes = names;
-            }
+            self.reread_vault();
         }
         let note_changed = self.note.as_mut().is_some_and(|pane| {
             let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
@@ -1393,6 +1605,9 @@ impl Workspace {
         items.extend(self.completion_items());
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
+        }
+        if let Some(menu) = self.file_menu.as_ref() {
+            items.extend(menu.items(&mut self.ui));
         }
 
         items
@@ -1594,6 +1809,180 @@ mod tests {
     /// A point in the middle of sidebar row `n`.
     fn row(n: u16) -> (f32, f32) {
         (40.0, HEADER + 6.0 + (f32::from(n) + 0.5) * ROW)
+    }
+
+    /// A point in the middle of the sidebar's row named `name`.
+    fn row_named(workspace: &Workspace, name: &str) -> (f32, f32) {
+        let n = workspace
+            .sidebar
+            .rows(&workspace.vault)
+            .iter()
+            .position(|row| row.node.shown_name() == name)
+            .expect("a row by that name");
+
+        (40.0, workspace.sidebar.row_top(n) + 0.5 * ROW)
+    }
+
+    /// Chooses `action` from the file menu of the row named `name`.
+    fn choose_from_menu(workspace: &mut Workspace, name: &str, action: FileAction) {
+        assert!(workspace.press_secondary(row_named(workspace, name)));
+        let menu = workspace.file_menu.as_ref().expect("the file menu");
+        let n = FileMenu::ACTIONS
+            .iter()
+            .position(|each| *each == action)
+            .expect("offered");
+        let (width, _) = FileMenu::size();
+        #[allow(clippy::cast_precision_loss, reason = "the menu has a few items")]
+        let point = (
+            menu.origin.0 + 0.5 * width,
+            menu.origin.1 + 5.0 + (n as f32 + 0.5) * 24.0,
+        );
+        assert_eq!(menu.action_at(point), Some(action));
+        workspace.press(point, false);
+        assert!(workspace.file_menu.is_none(), "a choice closes the menu");
+    }
+
+    fn type_name(workspace: &mut Workspace, name: &str) {
+        let field = workspace
+            .sidebar
+            .renaming
+            .as_ref()
+            .expect("renaming")
+            .field
+            .clone();
+        for _ in field.chars() {
+            workspace.edit_rename(&FieldChange::Backspace);
+        }
+        workspace.edit_rename(&FieldChange::Type(name.to_owned()));
+    }
+
+    #[test]
+    fn a_new_note_is_made_beside_the_open_one_opened_and_named() {
+        let (root, mut workspace) = workspace(&["Part/Start.md", "Loose.md"]);
+        workspace.open(&root.path().join("Part/Start.md"));
+        workspace.make_new_here(false);
+        let untitled = root.path().join("Part/Untitled.md");
+        assert!(untitled.exists());
+        assert_eq!(workspace.note_path(), Some(untitled.clone()));
+        let renaming = workspace.sidebar.renaming.as_ref().expect("renaming");
+        assert_eq!(renaming.field, "Untitled");
+        type_name(&mut workspace, "Fresh Idea");
+        workspace.commit_rename();
+        let fresh = root.path().join("Part/Fresh Idea.md");
+        assert!(fresh.exists() && !untitled.exists());
+        assert_eq!(workspace.note_path(), Some(fresh.clone()));
+        assert_eq!(
+            workspace.note.as_ref().map(NotePane::name).as_deref(),
+            Some("Fresh Idea")
+        );
+        assert!(workspace.vault.find(&fresh).is_some(), "the tree shows it");
+
+        // A folder made from the menu of a folder goes inside it.
+        choose_from_menu(&mut workspace, "Part", FileAction::NewFolder);
+        assert!(root.path().join("Part/Untitled").is_dir());
+        workspace.cancel_rename();
+        assert!(
+            root.path().join("Part/Untitled").is_dir(),
+            "it keeps its name"
+        );
+    }
+
+    #[test]
+    fn a_rename_from_the_menu_keeps_the_note_open_where_it_was() {
+        let (root, mut workspace) = workspace(&["Start.md", "Other.md"]);
+        let start = root.path().join("Start.md");
+        std::fs::write(&start, "# Start\n\nA note with $x$.\n").expect("written");
+        workspace.open(&start);
+        let height = workspace.visible_height();
+        workspace.note.as_mut().expect("a note").go_to(12, height);
+        choose_from_menu(&mut workspace, "Start", FileAction::Rename);
+        type_name(&mut workspace, "Renamed");
+
+        // A press on the row being renamed keeps the name being written; a
+        // press anywhere else gives it.
+        workspace.press(row_named(&workspace, "Start"), false);
+        assert!(workspace.sidebar.renaming.is_some());
+        workspace.press((40.0, 700.0), false);
+        assert!(workspace.sidebar.renaming.is_none());
+        let renamed = root.path().join("Renamed.md");
+        assert!(renamed.exists() && !start.exists());
+        assert_eq!(workspace.note_path(), Some(renamed));
+        assert_eq!(workspace.sidebar.active, workspace.note_path());
+        let head = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main()
+            .head;
+        assert_eq!(head, 12);
+
+        // Another note's name is refused, and both files are kept.
+        choose_from_menu(&mut workspace, "Renamed", FileAction::Rename);
+        type_name(&mut workspace, "Other");
+        workspace.commit_rename();
+        let message = workspace.message.clone().unwrap_or_default();
+        assert!(message.contains("Rename failed"), "{message}");
+        assert!(root.path().join("Renamed.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Other.md")).expect("read"),
+            "Other.md",
+            "the other note is as it was"
+        );
+    }
+
+    #[test]
+    fn a_renamed_folder_takes_the_open_note_and_its_cursor_with_it() {
+        let (root, mut workspace) = workspace(&["Part/One.md", "Two.md"]);
+        let one = root.path().join("Part/One.md");
+        std::fs::write(&one, "# One\n\nSome text to keep a cursor in.\n").expect("written");
+        workspace.open(&one);
+        let height = workspace.visible_height();
+        workspace.note.as_mut().expect("a note").go_to(14, height);
+        choose_from_menu(&mut workspace, "Part", FileAction::Rename);
+        type_name(&mut workspace, "Book");
+        workspace.commit_rename();
+        let moved = root.path().join("Book/One.md");
+        assert_eq!(workspace.note_path(), Some(moved));
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(pane.editor.selection().main().head, 14);
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Book"))
+        );
+        assert!(
+            !workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Part"))
+        );
+    }
+
+    #[test]
+    fn a_note_moved_to_the_trash_leaves_the_tree_and_closes_if_open() {
+        let (root, mut workspace) = workspace(&["Start.md", "Doomed.md"]);
+        workspace.open(&root.path().join("Start.md"));
+        choose_from_menu(&mut workspace, "Doomed", FileAction::Trash);
+        assert!(!root.path().join("Doomed.md").exists());
+        assert!(
+            workspace
+                .vault
+                .find(&root.path().join("Doomed.md"))
+                .is_none()
+        );
+        assert!(workspace.note.is_some(), "another note stays open");
+        choose_from_menu(&mut workspace, "Start", FileAction::Trash);
+        assert!(workspace.note.is_none());
+        assert_eq!(workspace.sidebar.active, None);
+
+        // The vault itself, on no row, is neither renamed nor trashed.
+        workspace.act(FileAction::Trash, root.path());
+        workspace.act(FileAction::Rename, root.path());
+        assert!(root.path().is_dir());
+        assert!(workspace.sidebar.renaming.is_none());
     }
 
     #[test]

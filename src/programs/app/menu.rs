@@ -7,6 +7,8 @@
 
 use pinax::editor::Command;
 use pinax::editor::jumps::Landmark;
+
+use crate::files::FileAction;
 use winit::keyboard::{Key, ModifiersState};
 
 /// ⌘ on a Mac, Control elsewhere.
@@ -62,6 +64,8 @@ pub enum Deed {
         /// The key the item shows.
         key: Press,
     },
+    /// Does something to the open note's file.
+    File(FileAction),
     /// Saves and quits.
     Quit,
 }
@@ -97,6 +101,12 @@ pub enum Choice {
     OpenVault,
     /// Opens a note by name.
     QuickOpen,
+    /// Makes a new note beside the open one, and starts naming it.
+    NewNote,
+    /// Makes a new folder beside the open note, and starts naming it.
+    NewFolder,
+    /// Does something to the open note's file.
+    File(FileAction),
     /// Saves the note.
     Save,
     /// Undoes.
@@ -175,6 +185,9 @@ impl Choice {
             Self::Quit => Deed::Quit,
             Self::OpenVault => press("o", COMMAND | shift),
             Self::QuickOpen => press("p", COMMAND),
+            Self::NewNote => press("n", COMMAND),
+            Self::NewFolder => press("n", COMMAND | shift),
+            Self::File(action) => Deed::File(action),
             Self::Save => press("s", COMMAND),
             Self::Undo => press("z", COMMAND),
             Self::Redo => press("z", COMMAND | shift),
@@ -238,16 +251,27 @@ pub type Entry = Option<(&'static str, Choice)>;
 /// The menus, item by item: each menu's title and its entries, with the
 /// system's own items added where macOS expects them.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the menus are listed whole, in order"
+)]
 pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
     let jumps = |landmark, forward: bool| Choice::Jump(landmark, forward);
     vec![
         (
             "File",
             vec![
+                Some(("New Note", Choice::NewNote)),
+                Some(("New Folder", Choice::NewFolder)),
+                None,
                 Some(("Open Vault…", Choice::OpenVault)),
                 Some(("Quick Open…", Choice::QuickOpen)),
                 None,
                 Some(("Save", Choice::Save)),
+                None,
+                Some(("Rename Note…", Choice::File(FileAction::Rename))),
+                Some(("Move Note to Trash", Choice::File(FileAction::Trash))),
+                Some(("Show Note in Finder", Choice::File(FileAction::Reveal))),
             ],
         ),
         (
