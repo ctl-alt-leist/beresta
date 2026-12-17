@@ -1,0 +1,165 @@
+# The math fonts of the specimen book, `docs/+figures/math-fonts.pdf`, in the
+# order of its pages. Each names the CTAN package its math font comes from, the
+# file within it, and the text face it is drawn to go with, from the same or
+# another package; `text = []` sets the text in pinax's default. The family
+# names and licenses are read from the font files themselves, unless `license`
+# says what a font's own names leave out.
+#
+# `tools/fonts/specimens.py` fetches the packages, sets `sample.md` in each, and
+# writes the book; `docs/6. Presentation.md` lists the fonts with their pages.
+
+[[font]]
+name = "New Computer Modern Math, with Times New Roman"
+package = "newcomputermodern"
+math = "otf/NewCMMath-Regular.otf"
+text = []                                 # pinax's default text, Times New Roman
+note = "pinax's default"
+
+[[font]]
+name = "New Computer Modern Math"
+package = "newcomputermodern"
+math = "otf/NewCMMath-Regular.otf"
+text = ["newcomputermodern:otf/NewCM10-Regular.otf", "newcomputermodern:otf/NewCM10-Italic.otf"]
+note = "Knuth's Computer Modern, the look of LaTeX, in its own text"
+
+[[font]]
+name = "New Computer Modern Sans Math"
+package = "newcomputermodern"
+math = "otf/NewCMSansMath-Regular.otf"
+text = ["newcomputermodern:otf/NewCMSans10-Regular.otf", "newcomputermodern:otf/NewCMSans10-Oblique.otf"]
+note = "Computer Modern's sans serif"
+
+[[font]]
+name = "Latin Modern Math"
+package = "lm-math"
+math = "opentype/latinmodern-math.otf"
+text = ["lm:fonts/opentype/public/lm/lmroman10-regular.otf", "lm:fonts/opentype/public/lm/lmroman10-italic.otf"]
+note = "Computer Modern, an earlier digitization, lighter"
+
+[[font]]
+name = "STIX Two Math"
+package = "stix2-otf"
+math = "STIXTwoMath-Regular.otf"
+text = ["stix2-otf:STIXTwoText-Regular.otf", "stix2-otf:STIXTwoText-Italic.otf"]
+note = "Times-like, drawn for the journals' publishers"
+
+[[font]]
+name = "XITS Math"
+package = "xits"
+math = "XITSMath-Regular.otf"
+text = ["xits:XITS-Regular.otf", "xits:XITS-Italic.otf"]
+note = "the earlier STIX design, Times-like"
+
+[[font]]
+name = "TeX Gyre Termes Math"
+package = "tex-gyre-math"
+math = "opentype/texgyretermes-math.otf"
+text = ["tex-gyre:opentype/texgyretermes-regular.otf", "tex-gyre:opentype/texgyretermes-italic.otf"]
+note = "Times"
+
+[[font]]
+name = "TeX Gyre Pagella Math"
+package = "tex-gyre-math"
+math = "opentype/texgyrepagella-math.otf"
+text = ["tex-gyre:opentype/texgyrepagella-regular.otf", "tex-gyre:opentype/texgyrepagella-italic.otf"]
+note = "Palatino"
+
+[[font]]
+name = "TeX Gyre Bonum Math"
+package = "tex-gyre-math"
+math = "opentype/texgyrebonum-math.otf"
+text = ["tex-gyre:opentype/texgyrebonum-regular.otf", "tex-gyre:opentype/texgyrebonum-italic.otf"]
+note = "Bookman, heavy"
+
+[[font]]
+name = "TeX Gyre Schola Math"
+package = "tex-gyre-math"
+math = "opentype/texgyreschola-math.otf"
+text = ["tex-gyre:opentype/texgyreschola-regular.otf", "tex-gyre:opentype/texgyreschola-italic.otf"]
+note = "Century Schoolbook, wide and plain"
+
+[[font]]
+name = "TeX Gyre DejaVu Math"
+package = "tex-gyre-math"
+math = "opentype/texgyredejavu-math.otf"
+text = ["dejavu:truetype/DejaVuSerif.ttf", "dejavu:truetype/DejaVuSerif-Italic.ttf"]
+license = "Bitstream Vera License"
+note = "DejaVu, a screen face"
+
+[[font]]
+name = "Libertinus Math"
+package = "libertinus-fonts"
+math = "otf/LibertinusMath-Regular.otf"
+text = ["libertinus-fonts:otf/LibertinusSerif-Regular.otf", "libertinus-fonts:otf/LibertinusSerif-Italic.otf"]
+note = "Linux Libertine, a warm book face"
+
+[[font]]
+name = "Garamond Math"
+package = "garamond-math"
+math = "Garamond-Math.otf"
+text = ["ebgaramond:opentype/EBGaramond-Regular.otf", "ebgaramond:opentype/EBGaramond-Italic.otf"]
+note = "old-style Garamond"
+
+[[font]]
+name = "Erewhon Math"
+package = "erewhon-math"
+math = "Erewhon-Math.otf"
+text = ["erewhon:opentype/Erewhon-Regular.otf", "erewhon:opentype/Erewhon-Italic.otf"]
+note = "Utopia"
+
+[[font]]
+name = "XCharter Math"
+package = "xcharter-math"
+math = "XCharter-Math.otf"
+text = ["xcharter:opentype/XCharter-Roman.otf", "xcharter:opentype/XCharter-Italic.otf"]
+note = "Bitstream Charter, sturdy and open"
+
+[[font]]
+name = "KpMath"
+package = "kpfonts-otf"
+math = "fonts/KpMath-Regular.otf"
+text = ["kpfonts-otf:fonts/KpRoman-Regular.otf", "kpfonts-otf:fonts/KpRoman-Italic.otf"]
+note = "Kepler, after Palatino"
+
+[[font]]
+name = "Euler Math"
+package = "euler-math"
+math = "Euler-Math.otf"
+text = ["tex-gyre:opentype/texgyrepagella-regular.otf", "tex-gyre:opentype/texgyrepagella-italic.otf"]
+note = "Zapf's upright, handwritten letters, with Palatino as Knuth paired it"
+
+[[font]]
+name = "Concrete Math"
+package = "concmath-otf"
+math = "Concrete-Math.otf"
+text = ["cm-unicode:fonts/otf/cmunorm.otf", "cm-unicode:fonts/otf/cmunoti.otf"]
+note = "Knuth's Concrete Roman, with Euler's letters"
+
+[[font]]
+name = "Fira Math"
+package = "firamath"
+math = "FiraMath-Regular.otf"
+text = ["fira:opentype/FiraSans-Regular.otf", "fira:opentype/FiraSans-Italic.otf"]
+note = "Fira Sans, for slides"
+
+[[font]]
+name = "KpMath Sans"
+package = "kpfonts-otf"
+math = "fonts/KpMathSans-Regular.otf"
+text = ["kpfonts-otf:fonts/KpSans-Regular.otf", "kpfonts-otf:fonts/KpSans-Italic.otf"]
+note = "Kepler's sans serif"
+
+[[font]]
+name = "Lete Sans Math"
+package = "lete-sans-math"
+math = "LeteSansMath.otf"
+text = ["fira:opentype/FiraSans-Regular.otf", "fira:opentype/FiraSans-Italic.otf"]
+note = "a sans serif after Lato, here with Fira Sans"
+
+[[font]]
+name = "GFS Neohellenic Math"
+package = "gfsneohellenicmath"
+math = "GFSNeohellenicMath.otf"
+text = ["fira:opentype/FiraSans-Regular.otf", "fira:opentype/FiraSans-Italic.otf"]
+license = "SIL Open Font License"           # as its package's README says
+note = "a sans serif from the Greek Font Society, here with Fira Sans"
