@@ -321,6 +321,10 @@ pub struct Style {
     /// break, `[editor] final_empty_line`; by default the break is kept in
     /// the file and not shown.
     pub final_empty_line: bool,
+    /// Whether the editor sets a note in the column the page prints, `[editor]
+    /// printed_columns`; by default a page of several columns is edited as one
+    /// column the page's full text width, too narrow otherwise to write in.
+    pub printed_columns: bool,
     /// The colors the editor gives code, kind by kind.
     pub syntax: SyntaxColors,
 }
@@ -631,6 +635,7 @@ impl Reader<'_> {
             footnote_line_height: self.number("layout.footnotes.line_height", 1.4),
             source_scale: self.number("editor.source_scale", 0.85),
             final_empty_line: self.flag("editor.final_empty_line"),
+            printed_columns: self.flag("editor.printed_columns"),
             syntax: SyntaxColors {
                 keyword: self.color("editor.syntax.keyword"),
                 string: self.color("editor.syntax.string"),

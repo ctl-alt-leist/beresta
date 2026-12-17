@@ -184,6 +184,7 @@ zoom = 1.2                          # base zoom; Cmd+= and Cmd+- scale it
 text_width = ""                     # override the column width ("" means paper minus margins)
 collapse_blank_lines = true         # blank lines render at typography.paragraph_spacing
 page_background = "#ffffff"
+printed_columns = false             # edit a page of two columns in one column of the page's width; true for the printed column
 source_scale = 0.85                 # revealed source's size against the text it stands in for
 source_color = "#8a6d3b"            # TeX and other source revealed for editing
 source_background = "#fbfaf6"       # behind display math being edited

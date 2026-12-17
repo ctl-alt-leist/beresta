@@ -421,16 +421,22 @@ pub struct Setting<'a> {
     pub index: usize,
 }
 
-/// The width of the printed column in `style`: the page's text width, or
-/// one column's when the page has several, so lines break where they will
-/// on paper.
+/// The width the editor sets a note in: the page's text width, so lines
+/// break where they will on a page of one column. A page of several is
+/// edited as one column that wide, unless `[editor] printed_columns` asks
+/// for the column the page prints.
 #[must_use]
 pub fn measure(style: &Style) -> f32 {
     let page = &style.page;
     let [_, _, left, right] = page.margins;
     let body = page.size.0 - left - right;
+    let columns = if style.printed_columns {
+        page.columns
+    } else {
+        1
+    };
     #[allow(clippy::cast_precision_loss, reason = "a page has few columns")]
-    let count = page.columns.max(1) as f32;
+    let count = columns.max(1) as f32;
 
     (body - (count - 1.0) * page.column_gap) / count
 }
@@ -1707,6 +1713,17 @@ mod tests {
         // The bullet is one step, ending where its mark ends.
         assert!(x(&view, 1) > 0.0 && x(&view, 1) < x(&view, 2));
         assert!((x(&view, 2) - style.list_indent).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_page_of_two_columns_is_edited_as_one_wide_column_unless_the_printed_one_is_asked_for() {
+        let mut two = style();
+        two.page.columns = 2;
+        let one = style();
+        assert!((measure(&two) - measure(&one)).abs() < 1e-3);
+        two.printed_columns = true;
+        let printed = 0.5 * (measure(&one) - two.page.column_gap);
+        assert!((measure(&two) - printed).abs() < 1e-3);
     }
 
     #[test]
