@@ -117,6 +117,30 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Acti
     }
 }
 
+/// What the editor holds of a file's `text`: all of it when the empty line
+/// after the last line break is shown, and otherwise the text without that
+/// break.
+#[must_use]
+pub fn shown_text(text: &str, shows_final_line: bool) -> &str {
+    if shows_final_line {
+        text
+    } else {
+        text.strip_suffix('\n').unwrap_or(text)
+    }
+}
+
+/// What is written to the file for the editor's `text`: the line break
+/// the editor does not show put back, so a file that is not empty ends
+/// with one.
+#[must_use]
+pub fn file_text(text: &str, shows_final_line: bool) -> std::borrow::Cow<'_, str> {
+    if shows_final_line || text.is_empty() {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        std::borrow::Cow::Owned(format!("{text}\n"))
+    }
+}
+
 /// The name the editor's key table uses for a named key.
 fn named_key(key: NamedKey) -> Option<&'static str> {
     match key {
@@ -298,8 +322,9 @@ impl NotePane {
     ///
     /// When the note cannot be read.
     pub fn open(path: PathBuf) -> Result<Self, String> {
-        let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let file = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let (style, profile, among) = style_for(&path);
+        let text = shown_text(&file, style.final_empty_line).to_owned();
         // A file that is not a note is edited as plain text, among nothing.
         let language = (!is_note(&path)).then(|| Language::of(&path));
         let among = among.filter(|_| language.is_none());
@@ -624,7 +649,10 @@ impl NotePane {
     /// elsewhere is taken in only while this one has nothing unsaved, so
     /// the writer's typing is never lost; true when the text changed.
     pub fn take_in_disk(&mut self) -> bool {
-        let on_disk = std::fs::read_to_string(&self.path).ok();
+        let shows_final_line = self.style.final_empty_line;
+        let on_disk = std::fs::read_to_string(&self.path)
+            .ok()
+            .map(|file| shown_text(&file, shows_final_line).to_owned());
         let changed = on_disk.filter(|text| !self.is_dirty() && *text != self.saved);
         if let Some(text) = &changed {
             self.editor.set_text(text);
@@ -639,6 +667,16 @@ impl NotePane {
     /// changed.
     pub fn restyle(&mut self) {
         let (style, profile, among) = style_for(&self.path);
+        // A change to whether the last line break is shown takes the text
+        // through its file form, unsaved edits and all.
+        if style.final_empty_line != self.style.final_empty_line {
+            let was = self.style.final_empty_line;
+            let now = style.final_empty_line;
+            let text = file_text(self.editor.text(), was).into_owned();
+            let saved = file_text(&self.saved, was);
+            self.editor.set_text(shown_text(&text, now));
+            self.saved = shown_text(&saved, now).to_owned();
+        }
         self.style = style;
         self.profile = profile;
         self.among = among;
@@ -848,8 +886,8 @@ impl NotePane {
     /// A note that fails to save stays unsaved and is tried again at the
     /// next change or on closing.
     pub fn save(&mut self) {
-        let written =
-            pinax::history::store::write_atomically(&self.path, self.editor.text().as_bytes());
+        let file = file_text(self.editor.text(), self.style.final_empty_line);
+        let written = pinax::history::store::write_atomically(&self.path, file.as_bytes());
         if written.is_ok() {
             self.editor.text().clone_into(&mut self.saved);
         }
@@ -1732,8 +1770,8 @@ mod tests {
         pane.key(Action::Save, Instant::now());
         assert!(!pane.is_dirty() && !pane.title().ends_with('●'));
         let written = std::fs::read_to_string(root.path().join("Note.md")).expect("it reads");
-        assert_eq!(written, pane.editor.text());
-        assert_ne!(written, "one");
+        assert_eq!(written, format!("{}\n", pane.editor.text()));
+        assert_ne!(written, "one\n");
     }
 
     #[test]
@@ -1746,8 +1784,44 @@ mod tests {
         assert!(!pane.save_if_due(start + AUTOSAVE));
         assert!(pane.save_if_due(later + AUTOSAVE));
         let written = std::fs::read_to_string(root.path().join("Note.md")).expect("it reads");
-        assert_eq!(written, pane.editor.text());
+        assert_eq!(written, format!("{}\n", pane.editor.text()));
         assert_eq!(pane.save_due, None);
+    }
+
+    #[test]
+    fn the_last_line_break_is_kept_in_the_file_and_shown_only_when_asked() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(root.path().join(".pinax")).expect("made");
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, "# Title\n\nLast line.\n").expect("written");
+        let mut pane = NotePane::open(path.clone()).expect("it opens");
+        assert_eq!(pane.editor.text(), "# Title\n\nLast line.");
+        assert!(!pane.is_dirty());
+        pane.editor.set_has_cursor(true);
+        pane.key(Action::Type("!".to_owned()), Instant::now());
+        pane.save();
+        let written = std::fs::read_to_string(&path).expect("read");
+        assert_eq!(written, "!# Title\n\nLast line.\n");
+
+        // An edit made elsewhere is read the same way, and leaves the
+        // note unchanged in the writer's eyes.
+        std::fs::write(&path, "Changed.\n").expect("written");
+        assert!(pane.take_in_disk());
+        assert_eq!(pane.editor.text(), "Changed.");
+        assert!(!pane.is_dirty());
+
+        // The profile can show the line again, the text unchanged.
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[editor]\nfinal_empty_line = true\n",
+        )
+        .expect("written");
+        pane.restyle();
+        assert_eq!(pane.editor.text(), "Changed.\n");
+        assert!(!pane.is_dirty());
+        pane.save();
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "Changed.\n");
+        assert_eq!(file_text("", false), "", "an empty file stays empty");
     }
 
     #[test]

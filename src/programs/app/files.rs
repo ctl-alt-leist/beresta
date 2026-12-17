@@ -287,6 +287,10 @@ fn discard(path: &Path) -> Result<(), trash::Error> {
     trash::delete(path)
 }
 
+// Tests reach the Trash through `discard` below, never the crate itself.
+#[cfg(test)]
+use trash as _;
+
 /// Tests remove what they would trash, so as not to fill the Trash.
 #[cfg(test)]
 fn discard(path: &Path) -> std::io::Result<()> {

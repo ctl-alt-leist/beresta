@@ -323,6 +323,10 @@ pub struct Style {
     /// it stands in for: a monospaced face looks larger than the text at
     /// the same size.
     pub source_scale: f32,
+    /// Whether the editor shows the empty line after a file's last line
+    /// break, `[editor] final_empty_line`; by default the break is kept in
+    /// the file and not shown.
+    pub final_empty_line: bool,
     /// The colors the editor gives code, kind by kind.
     pub syntax: SyntaxColors,
 }
@@ -608,6 +612,7 @@ impl Reader<'_> {
             footnote_size: self.length("layout.footnotes.font_size", base, base),
             footnote_line_height: self.number("layout.footnotes.line_height", 1.4),
             source_scale: self.number("editor.source_scale", 0.85),
+            final_empty_line: self.flag("editor.final_empty_line"),
             syntax: SyntaxColors {
                 keyword: self.color("editor.syntax.keyword"),
                 string: self.color("editor.syntax.string"),
