@@ -328,6 +328,19 @@ impl App {
                         // A page just above or below stays drawn for a short scroll.
                         pdf.keep(&(visible.start.saturating_sub(1)..visible.end + 1));
                     }
+                } else if let (Some(reading), Some(pane)) = (&workspace.reading, &workspace.note) {
+                    let (x, y) = workspace.reading_origin();
+                    let zoom = workspace.zoom();
+                    let column = window
+                        * Affine::translate((f64::from(x), f64::from(y)))
+                        * Affine::scale(f64::from(zoom));
+                    // Only the notes that reach into the window are drawn.
+                    let from = (top - y) / zoom;
+                    let to = from + workspace.size.1 / zoom;
+                    for item in reading.items(from, to) {
+                        self.painter
+                            .draw_item(&mut self.scene, &item, &pane.book, column);
+                    }
                 } else if let Some(pane) = &workspace.note {
                     let marks = workspace.find_marks();
                     let (x, y) = workspace.column_origin();
@@ -488,6 +501,11 @@ impl App {
                     self.remembered.zoom_step = Some(workspace.zoom_step);
                     self.remember();
                     true
+                } else if letter == "r" && !modifiers.shift_key() {
+                    workspace.toggle_reading();
+                    true
+                } else if workspace.reading.is_some() {
+                    reading_key(workspace, &event.key, command)
                 } else if let Some(paged) = workspace.paged.as_mut() {
                     page_key(&mut paged.view, &event.key, modifiers)
                 } else {
@@ -795,6 +813,30 @@ fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
     }
 
     handled
+}
+
+/// What a key does in the reader, which nothing is typed into: Escape
+/// leaves it, and the arrows, the page keys, and the space scroll it. Every
+/// other key without ⌘ is taken and does nothing, so none reaches the note
+/// beneath.
+fn reading_key(workspace: &mut Workspace, key: &Key, command: bool) -> bool {
+    let height = workspace.visible_height();
+    let page = height - 2.0 * LINE;
+    if *key == Key::Named(NamedKey::Escape) {
+        workspace.toggle_reading();
+    } else if let Some(reading) = workspace.reading.as_mut() {
+        match key {
+            Key::Named(NamedKey::ArrowDown) => reading.scroll_by(LINE, height),
+            Key::Named(NamedKey::ArrowUp) => reading.scroll_by(-LINE, height),
+            Key::Named(NamedKey::PageDown | NamedKey::Space) => reading.scroll_by(page, height),
+            Key::Named(NamedKey::PageUp) => reading.scroll_by(-page, height),
+            Key::Named(NamedKey::Home) => reading.scroll = 0.0,
+            Key::Named(NamedKey::End) => reading.scroll_by(f64::MAX, height),
+            _ => {}
+        }
+    }
+
+    !command
 }
 
 impl ApplicationHandler<Wake> for App {

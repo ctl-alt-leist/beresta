@@ -12,6 +12,7 @@ mod note;
 mod outline;
 mod pdf;
 mod quick_open;
+mod reading;
 mod search;
 mod sidebar;
 mod state;
@@ -99,6 +100,8 @@ struct Request {
     is_paged: bool,
     /// Whether the outline is shown first, in place of the file tree.
     has_outline: bool,
+    /// Whether the project is read first, in place of the note.
+    is_reading: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -116,6 +119,8 @@ impl Request {
                 request.is_paged = true;
             } else if argument == "--outline" {
                 request.has_outline = true;
+            } else if argument == "--read" {
+                request.is_reading = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -212,6 +217,9 @@ fn main() -> ExitCode {
             if request.has_outline {
                 workspace.toggle_outline();
             }
+            if request.is_reading {
+                workspace.toggle_reading();
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -297,6 +305,7 @@ mod tests {
                 search: None,
                 is_paged: false,
                 has_outline: false,
+                is_reading: false,
                 hover: Some(("[@page".to_owned(), true)),
             }
         );

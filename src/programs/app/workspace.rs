@@ -16,6 +16,7 @@ use crate::note::{GUTTER, NotePane, Opened};
 use crate::outline::Outline;
 use crate::pdf::PdfPages;
 use crate::quick_open::{self, QuickOpen};
+use crate::reading::Reading;
 use crate::search::Hit;
 use crate::sidebar::Sidebar;
 use crate::sidebar::{HEADER, WIDTH};
@@ -236,6 +237,8 @@ pub struct Workspace {
     pub search: Option<SearchPanel>,
     /// The outline, while it is open in the sidebar.
     pub outline: Option<Outline>,
+    /// The reader, while the project is read in place of the note.
+    pub reading: Option<Reading>,
     /// What has the keyboard.
     pub focus: Focus,
     /// The note's pages, while they are shown in place of the note.
@@ -272,6 +275,7 @@ impl Workspace {
             find: None,
             search: None,
             outline: None,
+            reading: None,
             focus: Focus::Note,
             paged: None,
             citations: None,
@@ -438,12 +442,15 @@ impl Workspace {
     #[must_use]
     pub fn title(&self) -> String {
         let vault = self.vault.name();
-        let shown = self.note.as_ref().map(NotePane::title).or_else(|| {
-            self.shown_file().and_then(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-        });
+        let reading = self.reading.as_ref().map(|reading| reading.title.clone());
+        let shown = reading
+            .or_else(|| self.note.as_ref().map(NotePane::title))
+            .or_else(|| {
+                self.shown_file().and_then(|path| {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+            });
 
         shown.map_or(vault.clone(), |name| format!("{name} — {vault}"))
     }
@@ -598,6 +605,7 @@ impl Workspace {
 
     /// Shows the open note's pages in place of the note, or the note again.
     pub fn toggle_pages(&mut self) {
+        self.reading = None;
         if self.note.is_some() && self.paged.take().is_none() {
             self.show_pages();
         }
@@ -815,7 +823,11 @@ impl Workspace {
                 true
             }
             Target::Control(Control::View) => {
-                self.toggle_pages();
+                if self.reading.is_some() {
+                    self.toggle_reading();
+                } else {
+                    self.toggle_pages();
+                }
                 true
             }
             Target::Control(Control::Citations) => {
@@ -849,6 +861,10 @@ impl Workspace {
                 if let Some(path) = file {
                     self.open(&path);
                 }
+                true
+            }
+            Target::Note if self.reading.is_some() => {
+                self.press_reading(point, follows.is_some(), now);
                 true
             }
             Target::Note if in_margin => {
@@ -970,6 +986,122 @@ impl Workspace {
             })
     }
 
+    /// Shows the open note's project in the reader, starting where the
+    /// note's window starts, or the note again where the reader's window
+    /// starts.
+    pub fn toggle_reading(&mut self) {
+        if self.reading.is_some() {
+            self.leave_reading(None);
+        } else {
+            self.save();
+            self.paged = None;
+            let reading = self.note.as_mut().map(|pane| {
+                let mut reading = pane.reading();
+                let top = reading.top_of(&pane.path).unwrap_or(0.0);
+                reading.scroll = f64::from(top) + pane.scroll;
+                reading
+            });
+            self.reading = reading;
+        }
+    }
+
+    /// Reads the project again from its files into the reader, keeping its
+    /// place.
+    fn refresh_reading(&mut self) {
+        let scroll = self.reading.as_ref().map_or(0.0, |reading| reading.scroll);
+        let reopened = self.note_path().and_then(|path| NotePane::open(path).ok());
+        if let Some(mut pane) = reopened {
+            if self.citations.is_some() {
+                pane.set_citations(self.citations);
+            }
+            pane.notes = self.note_names();
+            if let Some(old) = &self.note {
+                pane.set_width(old.width);
+                pane.scroll = old.scroll;
+            }
+            let mut reading = pane.reading();
+            reading.scroll = scroll;
+            self.reading = Some(reading);
+            self.note = Some(pane);
+        }
+    }
+
+    /// A press at `point` of the reader at the time `now`: the second of a
+    /// double click, `is_double`, edits what was clicked.
+    fn press_reading(&mut self, point: (f32, f32), is_double: bool, now: Instant) {
+        if is_double {
+            self.clicks = None;
+            self.leave_reading(Some(point));
+        } else {
+            self.clicks = Some(Clicks {
+                time: now,
+                point,
+                count: 1,
+                offset: 0,
+            });
+        }
+    }
+
+    /// Leaves the reader for the note it shows at `point` of the window,
+    /// with the cursor there, or with no point for the note at the top of
+    /// the reader's window, scrolled as the reader was.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a document scrolls some hundred thousand points"
+    )]
+    fn leave_reading(&mut self, point: Option<(f32, f32)>) {
+        let height = self.visible_height();
+        let at = point.map(|point| self.in_reading(point));
+        if let Some(reading) = self.reading.take() {
+            let pressed = at.and_then(|at| reading.point_at(at));
+            let top = reading
+                .note_at(reading.scroll as f32)
+                .map(|note| (note.path.clone(), reading.scroll - f64::from(note.top)));
+            let path = pressed
+                .as_ref()
+                .map(|(path, _)| path.clone())
+                .or_else(|| top.as_ref().map(|(path, _)| path.clone()));
+            if let Some(path) = path
+                && self.note_path().as_deref() != Some(path.as_path())
+            {
+                self.open_note(&path);
+            }
+            if let Some(pane) = self.note.as_mut() {
+                match (pressed, top) {
+                    (Some((_, offset)), _) => pane.go_to(offset, height),
+                    (None, Some((_, scroll))) => pane.scroll_to(scroll, height),
+                    (None, None) => {}
+                }
+            }
+        }
+    }
+
+    /// The point `(x, y)` of the window in the reader's column.
+    #[must_use]
+    pub fn in_reading(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (left, top) = self.reading_origin();
+        let zoom = self.zoom();
+
+        ((x - left) / zoom, (y - top) / zoom)
+    }
+
+    /// Where the reader's column begins in the window, as scrolled: the
+    /// note's column, so a line breaks in the reader where it breaks in the
+    /// editor.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a document scrolls some hundred thousand points"
+    )]
+    pub fn reading_origin(&self) -> (f32, f32) {
+        let (left, _) = self.column_origin();
+        let (_, top, _, _) = self.desk();
+        let margin = self.note.as_ref().map_or(0.0, NotePane::top);
+        let scroll = self.reading.as_ref().map_or(0.0, |reading| reading.scroll);
+
+        (left, top + (margin - scroll as f32) * self.zoom())
+    }
+
     /// Shows the outline in the sidebar, the sidebar shown with it, or the
     /// file tree again.
     pub fn toggle_outline(&mut self) {
@@ -1074,7 +1206,8 @@ impl Workspace {
     /// Shows what a mark at `point` of the note shows, with `raw` its
     /// bibliography entries as written; true when what is drawn changed.
     fn show_aside(&mut self, point: (f32, f32), raw: bool) -> bool {
-        let on_note = self.region_at(point) == Region::Desk && self.paged.is_none();
+        let on_note =
+            self.region_at(point) == Region::Desk && self.paged.is_none() && self.reading.is_none();
         let column = self.in_column(point);
         let height = self.visible_height();
 
@@ -1108,6 +1241,11 @@ impl Workspace {
                     (Some(panel), _) => panel.scroll_by(amount, self.size.1),
                     (None, Some(panel)) => panel.scroll_by(amount, count, self.size.1),
                     (None, None) => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
+                }
+            }
+            Region::Desk | Region::Title if self.reading.is_some() => {
+                if let Some(reading) = self.reading.as_mut() {
+                    reading.scroll_by(f64::from(amount / zoom), height);
                 }
             }
             Region::Desk | Region::Title => match (self.paged.as_mut(), self.note.as_mut()) {
@@ -1192,7 +1330,15 @@ impl Workspace {
             }
         }
 
-        tree_changed || note_changed || pages_changed || file_changed.is_some()
+        // The reader reads every note of the project again when any note
+        // or the profile changes, keeping its place.
+        let reading_changed = self.reading.is_some()
+            && (profile_changed || paths.iter().any(|path| crate::note::is_note(path)));
+        if reading_changed {
+            self.refresh_reading();
+        }
+
+        tree_changed || note_changed || pages_changed || file_changed.is_some() || reading_changed
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -1288,10 +1434,9 @@ impl Workspace {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
         });
-        let name = self
-            .note
-            .as_ref()
-            .map(NotePane::name)
+        let reading = self.reading.as_ref().map(|reading| reading.title.clone());
+        let name = reading
+            .or_else(|| self.note.as_ref().map(NotePane::name))
             .or(pdf_name)
             .unwrap_or_default();
         // The name is kept clear of the button on either side.
@@ -1341,7 +1486,9 @@ impl Workspace {
             x -= 16.0;
         }
         let switch = self.note.as_ref().map(|_| {
-            if self.paged.is_some() {
+            if self.reading.is_some() {
+                "view: read"
+            } else if self.paged.is_some() {
                 "view: pages"
             } else {
                 "view: scroll"
@@ -1741,6 +1888,97 @@ mod tests {
         std::fs::write(root.path().join("bad.png"), "no image").expect("written");
         workspace.open(&root.path().join("bad.png"));
         assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
+    }
+
+    #[test]
+    fn the_reader_shows_the_project_from_the_note_and_returns_where_it_was_read() {
+        let root = crate::vault::tests::vault_of(&[".pinax/"]);
+        std::fs::write(
+            root.path().join("+document.toml"),
+            "[document]\ntitle = \"The Book\"\n",
+        )
+        .expect("written");
+        let paragraph = "A paragraph long enough to read. ".repeat(8);
+        let notes = ["1. One.md", "2. Two.md", "3. Three.md"];
+        for (n, name) in notes.iter().enumerate() {
+            let body = [paragraph.as_str(); 12].join("\n\n");
+            let text = format!("# Part {n}\n\n{body}\n");
+            std::fs::write(root.path().join(name), text).expect("written");
+        }
+        let mut workspace = Workspace::new(root.path(), (1200.0, 800.0));
+        workspace.open(&root.path().join("2. Two.md"));
+        workspace.toggle_reading();
+        let reading = workspace.reading.as_ref().expect("reading");
+        assert_eq!(reading.title, "The Book");
+        let paths: Vec<_> = reading.notes.iter().map(|note| note.path.clone()).collect();
+        assert_eq!(paths, notes.map(|name| root.path().join(name)));
+        assert_eq!(
+            reading.scroll,
+            f64::from(reading.notes[1].top),
+            "it opens at the note being edited"
+        );
+
+        // Leaving goes to the note at the top of the reader's window, as
+        // scrolled.
+        workspace.reading.as_mut().expect("reading").scroll =
+            f64::from(workspace.reading.as_ref().expect("reading").notes[2].top) + 10.0;
+        workspace.toggle_reading();
+        assert!(workspace.reading.is_none());
+        assert_eq!(workspace.note_path(), Some(root.path().join("3. Three.md")));
+        let pane = workspace.note.as_ref().expect("a note");
+        assert!((pane.scroll - 10.0).abs() < 0.01, "{}", pane.scroll);
+
+        // A note changed on disk is read again, the reader keeping its place.
+        workspace.toggle_reading();
+        let before = workspace.reading.as_ref().expect("reading");
+        let (scroll, height) = (before.scroll, before.notes[0].view.height);
+        let one = root.path().join("1. One.md");
+        std::fs::write(&one, "# Short\n\nOnly this.\n").expect("written");
+        assert!(workspace.take_in(std::slice::from_ref(&one)));
+        let after = workspace.reading.as_ref().expect("still reading");
+        assert!(after.notes[0].view.height < 0.5 * height);
+        assert!((after.scroll - scroll).abs() < 0.01);
+        std::fs::write(
+            &one,
+            format!("# Part 0\n\n{}\n", [paragraph.as_str(); 12].join("\n\n")),
+        )
+        .expect("written");
+        workspace.take_in(std::slice::from_ref(&one));
+
+        // A double click edits where it was made.
+        workspace.reading.as_mut().expect("reading").scroll = 0.0;
+        let (left, top) = workspace.reading_origin();
+        let zoom = workspace.zoom();
+        let reading = workspace.reading.as_ref().expect("reading");
+        let first = &reading.notes[0];
+        let line = first
+            .view
+            .lines
+            .iter()
+            .filter(|line| !line.is_block)
+            .nth(3)
+            .expect("a line in the first paragraph");
+        let y = first.top + line.top + 0.5 * line.height;
+        let point = (left + 5.0 * zoom, top + y * zoom);
+        let now = Instant::now();
+        workspace.press_at(point, false, now);
+        assert!(workspace.reading.is_some(), "one click only reads on");
+        workspace.press_at(point, false, now + Duration::from_millis(100));
+        assert!(workspace.reading.is_none());
+        assert_eq!(workspace.note_path(), Some(root.path().join("1. One.md")));
+        let head = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main()
+            .head;
+        let paragraph_start = "# Part 0\n\n".len();
+        assert!(
+            head > paragraph_start && head < paragraph_start + paragraph.len(),
+            "{head}"
+        );
     }
 
     #[test]

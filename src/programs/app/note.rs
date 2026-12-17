@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::find::MARK;
 use std::time::{Duration, Instant};
 
+use crate::reading::Reading;
 use pinax::document::format::wrap::DEFAULT_LINE_LENGTH;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
@@ -920,6 +921,57 @@ impl NotePane {
             .and_then(|offset| {
                 follow::destination_at(self.editor.text(), self.editor.tree(), offset)
             })
+    }
+
+    /// The note's project as one document for the reader, each note laid
+    /// out as the editor lays it out with no cursor in it, at the width the
+    /// note is laid out at; the note alone outside a project.
+    pub fn reading(&mut self) -> Reading {
+        let width = self.width;
+        let views = if let Some(among) = &self.among {
+            among
+                .document
+                .notes
+                .iter()
+                .enumerate()
+                .map(|(n, entry)| {
+                    let setting = Setting {
+                        project: &among.project,
+                        document: &among.document,
+                        index: n,
+                    };
+                    let view = Editor::new(&entry.source).lay_out_in(
+                        &self.style,
+                        &mut self.book,
+                        Some(&setting),
+                        width,
+                    );
+                    (among.project.root.join(&entry.place.relative), view)
+                })
+                .collect()
+        } else {
+            let view = Editor::new(self.editor.text()).lay_out_in(
+                &self.style,
+                &mut self.book,
+                None,
+                width,
+            );
+            vec![(self.path.clone(), view)]
+        };
+        let title = self
+            .among
+            .as_ref()
+            .and_then(|among| among.project.document.title.clone())
+            .unwrap_or_else(|| self.name());
+
+        Reading::new(title, views, self.style.text.size)
+    }
+
+    /// Scrolls to `scroll`, kept within the column in a window `height` of
+    /// its points tall.
+    pub fn scroll_to(&mut self, scroll: f64, height: f64) {
+        let most = (self.column_height(height) - height).max(0.0);
+        self.scroll = scroll.clamp(0.0, most);
     }
 
     /// Puts the cursor at `offset` and scrolls it into a window `height` of

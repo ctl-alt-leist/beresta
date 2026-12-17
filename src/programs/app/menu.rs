@@ -149,6 +149,8 @@ pub enum Choice {
     Pages,
     /// Shows the outline in the sidebar, or the files again.
     Outline,
+    /// Reads the project as one document, or edits the note again.
+    Read,
     /// Switches the citations between keys and numbers.
     Citations,
     /// Zooms in.
@@ -200,6 +202,7 @@ impl Choice {
             Self::Sidebar => press("\\", COMMAND),
             Self::Pages => press("p", COMMAND | shift),
             Self::Outline => press("h", COMMAND | shift),
+            Self::Read => press("r", COMMAND),
             Self::Citations => Deed::ToggleCitations,
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
@@ -295,6 +298,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Some(("Show Sidebar", Choice::Sidebar)),
                 Some(("Show Outline", Choice::Outline)),
                 Some(("Show Pages", Choice::Pages)),
+                Some(("Read the Document", Choice::Read)),
                 Some(("Citations as Numbers", Choice::Citations)),
                 None,
                 Some(("Zoom In", Choice::ZoomIn)),
