@@ -9,6 +9,8 @@
 //! *stops*: the places a cursor can stand on it, each an x and a source
 //! position, which every query reads.
 
+use std::collections::BTreeMap;
+
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
 use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
 use crate::document::layout::fonts::FontBook;
@@ -174,6 +176,7 @@ impl NoteView {
             lines: Vec::new(),
             in_quote: false,
             setting: None,
+            footnotes: BTreeMap::new(),
         };
         let look = builder.source_look(style.code.block_size);
         let syntax = &style.syntax;
@@ -441,6 +444,8 @@ struct Builder<'a> {
     lines: Vec<ViewLine>,
     in_quote: bool,
     setting: Option<&'a Setting<'a>>,
+    /// The number each footnote prints with, by its label.
+    footnotes: BTreeMap<String, usize>,
 }
 
 impl Builder<'_> {
@@ -541,6 +546,25 @@ impl Builder<'_> {
         })
     }
 
+    /// The number a footnote's mark or definition prints, raised and small
+    /// beside text in `look`, as the pages print it; a label no reference
+    /// cites prints as itself.
+    fn footnote_mark(&self, node: &SyntaxNode, look: &TextLook) -> (String, TextLook) {
+        let label = footnote_label(text::slice(self.text, node.span.start, node.span.end));
+        let number = self
+            .footnotes
+            .get(label)
+            .map_or_else(|| label.to_owned(), ToString::to_string);
+        let mark = TextLook {
+            size: 0.7 * look.size,
+            rise: 0.35 * look.size,
+            color: self.style.text.accent,
+            ..look.clone()
+        };
+
+        (number, mark)
+    }
+
     /// The pieces of an inline container: the source between its children,
     /// and each child as what it is.
     fn inline(&mut self, node: &SyntaxNode, look: &TextLook, out: &mut Pieces) {
@@ -594,7 +618,8 @@ impl Builder<'_> {
                     self.style,
                     self.fonts,
                     tex,
-                    self.style.math.inline_size,
+                    // Math sits with the text around it, smaller in a footnote.
+                    self.style.math.inline_size * look.size / self.style.text.size,
                     false,
                 );
                 out.list.push(Piece::Math(set, look.clone()));
@@ -610,6 +635,12 @@ impl Builder<'_> {
                 };
                 let text = self.citation(span).unwrap_or_default();
                 out.text(&text, &accent, Origin::Atom(span));
+            }
+            SyntaxKind::FootnoteReference
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered) =>
+            {
+                let mark = self.footnote_mark(node, look);
+                out.text(&mark.0, &mark.1, Origin::Atom(span));
             }
             SyntaxKind::Strikethrough | SyntaxKind::Escape => self.inline(node, look, out),
             SyntaxKind::HardBreak => out.list.push(Piece::Break),
@@ -1044,8 +1075,52 @@ impl Builder<'_> {
                 });
                 self.y += height;
             }
+            SyntaxKind::FootnoteDefinition
+                if self.preview.look_at(node.kind, span.start) == Some(Look::Rendered) =>
+            {
+                self.footnote(node, left, width);
+            }
             _ => self.source_lines(span, left, width, node.kind == SyntaxKind::Directive),
         }
+    }
+
+    /// A footnote's definition as the foot of a page prints it: its number
+    /// raised, standing for its label, and its text at the footnotes'
+    /// size, the text edited in place.
+    fn footnote(&mut self, node: &SyntaxNode, left: f32, width: f32) {
+        let look = TextLook {
+            size: self.style.footnote_size,
+            ..self.body_look()
+        };
+        let mut pieces = Pieces::default();
+        let label = node.child(SyntaxKind::ReferenceMark);
+        let mut position = node.span.start;
+        let body = label.map_or(position, |label| label.span.end);
+        if let Some(label) = label {
+            let (number, mark) = self.footnote_mark(label, &look);
+            pieces.text(&number, &mark, Origin::Atom(label.span));
+            pieces.space();
+            position = label.span.end;
+        }
+        for child in node
+            .children
+            .iter()
+            .filter(|child| child.span.start >= body)
+        {
+            self.source_text(position, child.span.start, &look, &mut pieces);
+            self.inline_node(child, &look, &mut pieces);
+            position = child.span.end.max(position);
+        }
+        self.source_text(position, node.span.end, &look, &mut pieces);
+        let line_height = self.style.footnote_line_height;
+        self.set(
+            &pieces,
+            left,
+            width,
+            self.style.text.align,
+            line_height,
+            Vec::new(),
+        );
     }
 
     /// A display equation, set centered and numbered by nothing yet; the
@@ -1185,6 +1260,40 @@ impl Builder<'_> {
     }
 }
 
+/// A footnote's label from its mark, `[^label]` or `[^label]:`.
+fn footnote_label(mark: &str) -> &str {
+    mark.trim()
+        .trim_end_matches(':')
+        .trim_start_matches("[^")
+        .trim_end_matches(']')
+}
+
+/// The number each footnote prints with: those cited before the note, as
+/// `setting` gives them, and then the note's own in the order it first
+/// cites them.
+fn footnote_numbers(
+    text: &str,
+    tree: &SyntaxNode,
+    setting: Option<&Setting>,
+) -> BTreeMap<String, usize> {
+    fn cite(text: &str, node: &SyntaxNode, numbers: &mut BTreeMap<String, usize>) {
+        if node.kind == SyntaxKind::FootnoteReference {
+            let label = footnote_label(text::slice(text, node.span.start, node.span.end));
+            let next = numbers.len() + 1;
+            numbers.entry(label.to_owned()).or_insert(next);
+        }
+        for child in &node.children {
+            cite(text, child, numbers);
+        }
+    }
+    let mut numbers = setting.map_or_else(BTreeMap::new, |setting| {
+        setting.document.footnote_numbers_before(setting.index)
+    });
+    cite(text, tree, &mut numbers);
+
+    numbers
+}
+
 impl Editor {
     /// The note laid out in `style` for editing, with fonts from `book`.
     pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
@@ -1218,6 +1327,7 @@ impl Editor {
             lines: Vec::new(),
             in_quote: false,
             setting: None,
+            footnotes: BTreeMap::new(),
         };
         builder.plain_lines(language);
 
@@ -1257,6 +1367,7 @@ impl Editor {
             lines: Vec::new(),
             in_quote: false,
             setting,
+            footnotes: footnote_numbers(self.text(), self.tree(), setting),
         };
         builder.note(self.tree());
 
@@ -1605,7 +1716,12 @@ mod tests {
         let setting = Setting {
             project: &project,
             document: &document,
-            index: 0,
+            // The note is the one whose source is its text.
+            index: document
+                .notes
+                .iter()
+                .position(|note| note.source == text)
+                .unwrap_or(0),
         };
         let mut editor = Editor::new(text);
         if let Some(cursor) = cursor {
@@ -1716,5 +1832,56 @@ mod tests {
         let view = view("", 0);
         assert_eq!(view.lines.len(), 1);
         assert!(view.caret(0).is_some());
+    }
+
+    #[test]
+    fn a_footnote_prints_its_number_counted_through_the_document_until_the_cursor_enters_it() {
+        let earlier = "An aside[^x], another[^y].\n\n[^x]: X.\n\n[^y]: Y.\n";
+        let text = "A claim[^a], an earlier one[^y], a third[^b].\n\n[^a]: First, with $x$.\n";
+        let files = [("1. Earlier.md", earlier)];
+        let drawn = view_among_with(text, None, &files);
+        let shown = texts(&drawn);
+        assert!(shown.contains("claim3"), "{shown}");
+        assert!(shown.contains("one2"), "{shown}");
+        assert!(shown.contains("third4"), "{shown}");
+        assert!(shown.contains("3First"), "{shown}");
+        assert!(!shown.contains("[^"), "{shown}");
+        let runs = |view: &NoteView| -> Vec<(f32, f32, String)> {
+            view.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { origin, run } => Some((origin.1, run.size, run.text.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let foot = runs(&drawn)
+            .iter()
+            .find(|(_, _, text)| text.contains("First"))
+            .map(|(y, _, _)| *y)
+            .expect("the footnote's text");
+        let largest = runs(&drawn)
+            .iter()
+            .filter(|(y, _, _)| (y - foot).abs() < 1.0)
+            .map(|(_, size, _)| *size)
+            .fold(0.0, f32::max);
+        assert!(
+            largest < style().text.size,
+            "the footnote's math is set small too"
+        );
+        let mark = text.find("[^a]").expect("the mark");
+        let stops = offsets(&drawn);
+        assert!(stops.contains(&mark) && stops.contains(&(mark + 4)));
+        assert!(!stops.contains(&(mark + 2)), "the mark is one step");
+        let editing = view_among_with(text, Some(mark + 2), &files);
+        assert!(texts(&editing).contains("[^a]"));
+        let definition = text.find("[^a]:").expect("the definition");
+        let defining = view_among_with(text, Some(definition + 2), &files);
+        assert!(texts(&defining).contains("[^a]:"), "{}", texts(&defining));
+        let inside = view_among_with(text, Some(definition + 8), &files);
+        assert!(
+            texts(&inside).contains("3First"),
+            "the text is edited beside its number"
+        );
     }
 }

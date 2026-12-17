@@ -235,6 +235,23 @@ impl Document {
         Some(keys).filter(|keys| !keys.is_empty())
     }
 
+    /// The number each footnote cited in the notes before place `index`
+    /// prints with, counted in the order footnotes are first cited, as the
+    /// pages number them; a note's own footnotes continue the count.
+    #[must_use]
+    pub fn footnote_numbers_before(&self, index: usize) -> BTreeMap<String, usize> {
+        let mut numbers = BTreeMap::new();
+        for document_note in self.notes.iter().take(index) {
+            for block in document_note.note.each_block() {
+                for inline in block_inlines(block) {
+                    collect_footnotes(inline, &mut numbers);
+                }
+            }
+        }
+
+        numbers
+    }
+
     /// What a reference into the document prints, if anything has its name.
     /// A key with a file extension also finds the figure named without it,
     /// so `[@fig:ray-fiber.png]` finds `[@fig:ray-fiber]`.
@@ -380,6 +397,26 @@ fn collect_cited(inline: &Inline, keys: &mut Vec<(Span, String)>) {
         | InlineKind::WikiLink { content, .. } => {
             for child in content {
                 collect_cited(child, keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Numbers the footnotes `inline` cites that have no number yet.
+fn collect_footnotes(inline: &Inline, numbers: &mut BTreeMap<String, usize>) {
+    match &inline.kind {
+        InlineKind::FootnoteReference(label) => {
+            let next = numbers.len() + 1;
+            numbers.entry(label.clone()).or_insert(next);
+        }
+        InlineKind::Emphasis(content)
+        | InlineKind::Strong(content)
+        | InlineKind::Strike(content)
+        | InlineKind::Link { content, .. }
+        | InlineKind::WikiLink { content, .. } => {
+            for child in content {
+                collect_footnotes(child, numbers);
             }
         }
         _ => {}
