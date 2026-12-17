@@ -177,6 +177,7 @@ impl NoteView {
             in_quote: false,
             setting: None,
             footnotes: BTreeMap::new(),
+            first_indent: 0.0,
         };
         let look = builder.source_look(style.code.block_size);
         let syntax = &style.syntax;
@@ -455,6 +456,9 @@ struct Builder<'a> {
     setting: Option<&'a Setting<'a>>,
     /// The number each footnote prints with, by its label.
     footnotes: BTreeMap<String, usize>,
+    /// How far the next line set is indented, the first line of a paragraph
+    /// that follows a paragraph, as the page indents it.
+    first_indent: f32,
 }
 
 impl Builder<'_> {
@@ -728,7 +732,8 @@ impl Builder<'_> {
         line_height: f32,
         extra: Vec<Stop>,
     ) {
-        let lines = self.setter.set(&pieces.list, width, 0.0, align);
+        let indent = std::mem::take(&mut self.first_indent);
+        let lines = self.setter.set(&pieces.list, width, indent, align);
         let mut reached = Reached::default();
         let mut extra = Some(extra);
         for line in lines {
@@ -1308,9 +1313,10 @@ impl Builder<'_> {
             })
             .collect();
         let width = self.width;
+        let mut indents = false;
         for line in blank_lines {
             while let Some(block) = blocks.next_if(|block| block.span.start < line.from) {
-                self.block(block, 0.0, width);
+                indents = self.top_block(block, width, indents);
             }
             let collapsed = self.preview.collapsed.contains(&line.from);
             let height = if collapsed {
@@ -1323,8 +1329,28 @@ impl Builder<'_> {
         // An empty note is one blank line, so it too has a line for the
         // cursor.
         for block in blocks {
-            self.block(block, 0.0, width);
+            indents = self.top_block(block, width, indents);
         }
+    }
+
+    /// Sets one of the note's blocks, a paragraph indented when `indents`,
+    /// and says whether the block after it is: after a paragraph, and after a
+    /// heading when the profile indents there too, as the page does.
+    fn top_block(&mut self, block: &SyntaxNode, width: f32, indents: bool) -> bool {
+        let is_paragraph = block.kind == SyntaxKind::Paragraph && self.lone_image(block).is_none();
+        if is_paragraph && indents {
+            self.first_indent = self.style.text.paragraph_indent;
+        }
+        self.block(block, 0.0, width);
+        self.first_indent = 0.0;
+        let next = match block.kind {
+            SyntaxKind::AtxHeading(_) | SyntaxKind::SetextHeading(_) => {
+                self.style.text.indent_after_heading
+            }
+            _ => is_paragraph,
+        };
+
+        next
     }
 }
 
@@ -1396,6 +1422,7 @@ impl Editor {
             in_quote: false,
             setting: None,
             footnotes: BTreeMap::new(),
+            first_indent: 0.0,
         };
         builder.plain_lines(language);
 
@@ -1436,6 +1463,7 @@ impl Editor {
             in_quote: false,
             setting,
             footnotes: footnote_numbers(self.text(), self.tree(), setting),
+            first_indent: 0.0,
         };
         builder.note(self.tree());
 
@@ -1724,6 +1752,29 @@ mod tests {
         two.printed_columns = true;
         let printed = 0.5 * (measure(&one) - two.page.column_gap);
         assert!((measure(&two) - printed).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_paragraph_after_a_paragraph_is_indented_as_the_page_indents_it() {
+        let mut indented = style();
+        indented.text.paragraph_indent = 20.0;
+        let text = "# Title\n\nFirst one.\n\nSecond one.\n\n- an item\n\nThird one.\n";
+        let view = editor_at(text, 0).lay_out(&indented, &mut FontBook::new());
+        let at = |word: &str| x(&view, text.find(word).expect("the word"));
+        assert!(at("First").abs() < 1e-3, "not after a heading");
+        assert!((at("Second") - 20.0).abs() < 1e-3, "after a paragraph");
+        assert!(at("Third").abs() < 1e-3, "not after a list");
+        indented.text.indent_after_heading = true;
+        let view = editor_at(text, 0).lay_out(&indented, &mut FontBook::new());
+        let first = text.find("First").expect("the word");
+        assert!(
+            (x(&view, first) - 20.0).abs() < 1e-3,
+            "after a heading when asked"
+        );
+        let mut flush = style();
+        flush.text.paragraph_indent = 0.0;
+        let plain = editor_at(text, 0).lay_out(&flush, &mut FontBook::new());
+        assert!(x(&plain, text.find("Second").expect("the word")).abs() < 1e-3);
     }
 
     #[test]
