@@ -118,6 +118,14 @@ pub struct Paged {
     pub view: PageView,
 }
 
+/// The room left either side of the page when the window is fitted to it,
+/// in window points.
+const PAGE_CUSHION: f32 = 36.0;
+
+/// The width of a US Letter page, in points: the page a window is fitted
+/// to when nothing is open.
+const LETTER_WIDTH: f32 = 612.0;
+
 /// A button of the chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -372,6 +380,20 @@ impl Workspace {
             (self.size.0 - left).max(0.0),
             (self.size.1 - TITLE - STATUS).max(0.0),
         )
+    }
+
+    /// The window's width that fits the page shown, at the zoom, with a
+    /// little room either side, and the sidebar beside it when
+    /// `with_files`; the sidebar is shown or hidden to match.
+    pub fn fitting_width(&mut self, with_files: bool) -> f32 {
+        self.sidebar.is_hidden = !with_files;
+        let page_width = match (&self.paged, &self.note) {
+            (Some(paged), _) => paged.page_size.0,
+            (None, Some(pane)) => pane.style.page.size.0,
+            (None, None) => LETTER_WIDTH,
+        };
+
+        self.sidebar.width() + self.zoom() * page_width + 2.0 * PAGE_CUSHION
     }
 
     /// The zoom: how many window points a point of the note takes.
@@ -890,7 +912,7 @@ impl Workspace {
     }
 
     /// Gives the pages the desk's size.
-    fn fit_pages(&mut self) {
+    pub fn fit_pages(&mut self) {
         let (_, _, width, height) = self.desk();
         if let Some(paged) = self.paged.as_mut() {
             paged.view.resize((f64::from(width), f64::from(height)));
@@ -1303,6 +1325,25 @@ mod tests {
             "a note after a PDF opens as a note"
         );
         assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
+    }
+
+    #[test]
+    fn a_window_fitted_to_the_document_is_the_page_and_a_little_more() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        workspace.open(&root.path().join("One.md"));
+        let page = workspace.note.as_ref().expect("a note").style.page.size.0;
+        let alone = workspace.fitting_width(false);
+        assert!(workspace.sidebar.is_hidden);
+        assert!(
+            (alone - page - 2.0 * PAGE_CUSHION).abs() < 0.01,
+            "{alone} {page}"
+        );
+        let with_files = workspace.fitting_width(true);
+        assert!(!workspace.sidebar.is_hidden);
+        assert!((with_files - alone - WIDTH).abs() < 0.01);
+        workspace.zoom_to(workspace.zoom_step + 1);
+        let zoomed = workspace.fitting_width(false);
+        assert!((zoomed - workspace.zoom() * page - 2.0 * PAGE_CUSHION).abs() < 0.01);
     }
 
     #[test]

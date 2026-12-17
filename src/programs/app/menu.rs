@@ -55,8 +55,37 @@ pub enum Deed {
     Run(Command),
     /// Switches the citations between keys and numbers.
     ToggleCitations,
+    /// Sizes the window, the menu showing `key` and answering it itself.
+    Fit {
+        /// The size.
+        fit: Fit,
+        /// The key the item shows.
+        key: Press,
+    },
     /// Saves and quits.
     Quit,
+}
+
+impl Deed {
+    /// The key its item shows, if any.
+    #[must_use]
+    pub fn shown_key(&self) -> Option<&Press> {
+        match self {
+            Self::Press(press) | Self::Fit { key: press, .. } => Some(press),
+            _ => None,
+        }
+    }
+}
+
+/// A size the window can be set to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// Just wider than the page, the sidebar hidden.
+    Document,
+    /// Just wider than the page, with the sidebar beside it.
+    DocumentAndFiles,
+    /// The whole of the screen that windows may take, short of full screen.
+    Screen,
 }
 
 /// A menu item.
@@ -126,6 +155,8 @@ pub enum Choice {
     ZoomOut,
     /// Zooms to the usual size.
     ActualSize,
+    /// Sizes the window.
+    Size(Fit),
     /// Jumps to the next landmark of a kind, or the one before.
     Jump(Landmark, bool),
 }
@@ -170,6 +201,17 @@ impl Choice {
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
             Self::ActualSize => press("0", COMMAND),
+            Self::Size(fit) => {
+                let digit = match fit {
+                    Fit::Document => "1",
+                    Fit::DocumentAndFiles => "2",
+                    Fit::Screen => "3",
+                };
+                Deed::Fit {
+                    fit,
+                    key: Press::of(digit, COMMAND | ModifiersState::ALT),
+                }
+            }
             Self::Jump(landmark, forward) => {
                 let key = match landmark {
                     Landmark::Word => "w".to_owned(),
@@ -254,6 +296,13 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Some(("Zoom In", Choice::ZoomIn)),
                 Some(("Zoom Out", Choice::ZoomOut)),
                 Some(("Actual Size", Choice::ActualSize)),
+                None,
+                Some(("Fit the Document", Choice::Size(Fit::Document))),
+                Some((
+                    "Fit the Document and Files",
+                    Choice::Size(Fit::DocumentAndFiles),
+                )),
+                Some(("Fill the Screen", Choice::Size(Fit::Screen))),
             ],
         ),
         (
@@ -403,14 +452,11 @@ mod bar {
 
     /// The key an item shows: the one whose press it replays.
     fn accelerator(deed: &Deed) -> Option<Accelerator> {
-        match deed {
-            Deed::Press(press) => match &press.key {
-                Key::Character(key) => super::code(key)
-                    .map(|code| Accelerator::new(Some(modifiers(press.modifiers)), code)),
-                _ => None,
-            },
+        deed.shown_key().and_then(|press| match &press.key {
+            Key::Character(key) => super::code(key)
+                .map(|code| Accelerator::new(Some(modifiers(press.modifiers)), code)),
             _ => None,
-        }
+        })
     }
 
     fn modifiers(state: ModifiersState) -> Modifiers {
@@ -551,7 +597,7 @@ mod tests {
         let mut shown = Vec::new();
         for (_, entries) in layout() {
             for (text, choice) in entries.into_iter().flatten() {
-                if let Deed::Press(press) = choice.deed() {
+                if let Some(press) = choice.deed().shown_key() {
                     let Key::Character(key) = &press.key else {
                         panic!("{text} presses a character");
                     };

@@ -21,7 +21,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::gpu::Gpu;
-use crate::menu::{Choice, Deed, Press};
+use crate::menu::{Choice, Deed, Fit, Press};
 use crate::note::{self, Action};
 use crate::state::{self, Remembered};
 use crate::ui::{self, LabelLook, MUTED, Ui};
@@ -382,6 +382,33 @@ impl App {
             .map_or(1.0, |(window, _)| window.scale_factor())
     }
 
+    /// Sizes the window to `fit`: to the page, with or without the
+    /// sidebar, keeping its height, or to the whole screen windows may take.
+    fn fit_window(&mut self, fit: Fit) {
+        let width = match &mut self.mode {
+            Mode::Workspace(workspace) => {
+                let width = workspace.fitting_width(fit == Fit::DocumentAndFiles);
+                workspace.fit_note();
+                workspace.fit_pages();
+                Some(width)
+            }
+            _ => None,
+        };
+        if let Some((window, _)) = &self.window {
+            if fit == Fit::Screen {
+                window.set_maximized(true);
+            } else if let Some(width) = width {
+                window.set_maximized(false);
+                let height = window
+                    .inner_size()
+                    .to_logical::<f64>(window.scale_factor())
+                    .height;
+                // The window reports its new size as a resize, which refits the desk.
+                let _ = window.request_inner_size(LogicalSize::new(f64::from(width), height));
+            }
+        }
+    }
+
     fn request_redraw(&self) {
         if let Some((window, _)) = &self.window {
             window.request_redraw();
@@ -498,6 +525,10 @@ impl App {
                 }
                 _ => false,
             },
+            Deed::Fit { fit, .. } => {
+                self.fit_window(fit);
+                true
+            }
             Deed::Quit => {
                 if let Mode::Workspace(workspace) = &mut self.mode {
                     workspace.save();
