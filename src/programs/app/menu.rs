@@ -5,11 +5,13 @@
 //! press takes, and the key it shows is built from that press: the menu and
 //! the keyboard cannot drift apart.
 
+use pinax::document::model::CitationStyle;
 use pinax::editor::Command;
 use pinax::editor::jumps::Landmark;
 
 use pinax_app::export::Scope;
 use pinax_app::files::FileAction;
+use pinax_app::workspace::{Desk, Panel, Shown, View};
 use winit::keyboard::{Key, ModifiersState};
 
 /// ⌘ on a Mac, Control elsewhere.
@@ -67,8 +69,8 @@ pub enum Deed {
     Press(Press),
     /// Runs an editor command that no key runs.
     Run(Command),
-    /// Switches the citations between keys and numbers.
-    ToggleCitations,
+    /// Shows the workspace this way, whatever it showed before.
+    Show(View),
     /// Sizes the window, the menu showing `key` and answering it itself.
     Fit {
         /// The size.
@@ -143,8 +145,6 @@ pub enum Choice {
     FindNext,
     /// Steps to the match before.
     FindPrevious,
-    /// Searches the vault.
-    SearchVault,
     /// Toggles bold.
     Bold,
     /// Toggles italic.
@@ -171,14 +171,12 @@ pub enum Choice {
     Heading(u8),
     /// Shows or hides the sidebar.
     Sidebar,
-    /// Shows the note's pages, or the note again.
-    Pages,
-    /// Shows the outline in the sidebar, or the files again.
-    Outline,
-    /// Reads the project as one document, or edits the note again.
-    Read,
-    /// Switches the citations between keys and numbers.
-    Citations,
+    /// Shows this in the sidebar; with a key, the key's switch.
+    Panel(Panel),
+    /// Shows this on the desk; with a key, the key's switch.
+    Desk(Desk),
+    /// Prints citations this way while editing.
+    Citations(CitationStyle),
     /// Zooms in.
     ZoomIn,
     /// Zooms out.
@@ -215,7 +213,6 @@ impl Choice {
             Self::Find => press("f", COMMAND),
             Self::FindNext => press("g", COMMAND),
             Self::FindPrevious => press("g", COMMAND | shift),
-            Self::SearchVault => press("f", COMMAND | shift),
             Self::Bold => press("b", COMMAND),
             Self::Italic => press("i", COMMAND),
             Self::Strike => press("x", COMMAND | shift),
@@ -230,10 +227,13 @@ impl Choice {
             Self::Paragraph => Deed::Run(Command::Heading(0)),
             Self::Heading(level) => press(&level.to_string(), COMMAND),
             Self::Sidebar => press("\\", COMMAND),
-            Self::Pages => press("p", COMMAND | shift),
-            Self::Outline => press("h", COMMAND | shift),
-            Self::Read => press("r", COMMAND),
-            Self::Citations => Deed::ToggleCitations,
+            Self::Panel(Panel::Files) => Deed::Show(View::Panel(Panel::Files)),
+            Self::Panel(Panel::Outline) => press("h", COMMAND | shift),
+            Self::Panel(Panel::Search) => press("f", COMMAND | shift),
+            Self::Desk(Desk::Editor) => Deed::Show(View::Desk(Desk::Editor)),
+            Self::Desk(Desk::Pages) => press("p", COMMAND | shift),
+            Self::Desk(Desk::Reader) => press("r", COMMAND),
+            Self::Citations(style) => Deed::Show(View::Citations(style)),
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
             Self::ActualSize => press("0", COMMAND),
@@ -262,124 +262,209 @@ impl Choice {
     }
 }
 
-/// A menu entry: an item's text and its choice, or `None` for a separator.
-pub type Entry = Option<(&'static str, Choice)>;
+impl Choice {
+    /// For a choice of what is shown, whether it is what `shown` shows;
+    /// `None` for a choice that does something instead.
+    #[must_use]
+    pub fn is_marked(self, shown: Shown) -> Option<bool> {
+        match self {
+            Self::Sidebar => Some(shown.is_sidebar_shown),
+            Self::Panel(panel) => Some(shown.panel == panel),
+            Self::Desk(desk) => Some(shown.desk == desk),
+            Self::Citations(style) => Some(shown.citations == style),
+            _ => None,
+        }
+    }
+}
 
-/// The menus, item by item: each menu's title and its entries, with the
-/// system's own items added where macOS expects them.
+/// An entry in a menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    /// An item that does something when chosen.
+    Item(&'static str, Choice),
+    /// An item marked while what it chooses is shown. Of the marked items
+    /// in one group, as many may be marked as the choices allow: one of
+    /// the desk's three, any of the sidebar's switch and its panel.
+    Mark(&'static str, Choice),
+    /// A menu within the menu, opened beside it.
+    Menu(&'static str, Vec<Entry>),
+    /// A line between groups of items.
+    Separator,
+}
+
+/// The menus, item by item: each menu's title and its entries. Related
+/// items share a menu within the menu, so each menu stays short; what is
+/// shown is marked rather than named by what choosing it would do. The
+/// system's own items are added where macOS expects them.
 #[must_use]
 #[allow(
     clippy::too_many_lines,
     reason = "the menus are listed whole, in order"
 )]
 pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
-    let jumps = |landmark, forward: bool| Choice::Jump(landmark, forward);
+    use Entry::{Item, Mark, Menu, Separator};
+    let jumps = |forward: bool| {
+        vec![
+            Item("Word", Choice::Jump(Landmark::Word, forward)),
+            Item("Paragraph", Choice::Jump(Landmark::Paragraph, forward)),
+            Item("Equation", Choice::Jump(Landmark::Equation, forward)),
+            Separator,
+            Item("Section", Choice::Jump(Landmark::Heading(1), forward)),
+            Item("Subsection", Choice::Jump(Landmark::Heading(2), forward)),
+            Item("Heading", Choice::Jump(Landmark::Heading(6), forward)),
+        ]
+    };
+    let headings =
+        (1..=6).map(|level| Item(HEADINGS[usize::from(level) - 1], Choice::Heading(level)));
     vec![
         (
             "File",
             vec![
-                Some(("New Note", Choice::NewNote)),
-                Some(("New Folder", Choice::NewFolder)),
-                None,
-                Some(("Open Vault…", Choice::OpenVault)),
-                Some(("Quick Open…", Choice::QuickOpen)),
-                None,
-                Some(("Save", Choice::Save)),
-                Some(("Export Document as PDF", Choice::Export(Scope::Document))),
-                Some(("Export Note as PDF", Choice::Export(Scope::Note))),
-                None,
-                Some(("Rename Note…", Choice::File(FileAction::Rename))),
-                Some(("Move Note to Trash", Choice::File(FileAction::Trash))),
-                Some(("Show Note in Finder", Choice::File(FileAction::Reveal))),
+                Item("New Note", Choice::NewNote),
+                Item("New Folder", Choice::NewFolder),
+                Separator,
+                Item("Open Note…", Choice::QuickOpen),
+                Item("Open Vault…", Choice::OpenVault),
+                Separator,
+                Item("Save", Choice::Save),
+                Menu(
+                    "Export",
+                    vec![
+                        Item("Document as PDF", Choice::Export(Scope::Document)),
+                        Item("Note as PDF", Choice::Export(Scope::Note)),
+                    ],
+                ),
+                Separator,
+                Item("Rename Note…", Choice::File(FileAction::Rename)),
+                Item("Move Note to Trash", Choice::File(FileAction::Trash)),
+                Item("Show Note in Finder", Choice::File(FileAction::Reveal)),
             ],
         ),
         (
             "Edit",
             vec![
-                Some(("Undo", Choice::Undo)),
-                Some(("Redo", Choice::Redo)),
-                None,
-                Some(("Cut", Choice::Cut)),
-                Some(("Copy", Choice::Copy)),
-                Some(("Paste", Choice::Paste)),
-                Some(("Select All", Choice::SelectAll)),
-                None,
-                Some(("Find…", Choice::Find)),
-                Some(("Find Next", Choice::FindNext)),
-                Some(("Find Previous", Choice::FindPrevious)),
-                Some(("Search Vault…", Choice::SearchVault)),
+                Item("Undo", Choice::Undo),
+                Item("Redo", Choice::Redo),
+                Separator,
+                Item("Cut", Choice::Cut),
+                Item("Copy", Choice::Copy),
+                Item("Paste", Choice::Paste),
+                Item("Select All", Choice::SelectAll),
+                Separator,
+                Menu(
+                    "Find",
+                    vec![
+                        Item("Find in Note…", Choice::Find),
+                        Item("Find Next", Choice::FindNext),
+                        Item("Find Previous", Choice::FindPrevious),
+                        Separator,
+                        Item("Search the Vault…", Choice::Panel(Panel::Search)),
+                    ],
+                ),
             ],
         ),
         (
             "Format",
             vec![
-                Some(("Bold", Choice::Bold)),
-                Some(("Italic", Choice::Italic)),
-                Some(("Strikethrough", Choice::Strike)),
-                Some(("Code", Choice::Code)),
-                None,
-                Some(("Inline Math", Choice::Math)),
-                Some(("Display Equation", Choice::DisplayMath)),
-                Some(("Link", Choice::Link)),
-                None,
-                Some(("Bulleted List", Choice::BulletList)),
-                Some(("Numbered List", Choice::NumberedList)),
-                Some(("Quote", Choice::Quote)),
-                None,
-                Some(("Paragraph", Choice::Paragraph)),
-                Some(("Heading 1", Choice::Heading(1))),
-                Some(("Heading 2", Choice::Heading(2))),
-                Some(("Heading 3", Choice::Heading(3))),
-                Some(("Heading 4", Choice::Heading(4))),
-                Some(("Heading 5", Choice::Heading(5))),
-                Some(("Heading 6", Choice::Heading(6))),
+                Menu(
+                    "Text",
+                    vec![
+                        Item("Bold", Choice::Bold),
+                        Item("Italic", Choice::Italic),
+                        Item("Strikethrough", Choice::Strike),
+                        Item("Code", Choice::Code),
+                        Separator,
+                        Item("Link", Choice::Link),
+                    ],
+                ),
+                Menu(
+                    "Math",
+                    vec![
+                        Item("Inline Math", Choice::Math),
+                        Item("Display Equation", Choice::DisplayMath),
+                    ],
+                ),
+                Menu(
+                    "Line",
+                    [Item("Paragraph", Choice::Paragraph)]
+                        .into_iter()
+                        .chain(headings)
+                        .chain([
+                            Separator,
+                            Item("Bulleted List", Choice::BulletList),
+                            Item("Numbered List", Choice::NumberedList),
+                            Item("Quote", Choice::Quote),
+                        ])
+                        .collect(),
+                ),
             ],
         ),
         (
             "View",
             vec![
-                Some(("Show Sidebar", Choice::Sidebar)),
-                Some(("Show Outline", Choice::Outline)),
-                Some(("Show Pages", Choice::Pages)),
-                Some(("Read the Document", Choice::Read)),
-                Some(("Citations as Numbers", Choice::Citations)),
-                None,
-                Some(("Zoom In", Choice::ZoomIn)),
-                Some(("Zoom Out", Choice::ZoomOut)),
-                Some(("Actual Size", Choice::ActualSize)),
-                None,
-                Some(("Fit the Document", Choice::Size(Fit::Document))),
-                Some((
-                    "Fit the Document and Files",
-                    Choice::Size(Fit::DocumentAndFiles),
-                )),
-                Some(("Fill the Screen", Choice::Size(Fit::Screen))),
+                Menu(
+                    "Sidebar",
+                    vec![
+                        Mark("Show Sidebar", Choice::Sidebar),
+                        Separator,
+                        Mark("Files", Choice::Panel(Panel::Files)),
+                        Mark("Outline", Choice::Panel(Panel::Outline)),
+                        Mark("Search", Choice::Panel(Panel::Search)),
+                    ],
+                ),
+                Menu(
+                    "Document",
+                    vec![
+                        Mark("Editor", Choice::Desk(Desk::Editor)),
+                        Mark("Pages", Choice::Desk(Desk::Pages)),
+                        Mark("Reader", Choice::Desk(Desk::Reader)),
+                    ],
+                ),
+                Menu(
+                    "Citations",
+                    vec![
+                        Mark("By Key", Choice::Citations(CitationStyle::Key)),
+                        Mark("By Number", Choice::Citations(CitationStyle::Numbered)),
+                    ],
+                ),
+                Separator,
+                Menu(
+                    "Zoom",
+                    vec![
+                        Item("Zoom In", Choice::ZoomIn),
+                        Item("Zoom Out", Choice::ZoomOut),
+                        Item("Actual Size", Choice::ActualSize),
+                    ],
+                ),
             ],
         ),
         (
             "Go",
+            vec![Menu("Next", jumps(true)), Menu("Previous", jumps(false))],
+        ),
+        (
+            "Window",
             vec![
-                Some(("Next Word", jumps(Landmark::Word, true))),
-                Some(("Previous Word", jumps(Landmark::Word, false))),
-                None,
-                Some(("Next Paragraph", jumps(Landmark::Paragraph, true))),
-                Some(("Previous Paragraph", jumps(Landmark::Paragraph, false))),
-                None,
-                Some(("Next Equation", jumps(Landmark::Equation, true))),
-                Some(("Previous Equation", jumps(Landmark::Equation, false))),
-                None,
-                Some(("Next Section", jumps(Landmark::Heading(1), true))),
-                Some(("Previous Section", jumps(Landmark::Heading(1), false))),
-                Some(("Next Subsection", jumps(Landmark::Heading(2), true))),
-                Some(("Previous Subsection", jumps(Landmark::Heading(2), false))),
-                Some(("Next Heading", jumps(Landmark::Heading(6), true))),
-                Some(("Previous Heading", jumps(Landmark::Heading(6), false))),
-                None,
-                Some(("Quick Open…", Choice::QuickOpen)),
+                Item("Fit the Document", Choice::Size(Fit::Document)),
+                Item(
+                    "Fit the Document and Files",
+                    Choice::Size(Fit::DocumentAndFiles),
+                ),
+                Item("Fill the Screen", Choice::Size(Fit::Screen)),
             ],
         ),
     ]
 }
+
+/// The heading items' names, by level.
+const HEADINGS: [&str; 6] = [
+    "Heading 1",
+    "Heading 2",
+    "Heading 3",
+    "Heading 4",
+    "Heading 5",
+    "Heading 6",
+];
 
 #[cfg(target_os = "macos")]
 pub use bar::Menus;
@@ -387,15 +472,27 @@ pub use bar::Menus;
 #[cfg(target_os = "macos")]
 mod bar {
     use muda::accelerator::{Accelerator, Code, Modifiers};
-    use muda::{AboutMetadata, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+    use muda::{
+        AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
+        Submenu,
+    };
+    use pinax_app::workspace::Shown;
     use winit::keyboard::{Key, ModifiersState};
 
-    use super::{Choice, Deed, layout};
+    use super::{Choice, Deed, Entry, layout};
 
-    /// The menu bar, kept alive while the app runs.
+    /// The menu bar, kept alive while the app runs, with its marked items.
     pub struct Menus {
         _menu: Menu,
-        citations: Option<MenuItem>,
+        marks: Vec<(CheckMenuItem, Choice)>,
+    }
+
+    /// What building the menus gathers: each item's choice, by its id, and
+    /// the marked items.
+    #[derive(Default)]
+    struct Built {
+        choices: Vec<(MenuId, Choice)>,
+        marks: Vec<(CheckMenuItem, Choice)>,
     }
 
     impl Menus {
@@ -403,8 +500,7 @@ mod bar {
         /// to `send` as it is made.
         pub fn install(send: impl Fn(Choice) + Send + Sync + 'static) -> Self {
             let menu = Menu::new();
-            let mut choices = Vec::new();
-            let mut citations = None;
+            let mut built = Built::default();
 
             let app = Submenu::new("pinax", true);
             let quit = MenuItem::new(
@@ -412,7 +508,7 @@ mod bar {
                 true,
                 Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)),
             );
-            choices.push((quit.id().clone(), Choice::Quit));
+            built.choices.push((quit.id().clone(), Choice::Quit));
             let about = AboutMetadata {
                 name: Some("pinax".to_owned()),
                 version: Some(env!("CARGO_PKG_VERSION").to_owned()),
@@ -434,39 +530,32 @@ mod bar {
 
             for (title, entries) in layout() {
                 let submenu = Submenu::new(title, true);
-                for entry in entries {
-                    match entry {
-                        Some((text, choice)) => {
-                            let item = MenuItem::new(text, true, accelerator(&choice.deed()));
-                            choices.push((item.id().clone(), choice));
-                            append(&submenu, &item);
-                            if choice == Choice::Citations {
-                                citations = Some(item);
-                            }
-                        }
-                        None => append(&submenu, &PredefinedMenuItem::separator()),
-                    }
+                if title == "Window" {
+                    append(&submenu, &PredefinedMenuItem::minimize(None));
+                    append(&submenu, &PredefinedMenuItem::maximize(None));
+                    append(&submenu, &PredefinedMenuItem::separator());
+                }
+                for entry in &entries {
+                    add(&submenu, entry, &mut built);
                 }
                 if title == "View" {
                     append(&submenu, &PredefinedMenuItem::separator());
                     append(&submenu, &PredefinedMenuItem::fullscreen(None));
                 }
+                if title == "Window" {
+                    append(&submenu, &PredefinedMenuItem::separator());
+                    append(&submenu, &PredefinedMenuItem::bring_all_to_front(None));
+                    submenu.set_as_windows_menu_for_nsapp();
+                }
                 append_menu(&menu, &submenu);
             }
 
-            let window = Submenu::new("Window", true);
-            append(&window, &PredefinedMenuItem::minimize(None));
-            append(&window, &PredefinedMenuItem::maximize(None));
-            append(&window, &PredefinedMenuItem::separator());
-            append(&window, &PredefinedMenuItem::bring_all_to_front(None));
-            append_menu(&menu, &window);
-            window.set_as_windows_menu_for_nsapp();
-
+            let choices = built.choices;
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
                 let chosen = choices
                     .iter()
                     .find(|(item, _)| *item == event.id)
-                    .map(|(_, choice): &(MenuId, Choice)| *choice);
+                    .map(|(_, choice)| *choice);
                 if let Some(choice) = chosen {
                     send(choice);
                 }
@@ -475,19 +564,40 @@ mod bar {
 
             Self {
                 _menu: menu,
-                citations,
+                marks: built.marks,
             }
         }
 
-        /// Names the citations item for the switch it would make.
-        pub fn show_citations(&self, are_numbers: bool) {
-            if let Some(item) = &self.citations {
-                item.set_text(if are_numbers {
-                    "Citations as Keys"
-                } else {
-                    "Citations as Numbers"
-                });
+        /// Marks the items that choose what `shown` shows, and only those.
+        pub fn show(&self, shown: Shown) {
+            for (item, choice) in &self.marks {
+                item.set_checked(choice.is_marked(shown).unwrap_or(false));
             }
+        }
+    }
+
+    /// Adds `entry` to `submenu`, gathering what it holds into `built`.
+    fn add(submenu: &Submenu, entry: &Entry, built: &mut Built) {
+        match entry {
+            Entry::Item(text, choice) => {
+                let item = MenuItem::new(text, true, accelerator(&choice.deed()));
+                built.choices.push((item.id().clone(), *choice));
+                append(submenu, &item);
+            }
+            Entry::Mark(text, choice) => {
+                let item = CheckMenuItem::new(text, true, false, accelerator(&choice.deed()));
+                built.choices.push((item.id().clone(), *choice));
+                append(submenu, &item);
+                built.marks.push((item, *choice));
+            }
+            Entry::Menu(title, entries) => {
+                let inner = Submenu::new(title, true);
+                for entry in entries {
+                    add(&inner, entry, built);
+                }
+                append(submenu, &inner);
+            }
+            Entry::Separator => append(submenu, &PredefinedMenuItem::separator()),
         }
     }
 
@@ -595,6 +705,7 @@ mod tests {
         }
     }
     use pinax_app::note::{self, Action};
+    use pinax_app::workspace::{Desk, Panel, Shown};
 
     #[test]
     fn every_editing_item_replays_the_key_that_runs_its_command() {
@@ -651,12 +762,71 @@ mod tests {
         assert_eq!(Choice::Paragraph.deed(), Deed::Run(Command::Heading(0)));
     }
 
+    /// Every item in `entries` and the menus within them, with its text
+    /// and whether it is marked.
+    fn items(entries: &[Entry]) -> Vec<(&'static str, Choice, bool)> {
+        entries
+            .iter()
+            .flat_map(|entry| match entry {
+                Entry::Item(text, choice) => vec![(*text, *choice, false)],
+                Entry::Mark(text, choice) => vec![(*text, *choice, true)],
+                Entry::Menu(_, entries) => items(entries),
+                Entry::Separator => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_is_shown_is_marked_and_of_each_set_of_choices_exactly_one() {
+        let menus = layout();
+        let view = &menus.iter().find(|(title, _)| *title == "View").unwrap().1;
+        let marked: Vec<_> = items(view)
+            .into_iter()
+            .filter(|(_, _, is_marked)| *is_marked)
+            .collect();
+        let shown = Shown {
+            is_sidebar_shown: false,
+            panel: Panel::Outline,
+            desk: Desk::Reader,
+            citations: CitationStyle::Numbered,
+        };
+        let marks: Vec<&str> = marked
+            .iter()
+            .filter(|(_, choice, _)| choice.is_marked(shown) == Some(true))
+            .map(|(text, _, _)| *text)
+            .collect();
+        assert_eq!(marks, ["Outline", "Reader", "By Number"]);
+        let unmarked: Vec<_> = menus
+            .iter()
+            .flat_map(|(_, entries)| items(entries))
+            .filter(|(_, _, is_marked)| *is_marked)
+            .filter(|(_, choice, _)| choice.is_marked(shown).is_none())
+            .collect();
+        assert!(unmarked.is_empty(), "{unmarked:?} cannot be marked");
+    }
+
+    #[test]
+    fn no_menu_runs_long() {
+        fn longest(entries: &[Entry]) -> usize {
+            entries
+                .iter()
+                .map(|entry| match entry {
+                    Entry::Menu(_, inner) => longest(inner),
+                    _ => 0,
+                })
+                .fold(entries.len(), usize::max)
+        }
+        for (title, entries) in layout() {
+            assert!(longest(&entries) <= 14, "{title} runs long");
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn every_item_with_a_key_shows_one_and_no_two_share_it() {
         let mut shown = Vec::new();
         for (_, entries) in layout() {
-            for (text, choice) in entries.into_iter().flatten() {
+            for (text, choice, _) in items(&entries) {
                 if let Some(press) = choice.deed().shown_key() {
                     let Key::Character(key) = &press.key else {
                         panic!("{text} presses a character");

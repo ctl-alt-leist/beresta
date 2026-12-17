@@ -8,7 +8,6 @@ use std::time::Instant;
 use pinax::build::LaidOut;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::layout::pages::Item;
-use pinax::document::model::CitationStyle;
 use pinax::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
@@ -274,11 +273,7 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         if let (Mode::Workspace(workspace), Some(menus)) = (&self.mode, &self.menus) {
-            let are_numbers = workspace
-                .note
-                .as_ref()
-                .is_some_and(|pane| pane.citation_style() == CitationStyle::Numbered);
-            menus.show_citations(are_numbers);
+            menus.show(workspace.shown());
         }
     }
 
@@ -671,9 +666,9 @@ impl App {
                 }
                 _ => false,
             },
-            Deed::ToggleCitations => match &mut self.mode {
+            Deed::Show(view) => match &mut self.mode {
                 Mode::Workspace(workspace) => {
-                    workspace.toggle_citations();
+                    workspace.show(view);
                     true
                 }
                 _ => false,

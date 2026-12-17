@@ -140,6 +140,55 @@ const PAGE_CUSHION: f32 = 36.0;
 /// to when nothing is open.
 const LETTER_WIDTH: f32 = 612.0;
 
+/// What the desk shows of the open note: one of three, as the View menu's
+/// Document items mark it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desk {
+    /// The note, edited.
+    Editor,
+    /// The note's pages, as they print.
+    Pages,
+    /// The note's whole project, read as one document.
+    Reader,
+}
+
+/// What the sidebar shows: one of three, as the View menu's Sidebar items
+/// mark it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The vault's file tree.
+    Files,
+    /// The open note's headings.
+    Outline,
+    /// The vault search.
+    Search,
+}
+
+/// A way of showing the workspace that a menu item chooses outright,
+/// where its key would switch it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The desk shows this.
+    Desk(Desk),
+    /// The sidebar, shown, shows this.
+    Panel(Panel),
+    /// Citations print in this style while editing.
+    Citations(CitationStyle),
+}
+
+/// What the workspace shows, all at once: what the View menu marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// Whether the sidebar is shown.
+    pub is_sidebar_shown: bool,
+    /// What the sidebar shows.
+    pub panel: Panel,
+    /// What the desk shows.
+    pub desk: Desk,
+    /// How citations print while editing.
+    pub citations: CitationStyle,
+}
+
 /// What the pages on the desk are.
 pub enum Source {
     /// The open note's, as they print.
@@ -710,9 +759,108 @@ impl Workspace {
 
     /// Shows the open note's pages in place of the note, or the note again.
     pub fn toggle_pages(&mut self) {
-        self.reading = None;
-        if self.note.is_some() && self.paged.take().is_none() {
-            self.show_pages();
+        let desk = if self.desk_shows() == Desk::Pages {
+            Desk::Editor
+        } else {
+            Desk::Pages
+        };
+        self.show_desk(desk);
+    }
+
+    /// What the workspace shows, all at once.
+    #[must_use]
+    pub fn shown(&self) -> Shown {
+        let citations = self.note.as_ref().map_or_else(
+            || self.citations.unwrap_or_default(),
+            NotePane::citation_style,
+        );
+        Shown {
+            is_sidebar_shown: !self.sidebar.is_hidden,
+            panel: self.panel_shows(),
+            desk: self.desk_shows(),
+            citations,
+        }
+    }
+
+    /// What the desk shows. A PDF or an image open on the desk is the file
+    /// itself, which counts as the editor's place.
+    #[must_use]
+    pub fn desk_shows(&self) -> Desk {
+        let is_paged = self
+            .paged
+            .as_ref()
+            .is_some_and(|paged| matches!(paged.source, Source::Note));
+        if self.reading.is_some() {
+            Desk::Reader
+        } else if is_paged {
+            Desk::Pages
+        } else {
+            Desk::Editor
+        }
+    }
+
+    /// What the sidebar shows, whether or not it is hidden.
+    #[must_use]
+    pub fn panel_shows(&self) -> Panel {
+        if self.search.is_some() {
+            Panel::Search
+        } else if self.outline.is_some() {
+            Panel::Outline
+        } else {
+            Panel::Files
+        }
+    }
+
+    /// Shows the workspace as `view` says, whatever it showed before.
+    pub fn show(&mut self, view: View) {
+        match view {
+            View::Desk(desk) => self.show_desk(desk),
+            View::Panel(panel) => self.show_panel(panel),
+            View::Citations(style) => {
+                if self.shown().citations != style {
+                    self.toggle_citations();
+                }
+            }
+        }
+    }
+
+    /// Shows `desk` on the desk. Leaving the reader opens the note it was
+    /// at; the pages need an open note.
+    pub fn show_desk(&mut self, desk: Desk) {
+        if desk != self.desk_shows() {
+            if self.reading.is_some() {
+                self.leave_reading(None);
+            }
+            if self.desk_shows() == Desk::Pages {
+                self.paged = None;
+            }
+            match desk {
+                Desk::Pages if self.note.is_some() => self.show_pages(),
+                Desk::Reader => self.toggle_reading(),
+                Desk::Pages | Desk::Editor => {}
+            }
+        }
+    }
+
+    /// Shows `panel` in the sidebar, showing the sidebar if it was hidden.
+    pub fn show_panel(&mut self, panel: Panel) {
+        match panel {
+            Panel::Files => {
+                self.outline = None;
+                self.close_search();
+            }
+            Panel::Outline => {
+                self.close_search();
+                self.outline.get_or_insert_with(Outline::default);
+            }
+            Panel::Search => {
+                self.outline = None;
+                self.search.get_or_insert_with(SearchPanel::default);
+                self.focus = Focus::Search;
+            }
+        }
+        if self.sidebar.is_hidden {
+            self.toggle_sidebar();
         }
     }
 
@@ -1414,29 +1562,25 @@ impl Workspace {
     /// Shows the outline in the sidebar, the sidebar shown with it, or the
     /// file tree again.
     pub fn toggle_outline(&mut self) {
-        if self.outline.take().is_none() {
-            self.outline = Some(Outline::default());
-            self.search = None;
-            if self.sidebar.is_hidden {
-                self.toggle_sidebar();
-            }
-        }
+        let panel = if self.panel_shows() == Panel::Outline && !self.sidebar.is_hidden {
+            Panel::Files
+        } else {
+            Panel::Outline
+        };
+        self.show_panel(panel);
     }
 
     /// Opens the vault search in the sidebar, or gives it the keyboard.
     pub fn show_search(&mut self) {
-        self.outline = None;
-        self.search.get_or_insert_with(SearchPanel::default);
-        self.focus = Focus::Search;
-        if self.sidebar.is_hidden {
-            self.toggle_sidebar();
-        }
+        self.show_panel(Panel::Search);
     }
 
     /// Closes the vault search, the file tree shown again.
     pub fn close_search(&mut self) {
         self.search = None;
-        self.focus = Focus::Note;
+        if self.focus == Focus::Search {
+            self.focus = Focus::Note;
+        }
     }
 
     /// Changes the vault search's query by `change`, and searches again.
@@ -2793,6 +2937,83 @@ mod tests {
         assert!(workspace.paged.is_some(), "another note opens in pages too");
         workspace.toggle_pages();
         assert!(workspace.paged.is_none());
+    }
+
+    #[test]
+    fn a_view_chosen_outright_is_shown_whatever_was_shown_before() {
+        let (root, mut workspace) = workspace(&[".pinax/book.toml", "One.md"]);
+        std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
+        std::fs::write(root.path().join(".pinax/book.toml"), "").expect("written");
+        workspace.open(&root.path().join("One.md"));
+        assert_eq!(workspace.shown().desk, Desk::Editor);
+        for desk in [
+            Desk::Pages,
+            Desk::Pages,
+            Desk::Reader,
+            Desk::Pages,
+            Desk::Editor,
+        ] {
+            workspace.show(View::Desk(desk));
+            assert_eq!(workspace.shown().desk, desk, "{:?}", workspace.message);
+            assert!(workspace.note.is_some(), "the note stays open");
+        }
+        workspace.toggle_reading();
+        workspace.toggle_pages();
+        assert_eq!(
+            workspace.shown().desk,
+            Desk::Pages,
+            "a key leaves the reader for pages"
+        );
+        workspace.toggle_pages();
+        assert_eq!(
+            workspace.shown().desk,
+            Desk::Editor,
+            "and the key again for the note"
+        );
+
+        workspace.toggle_sidebar();
+        workspace.show(View::Panel(Panel::Outline));
+        let shown = workspace.shown();
+        assert_eq!(
+            (shown.is_sidebar_shown, shown.panel),
+            (true, Panel::Outline)
+        );
+        workspace.show(View::Panel(Panel::Outline));
+        assert_eq!(
+            workspace.shown().panel,
+            Panel::Outline,
+            "chosen again, it stays"
+        );
+        workspace.toggle_sidebar();
+        workspace.toggle_outline();
+        let shown = workspace.shown();
+        assert_eq!(
+            (shown.is_sidebar_shown, shown.panel),
+            (true, Panel::Outline),
+            "the key shows a hidden outline rather than closing it"
+        );
+        workspace.toggle_outline();
+        assert_eq!(workspace.shown().panel, Panel::Files);
+        workspace.show(View::Panel(Panel::Search));
+        assert_eq!(workspace.focus, Focus::Search);
+        workspace.show(View::Panel(Panel::Files));
+        assert_eq!(
+            (workspace.shown().panel, workspace.focus),
+            (Panel::Files, Focus::Note)
+        );
+        workspace.show_find();
+        workspace.show(View::Panel(Panel::Outline));
+        assert_eq!(
+            workspace.focus,
+            Focus::Find,
+            "the find bar keeps the keyboard"
+        );
+
+        workspace.show(View::Citations(CitationStyle::Numbered));
+        workspace.show(View::Citations(CitationStyle::Numbered));
+        assert_eq!(workspace.shown().citations, CitationStyle::Numbered);
+        workspace.show(View::Citations(CitationStyle::Key));
+        assert_eq!(workspace.shown().citations, CitationStyle::Key);
     }
 
     #[test]
