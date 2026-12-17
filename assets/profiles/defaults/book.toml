@@ -1,4 +1,4 @@
-# defaults/book: a book, as pinax sets one by default.
+# defaults/book: a book, its sections numbered.
 #
 # The base is already a book: full-page dividers for Parts and chapters,
 # headings by size, and citations by key. This profile numbers the sections

@@ -31,7 +31,7 @@ use crate::project::paths::{
 const OLD_LEXICON_FILE: &str = "lexicon.txt";
 
 /// The profile used when neither `--as` nor `+document.toml` names one.
-pub const DEFAULT_PROFILE: &str = "book";
+pub const DEFAULT_PROFILE: &str = "article";
 
 /// The table whose keys the editor alone reads, and which may overlay any
 /// table for the dark theme under `[editor.dark]`.
@@ -635,17 +635,17 @@ mod tests {
     }
 
     #[test]
-    fn a_project_without_a_profile_is_set_as_pinaxs_book() {
+    fn a_project_without_a_profile_is_set_as_pinaxs_article() {
         let root = project(&[]);
         let resolved = resolve(root.path(), None).0.unwrap();
         let defaults = Profile::defaults();
-        assert_eq!(resolved.name, "book");
+        assert_eq!(resolved.name, "article");
         assert_eq!(resolved.file, None);
         assert_eq!(
             resolved.sources,
             [
                 ProfileSource::Base,
-                ProfileSource::Default("book".to_owned())
+                ProfileSource::Default("article".to_owned())
             ]
         );
         assert_eq!(defaults.settings, resolved.settings);
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn a_profile_overrides_the_base_and_keeps_the_rest() {
-        let root = project(&[("book", "[typography]\nbase_size = \"12pt\"\n")]);
+        let root = project(&[("article", "[typography]\nbase_size = \"12pt\"\n")]);
         let (profile, issues) = resolve(root.path(), None);
         let profile = profile.unwrap();
 
@@ -670,7 +670,7 @@ mod tests {
         );
         assert_eq!(
             profile.file,
-            Some(profiles_folder(root.path()).join("book.toml"))
+            Some(profiles_folder(root.path()).join("article.toml"))
         );
         assert_eq!(issues, []);
     }
@@ -712,12 +712,12 @@ mod tests {
 
     #[test]
     fn the_writers_profiles_serve_every_project_and_a_projects_own_comes_first() {
-        let root = project(&[("book", "[typography]\nbase_size = \"12pt\"\n")]);
+        let root = project(&[("article", "[typography]\nbase_size = \"12pt\"\n")]);
         let writer = tempfile::tempdir().unwrap();
         write_all(
             writer.path(),
             &[
-                ("book", "[typography]\nbase_size = \"9pt\"\n"),
+                ("article", "[typography]\nbase_size = \"9pt\"\n"),
                 (
                     "journals/prl",
                     "extends = \"defaults/physical-review\"\n[typography]\nbase_size = \"10pt\"\n",
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(
             available_among(root.path(), Some(writer.path())),
             [
-                "book",
+                "article",
                 "journals/prl",
                 "defaults/article",
                 "defaults/book",
@@ -761,7 +761,7 @@ mod tests {
 
         let bare = project(&[]);
         let profile = resolve_with(bare.path(), None).unwrap();
-        assert_eq!(profile.file, Some(writer.path().join("book.toml")));
+        assert_eq!(profile.file, Some(writer.path().join("article.toml")));
         assert!(matches!(
             Profile::resolve_among(bare.path(), None, Some("journals/prl"), &mut Vec::new()),
             Err(ProjectError::ProfileNotFound { .. })
@@ -903,7 +903,7 @@ mod tests {
     #[test]
     fn keys_pinax_does_not_read_and_keys_of_a_document_are_reported() {
         let root = project(&[(
-            "book",
+            "article",
             "[typography]\nbase_size = 11\nline_height = 2\n[output.pdf]\nengine = \"weasyprint\"\n\
              [bibliography]\nreferences_file = \"works.toml\"\n",
         )]);
@@ -925,7 +925,7 @@ mod tests {
     #[test]
     fn the_dark_theme_may_overlay_any_table() {
         let root = project(&[(
-            "book",
+            "article",
             "[editor.dark.typography.headings]\nheading_color = \"#ffffff\"\n",
         )]);
         let (_, issues) = resolve(root.path(), None);
@@ -936,7 +936,7 @@ mod tests {
     #[test]
     fn a_documents_own_style_is_laid_over_its_profile_last() {
         let root = project(&[(
-            "book",
+            "article",
             "[typography]\nbase_size = \"12pt\"\nline_height = 1.4\n",
         )]);
         let style: Table = "[typography]\nbase_size = \"13pt\"\n[nonsense]\nkey = 1\n"

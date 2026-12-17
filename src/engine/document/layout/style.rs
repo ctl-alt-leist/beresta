@@ -813,7 +813,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         let anchor = root.path().join(".pinax/profiles");
         std::fs::create_dir_all(&anchor).expect("the anchor is made");
-        std::fs::write(anchor.join("book.toml"), settings).expect("the profile is written");
+        std::fs::write(anchor.join("article.toml"), settings).expect("the profile is written");
         let mut issues = Vec::new();
         let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");
         let (style, style_issues) = Style::from_profile(&profile);

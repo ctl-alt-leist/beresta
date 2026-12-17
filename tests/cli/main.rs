@@ -130,7 +130,7 @@ fn check_fails_when_the_configuration_has_problems() {
     let project = tempfile::tempdir().expect("a temporary directory");
     std::fs::create_dir_all(project.path().join(".pinax/profiles")).expect("the project directory");
     std::fs::write(
-        project.path().join(".pinax/profiles/book.toml"),
+        project.path().join(".pinax/profiles/article.toml"),
         "[output.pdf]\nengine = \"weasyprint\"\n",
     )
     .expect("the profile");
@@ -138,7 +138,7 @@ fn check_fails_when_the_configuration_has_problems() {
     let output = pinax(&["check", &path]);
 
     assert!(!output.status.success());
-    assert!(stdout(&output).contains(".pinax/profiles/book.toml: output is not read by pinax"));
+    assert!(stdout(&output).contains(".pinax/profiles/article.toml: output is not read by pinax"));
 }
 
 #[test]

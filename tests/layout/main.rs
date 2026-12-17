@@ -22,7 +22,7 @@ fn pages_with(profile: &str, note: &str, figure: Option<&Path>) -> Vec<Page> {
     }
     let anchor = root.path().join(".pinax/profiles");
     std::fs::create_dir_all(&anchor).expect("the anchor is made");
-    std::fs::write(anchor.join("book.toml"), profile).expect("the profile is written");
+    std::fs::write(anchor.join("article.toml"), profile).expect("the profile is written");
     std::fs::write(root.path().join("1. Note.md"), note).expect("the note is written");
 
     lay_out(root.path(), None).expect("it lays out").pages

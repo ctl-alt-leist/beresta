@@ -2609,7 +2609,7 @@ mod tests {
     #[test]
     fn the_last_sync_is_a_quiet_word_at_the_end_of_the_status_bar() {
         let (root, mut workspace) =
-            workspace(&["Book/.pinax/profiles/book.toml", "Book/1. One.md"]);
+            workspace(&["Book/.pinax/profiles/article.toml", "Book/1. One.md"]);
         workspace.open(&root.path().join("Book/1. One.md"));
         let status = |workspace: &mut Workspace| -> Vec<String> {
             workspace
@@ -2640,21 +2640,22 @@ mod tests {
     #[test]
     fn a_profile_chosen_from_the_status_bar_sets_every_note_its_project_has_it_for() {
         let (root, mut workspace) = workspace(&[
-            "Book/.pinax/profiles/book.toml",
             "Book/.pinax/profiles/article.toml",
+            "Book/.pinax/profiles/book.toml",
             "Book/1. One.md",
             "Book/2. Two.md",
-            "Loose/.pinax/profiles/book.toml",
+            "Loose/.pinax/profiles/article.toml",
             "Loose/Other.md",
         ]);
         let book = root.path().join("Book");
-        std::fs::write(book.join(".pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(book.join(".pinax/profiles/article.toml"), "").expect("written");
         std::fs::write(
-            book.join(".pinax/profiles/article.toml"),
+            book.join(".pinax/profiles/book.toml"),
             "[typography]\nbase_size = \"14pt\"\n\n[layout]\npaper_size = \"a5\"\n",
         )
         .expect("written");
-        std::fs::write(root.path().join("Loose/.pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(root.path().join("Loose/.pinax/profiles/article.toml"), "")
+            .expect("written");
         workspace.open(&book.join("1. One.md"));
         let pane = workspace.note.as_ref().expect("a note");
         let defaults = [
@@ -2671,10 +2672,10 @@ mod tests {
         );
         assert_eq!(
             (pane.profile.as_str(), workspace.shown().profile),
-            ("book", Some(1))
+            ("article", Some(0))
         );
         let size = |workspace: &Workspace| workspace.note.as_ref().expect("a note").style.text.size;
-        let book_size = size(&workspace);
+        let default_size = size(&workspace);
 
         let left = workspace.sidebar.width() + 12.0 + VIEW_SLOT + CITE_SLOT + 20.0;
         let status = 800.0 - 0.5 * STATUS;
@@ -2682,17 +2683,17 @@ mod tests {
         workspace.press((left, status), false);
         let menu = workspace.context_menu.as_ref().expect("the profiles");
         let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.trim()).collect();
-        assert_eq!(texts[..2], ["article", "✓ book"]);
+        assert_eq!(texts[..2], ["✓ article", "book"]);
         assert_eq!(texts[2..], defaults);
         let point = menu
-            .point_of(&Offer::Profile("article".to_owned()))
+            .point_of(&Offer::Profile("book".to_owned()))
             .expect("offered");
         workspace.press(point, false);
         let pane = workspace.note.as_ref().expect("a note");
-        assert_eq!(pane.profile, "article");
-        assert_eq!(pane.profile_in_force(), Some("article"));
-        assert!(size(&workspace) > book_size);
-        assert_eq!(workspace.shown().profile, Some(0));
+        assert_eq!(pane.profile, "book");
+        assert_eq!(pane.profile_in_force(), Some("book"));
+        assert!(size(&workspace) > default_size);
+        assert_eq!(workspace.shown().profile, Some(1));
 
         workspace.show(View::Desk(Desk::Pages));
         assert_eq!(
@@ -2708,10 +2709,13 @@ mod tests {
         );
         workspace.show(View::Desk(Desk::Editor));
         workspace.open(&book.join("2. Two.md"));
-        assert_eq!(workspace.note.as_ref().expect("a note").profile, "article");
+        assert_eq!(workspace.note.as_ref().expect("a note").profile, "book");
         workspace.open(&root.path().join("Loose/Other.md"));
         let pane = workspace.note.as_ref().expect("a note");
-        assert_eq!(pane.profile, "book", "a project without it keeps its own");
+        assert_eq!(
+            pane.profile, "article",
+            "a project without it keeps its own"
+        );
         assert_eq!(pane.profile_in_force(), None);
     }
 
@@ -2719,9 +2723,10 @@ mod tests {
     /// Gerard 't Quillfeather, with the writer's words kept in the vault's
     /// `config/`; the vault, and the project's root.
     fn spelled_among_references(text: &str) -> (tempfile::TempDir, Workspace, PathBuf) {
-        let (root, mut workspace) = workspace(&["Book/.pinax/profiles/book.toml", "Book/One.md"]);
+        let (root, mut workspace) =
+            workspace(&["Book/.pinax/profiles/article.toml", "Book/One.md"]);
         let book = root.path().join("Book");
-        std::fs::write(book.join(".pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(book.join(".pinax/profiles/article.toml"), "").expect("written");
         std::fs::write(
             book.join("+document.toml"),
             "[document]\nreferences = \"works.toml\"\n",
@@ -3415,7 +3420,7 @@ mod tests {
     #[test]
     fn the_citation_switch_prints_works_by_number_or_by_key_in_every_note() {
         let (root, mut workspace) = workspace(&[
-            ".pinax/profiles/book.toml",
+            ".pinax/profiles/article.toml",
             "1. One.md",
             "2. Two.md",
             "works.toml",
@@ -3425,7 +3430,7 @@ mod tests {
             "[[papers]]\nhandle = \"page-1993\"\n\n[[papers]]\nhandle = \"wald-1984\"\n",
         )
         .expect("written");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "").expect("written");
         std::fs::write(
             root.path().join("+document.toml"),
             "[document]\nreferences = \"works.toml\"\n",

@@ -1415,7 +1415,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -1594,7 +1594,7 @@ mod tests {
     fn pane(text: &str) -> (tempfile::TempDir, NotePane) {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "")
+        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "")
             .expect("the profile is written");
         let path = root.path().join("Note.md");
         std::fs::write(&path, text).expect("the note is written");
@@ -1859,7 +1859,7 @@ mod tests {
 
         // The profile can show the line again, the text unchanged.
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[editor]\nfinal_empty_line = true\n",
         )
         .expect("written");
@@ -1924,7 +1924,7 @@ mod tests {
         let (root, mut pane) = pane("text");
         let before = pane.style.text.size;
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[typography]\nbase_size = \"20pt\"\n",
         )
         .expect("written");
@@ -1951,7 +1951,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -1992,7 +1992,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(folder.path().join(".pinax/profiles")).expect("the anchor");
         std::fs::write(
-            folder.path().join(".pinax/profiles/book.toml"),
+            folder.path().join(".pinax/profiles/article.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");

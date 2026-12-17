@@ -350,6 +350,16 @@ mod tests {
     }
 
     #[test]
+    fn pinaxs_default_numbers_sections_with_a_period_after_the_number() {
+        let settings = NumberingSettings::from_profile(&Profile::defaults());
+        let place = place(1, None);
+        let mut counters = Counters::new(&settings, &place, Counts::default());
+        assert_eq!(counters.heading(2).as_deref(), Some("1. "));
+        assert_eq!(counters.heading(3).as_deref(), Some("1.1. "));
+        assert_eq!(counters.heading(2).as_deref(), Some("2. "));
+    }
+
+    #[test]
     fn a_note_numbers_from_its_first_section() {
         let note = read_note(
             "# Fibers\n\n$$\na\n$$ {#a}\n\n## Within\n\n$$\nb\n$$\n\n$$\nc\n$${numbered = false}",

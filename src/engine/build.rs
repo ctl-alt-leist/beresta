@@ -249,7 +249,7 @@ mod tests {
         let profile = |style: &str| format!("[bibliography]\ncitation_style = \"{style}\"\n");
 
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             profile("numbered"),
         )
         .expect("the profile");
@@ -266,7 +266,7 @@ mod tests {
         assert!(numbered.contains("71."), "{numbered}");
 
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             profile("key"),
         )
         .expect("the profile");
@@ -284,7 +284,7 @@ mod tests {
     fn an_svg_figure_is_sized_by_its_view_and_printed_as_vectors() {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("the profile");
+        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "").expect("the profile");
         std::fs::create_dir(root.path().join("+figures")).expect("the figures");
         std::fs::write(
             root.path().join("+figures/wide.svg"),

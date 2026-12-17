@@ -1454,7 +1454,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         let anchor = root.path().join(".pinax/profiles");
         std::fs::create_dir_all(&anchor).expect("the anchor is made");
-        std::fs::write(anchor.join("book.toml"), "").expect("the profile is written");
+        std::fs::write(anchor.join("article.toml"), "").expect("the profile is written");
         let mut issues = Vec::new();
         let profile = Profile::resolve(root.path(), None, &mut issues).expect("it resolves");
 
@@ -1761,7 +1761,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -1902,7 +1902,7 @@ mod tests {
         let text = "# Title\n\n## First\n\n## Second\n\nText.\n";
         let profile = "[typography.headings]\nsection_numbered = true\n\
             section_number_style = \"upper-roman\"\nnumber_suffix_text = \". \"\n";
-        let files = [(".pinax/profiles/book.toml", profile)];
+        let files = [(".pinax/profiles/article.toml", profile)];
         let drawn = view_among_with(text, None, &files);
         let shown = texts(&drawn);
         assert!(shown.contains("I.First"), "{shown}");

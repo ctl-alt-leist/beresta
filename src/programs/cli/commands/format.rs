@@ -71,7 +71,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
+            root.path().join(".pinax/profiles/article.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");
