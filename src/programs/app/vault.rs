@@ -148,7 +148,7 @@ fn read_folder(folder: &Path) -> Vec<Node> {
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A vault in a temporary folder holding `files`, each a relative path

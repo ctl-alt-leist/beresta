@@ -4,27 +4,11 @@
 //! `--pages <project>` shows a document's pages as they print.
 
 mod app;
-mod completing;
-mod export;
-mod files;
-mod find;
 mod gpu;
 mod menu;
-mod note;
-mod outline;
-mod pdf;
-mod quick_open;
-mod reading;
-mod search;
-mod sidebar;
-mod state;
-mod ui;
-mod vault;
-mod view;
 mod watch;
-mod workspace;
 
-use crate::workspace::FieldChange;
+use pinax_app::workspace::FieldChange;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -33,7 +17,7 @@ use pinax::project::Project;
 use winit::event_loop::EventLoop;
 
 use app::{App, Mode};
-use view::DESK;
+use pinax_app::view::DESK;
 
 /// The app's icon: the partial-derivative sign written on graph paper.
 const ICON: &[u8] = include_bytes!("icon/icon.png");
@@ -208,7 +192,7 @@ fn main() -> ExitCode {
                 pane.relayout();
                 for character in request.typed.as_deref().unwrap_or_default().chars() {
                     pane.key(
-                        note::Action::Type(character.to_string()),
+                        pinax_app::note::Action::Type(character.to_string()),
                         std::time::Instant::now(),
                     );
                 }
@@ -272,11 +256,11 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use crate::app::Mode;
-    use crate::view::PageView;
     use pinax::document::layout::fonts::FontBook;
     use pinax::document::layout::pages::{Item, Page};
     use pinax::document::layout::style::RuleStyle;
     use pinax::document::layout::units::Color;
+    use pinax_app::view::PageView;
 
     #[test]
     fn the_command_line_names_a_target_pages_and_a_snapshot() {
@@ -325,11 +309,12 @@ mod tests {
 
     #[test]
     fn a_note_opens_in_the_remembered_vault_when_that_holds_it() {
-        let root = crate::vault::tests::vault_of(&[
-            "Book/.pinax/book.toml",
-            "Book/One.md",
-            "Loose/Two.md",
-        ]);
+        let root = tempfile::tempdir().expect("a temporary directory");
+        for file in ["Book/.pinax/book.toml", "Book/One.md", "Loose/Two.md"] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("it is made");
+            std::fs::write(&path, file).expect("the file is written");
+        }
         let one = root.path().join("Book/One.md");
         assert_eq!(vault_for(&one, Some(root.path())), root.path());
         let elsewhere = root.path().join("Loose");

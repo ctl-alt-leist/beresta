@@ -8,8 +8,8 @@
 use pinax::editor::Command;
 use pinax::editor::jumps::Landmark;
 
-use crate::export::Scope;
-use crate::files::FileAction;
+use pinax_app::export::Scope;
+use pinax_app::files::FileAction;
 use winit::keyboard::{Key, ModifiersState};
 
 /// ⌘ on a Mac, Control elsewhere.
@@ -594,7 +594,7 @@ mod tests {
             assert_eq!(action, Action::Type(text.to_owned()));
         }
     }
-    use crate::note::{self, Action};
+    use pinax_app::note::{self, Action};
 
     #[test]
     fn every_editing_item_replays_the_key_that_runs_its_command() {

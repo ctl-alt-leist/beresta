@@ -20,16 +20,16 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-use crate::export::{self, Scope};
-use crate::files::FileAction;
 use crate::gpu::Gpu;
 use crate::menu::{Choice, Deed, Fit, Press};
-use crate::note::{self, Action};
-use crate::state::{self, Remembered};
-use crate::ui::{self, LabelLook, MUTED, Ui};
-use crate::view::{self, DESK, LINE, PageView};
 use crate::watch::{self, Watcher};
-use crate::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
+use pinax_app::export::{self, Scope};
+use pinax_app::files::FileAction;
+use pinax_app::note::{self, Action};
+use pinax_app::state::{self, Remembered};
+use pinax_app::ui::{self, LabelLook, MUTED, Ui};
+use pinax_app::view::{self, DESK, LINE, PageView};
+use pinax_app::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
 
 /// What wakes the event loop besides the window: files changed on disk, as
 /// the watcher hands them over, or an item chosen from the menu bar.

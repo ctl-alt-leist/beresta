@@ -97,6 +97,12 @@ pub struct Ui {
     pub book: FontBook,
 }
 
+impl Default for Ui {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Ui {
     /// The chrome, with no faces loaded yet.
     #[must_use]

@@ -7,6 +7,10 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "pinax_app"
+path = "lib.rs"
+
 [[bin]]
 name = "pinax-app"
 path = "main.rs"
