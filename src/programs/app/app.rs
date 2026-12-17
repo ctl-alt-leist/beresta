@@ -14,8 +14,8 @@ use vello::Scene;
 use vello::kurbo::Affine;
 use vello::peniko::ImageBrush;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
@@ -381,6 +381,7 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        self.place_input_method();
         let scale = self.scale();
         self.compose(scale);
         if let Some((_, gpu)) = self.window.as_mut()
@@ -420,6 +421,47 @@ impl App {
                 // The window reports its new size as a resize, which refits the desk.
                 let _ = window.request_inner_size(LogicalSize::new(f64::from(width), height));
             }
+        }
+    }
+
+    /// What an input method sends: the text it is composing, shown at the
+    /// caret, and then the text it gives, typed as a key that types it would
+    /// be. True when what is drawn changed.
+    fn take_input_method(&mut self, ime: Ime) -> bool {
+        let given = match (&mut self.mode, ime) {
+            (Mode::Workspace(workspace), Ime::Preedit(text, _)) => {
+                workspace.composing = text;
+                None
+            }
+            (Mode::Workspace(workspace), Ime::Commit(text)) => {
+                workspace.composing.clear();
+                Some(text)
+            }
+            (Mode::Workspace(workspace), Ime::Disabled) => {
+                workspace.composing.clear();
+                None
+            }
+            _ => None,
+        };
+
+        given.is_none_or(|text| {
+            self.key(&Press::typed(&text));
+            true
+        })
+    }
+
+    /// Tells the input method where the caret is, so what it offers opens
+    /// beside it.
+    fn place_input_method(&self) {
+        let area = match &self.mode {
+            Mode::Workspace(workspace) => workspace.caret_area(),
+            _ => None,
+        };
+        if let (Some((window, _)), Some(((x, y), (width, height)))) = (&self.window, area) {
+            window.set_ime_cursor_area(
+                LogicalPosition::new(f64::from(x), f64::from(y)),
+                LogicalSize::new(f64::from(width), f64::from(height)),
+            );
         }
     }
 
@@ -955,6 +997,9 @@ impl ApplicationHandler<Wake> for App {
                 Ok((window, gpu)) => {
                     let size = window.inner_size().to_logical(window.scale_factor());
                     self.resize((size.width, size.height));
+                    // Accents from dead keys, and the input methods of
+                    // other scripts, compose their text through the app.
+                    window.set_ime_allowed(true);
                     window.request_redraw();
                     self.window = Some((window, gpu));
                 }
@@ -1092,6 +1137,11 @@ impl ApplicationHandler<Wake> for App {
                     modifiers: self.modifiers,
                 };
                 if event.state == ElementState::Pressed && self.key(&press) {
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::Ime(ime) => {
+                if self.take_input_method(ime) {
                     self.request_redraw();
                 }
             }

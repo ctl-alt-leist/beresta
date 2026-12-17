@@ -244,6 +244,9 @@ pub struct Workspace {
     pub file_menu: Option<FileMenu>,
     /// A file or folder to show in the Finder.
     pub wants_reveal: Option<PathBuf>,
+    /// The text an input method is composing, not yet in the note: a dead
+    /// key's accent, or the kana before they become kanji.
+    pub composing: String,
     /// What has the keyboard.
     pub focus: Focus,
     /// The note's pages, while they are shown in place of the note.
@@ -283,6 +286,7 @@ impl Workspace {
             reading: None,
             file_menu: None,
             wants_reveal: None,
+            composing: String::new(),
             focus: Focus::Note,
             paged: None,
             citations: None,
@@ -543,6 +547,62 @@ impl Workspace {
                 top + (pane.top() - pane.scroll as f32) * zoom,
             )
         })
+    }
+
+    /// Where the note's caret is in the window, its top left corner and its
+    /// size, while the note has the keyboard: an input method puts what it
+    /// offers beside it.
+    #[must_use]
+    pub fn caret_area(&self) -> Option<((f32, f32), (f32, f32))> {
+        let is_typing = self.focus == Focus::Note
+            && self.paged.is_none()
+            && self.reading.is_none()
+            && self.quick_open.is_none()
+            && self.sidebar.renaming.is_none();
+        let (left, top) = self.column_origin();
+        let zoom = self.zoom();
+        let caret = self.note.as_ref().filter(|_| is_typing).and_then(|pane| {
+            let head = pane.editor.selection().main().head;
+            pane.view.caret(head)
+        });
+
+        caret.map(|caret| {
+            (
+                (left + caret.x * zoom, top + caret.top * zoom),
+                (1.0, caret.height * zoom),
+            )
+        })
+    }
+
+    /// What is drawn of the text being composed: set at the caret over the
+    /// note, underlined, as macOS shows text not yet given.
+    fn composing_items(&mut self) -> Vec<Item> {
+        let size = self
+            .note
+            .as_ref()
+            .map_or(ui::SIZE, |pane| pane.style.text.size * self.zoom());
+        let area = self.caret_area().filter(|_| !self.composing.is_empty());
+        let mut items = Vec::new();
+        if let Some(((x, top), (_, height))) = area {
+            let look = LabelLook {
+                size,
+                ..LabelLook::PLAIN
+            };
+            let width = self.ui.width(&self.composing, look);
+            let baseline = ui::baseline_in(top, height, look);
+            items.push(ui::fill((x, top), (width + 2.0, height), PAPER));
+            items.extend(
+                self.ui
+                    .label(&self.composing, look, (x + 1.0, baseline), width + 2.0),
+            );
+            items.push(ui::fill(
+                (x + 1.0, baseline + 0.2 * size),
+                (width, 1.0),
+                ui::TEXT,
+            ));
+        }
+
+        items
     }
 
     /// The point `(x, y)` of the window in the note's column.
@@ -1603,6 +1663,7 @@ impl Workspace {
         }
         items.extend(self.status_bar());
         items.extend(self.completion_items());
+        items.extend(self.composing_items());
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
         }
@@ -1983,6 +2044,34 @@ mod tests {
         workspace.act(FileAction::Rename, root.path());
         assert!(root.path().is_dir());
         assert!(workspace.sidebar.renaming.is_none());
+    }
+
+    #[test]
+    fn text_being_composed_is_shown_at_the_caret_while_the_note_has_the_keyboard() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let one = root.path().join("One.md");
+        std::fs::write(&one, "First line.\n\nSecond paragraph, longer.\n").expect("written");
+        workspace.open(&one);
+        let height = workspace.visible_height();
+        let (start, _) = workspace.caret_area().expect("the caret");
+        workspace.note.as_mut().expect("a note").go_to(20, height);
+        let ((x, y), (_, tall)) = workspace.caret_area().expect("the caret");
+        assert!(y > start.1 + 0.5 * tall, "it is on the second paragraph");
+        let (left, _) = workspace.column_origin();
+        assert!(x > left, "{x} beyond {left}");
+
+        assert_eq!(workspace.composing_items().len(), 0);
+        workspace.composing = "´".to_owned();
+        assert_ne!(workspace.composing_items().len(), 0);
+
+        // In the reader, or while a name is written, the note does not
+        // have the keyboard.
+        workspace.toggle_reading();
+        assert_eq!(workspace.caret_area(), None);
+        assert_eq!(workspace.composing_items().len(), 0);
+        workspace.toggle_reading();
+        workspace.act(FileAction::Rename, &one);
+        assert_eq!(workspace.caret_area(), None);
     }
 
     #[test]

@@ -38,6 +38,17 @@ pub struct Press {
 }
 
 impl Press {
+    /// The press of a key that types `text` and nothing more, as an input
+    /// method gives it.
+    #[must_use]
+    pub fn typed(text: &str) -> Self {
+        Self {
+            key: Key::Character(text.into()),
+            text: Some(text.to_owned()),
+            modifiers: ModifiersState::empty(),
+        }
+    }
+
     /// A press of the key named `key`, a character, with `modifiers`.
     fn of(key: &str, modifiers: ModifiersState) -> Self {
         Self {
@@ -566,6 +577,15 @@ fn code(key: &str) -> Option<muda::accelerator::Code> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_input_method_gives_is_typed_into_the_note() {
+        for text in ["é", "日本語", "$"] {
+            let press = Press::typed(text);
+            let action = note::action(&press.key, press.text.as_deref(), press.modifiers);
+            assert_eq!(action, Action::Type(text.to_owned()));
+        }
+    }
     use crate::note::{self, Action};
 
     #[test]
