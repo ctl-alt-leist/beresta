@@ -357,6 +357,11 @@ mod tests {
         assert_eq!(counters.heading(2).as_deref(), Some("1. "));
         assert_eq!(counters.heading(3).as_deref(), Some("1.1. "));
         assert_eq!(counters.heading(2).as_deref(), Some("2. "));
+        assert!(
+            settings.equations.numbered,
+            "an article numbers its equations"
+        );
+        assert_eq!(counters.equation(true).as_deref(), Some("(1)"));
     }
 
     #[test]

@@ -2,8 +2,9 @@
 # when none is named.
 #
 # An article runs on without dividers: no full-page titles for its parts,
-# sections numbered "1. " and "1.1. ", and works cited by number in the order
-# they are first cited. Extend it from a profile of your own, or a journal's:
+# sections numbered "1. " and "1.1. ", works cited by number in the order
+# they are first cited, and display equations numbered (1), (2), through the
+# whole article. Extend it from a profile of your own, or a journal's:
 #
 #     extends = "defaults/article"
 
@@ -14,6 +15,9 @@ subsection_numbered = true
 subsubsection_numbered = false
 number_suffix_text = ". "          # "1. Introduction"
 number_nested = true
+
+[equations]
+numbered = true                     # (1), (2), ...; one equation sets {numbered = false}
 
 [layout.design]
 title_pages = false
