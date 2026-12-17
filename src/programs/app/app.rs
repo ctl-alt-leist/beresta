@@ -20,6 +20,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+use crate::export::{self, Scope};
 use crate::files::FileAction;
 use crate::gpu::Gpu;
 use crate::menu::{Choice, Deed, Fit, Press};
@@ -38,6 +39,8 @@ pub enum Wake {
     Changed(Vec<PathBuf>),
     /// A menu item was chosen.
     Chose(Choice),
+    /// An export finished, with what to say of it.
+    Exported(Result<String, String>),
 }
 
 /// The window's size on first opening, in points.
@@ -87,6 +90,8 @@ pub struct App {
     window: Option<(Arc<Window>, Gpu)>,
     /// The way into the event loop for the watcher, once it runs.
     proxy: Option<EventLoopProxy<Wake>>,
+    /// Whether an export is being built.
+    is_exporting: bool,
     /// The menu bar, once the app is running.
     #[cfg(target_os = "macos")]
     menus: Option<crate::menu::Menus>,
@@ -132,6 +137,7 @@ impl App {
             state_folder,
             window: None,
             proxy: None,
+            is_exporting: false,
             #[cfg(target_os = "macos")]
             menus: None,
             watcher: None,
@@ -450,6 +456,30 @@ impl App {
         })
     }
 
+    /// Saves the open note and builds `scope` of it to a PDF on a thread of
+    /// its own, its result coming back as a wake; one export at a time.
+    fn export(&mut self, scope: Scope) {
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            workspace.save();
+            let note = workspace.note_path();
+            let started = match (note, &self.proxy) {
+                _ if self.is_exporting => Err("An export is already being built".to_owned()),
+                (None, _) => Err("Open a note to export it, or its document".to_owned()),
+                (Some(path), Some(proxy)) => export::target(&path, scope).map(|target| {
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let said = export::run(&target);
+                        drop(proxy.send_event(Wake::Exported(said)));
+                    });
+                }),
+                (Some(_), None) => Err("Export is not available here".to_owned()),
+            };
+            self.is_exporting = started.is_ok();
+            workspace.message =
+                Some(started.map_or_else(|failure| failure, |()| "Exporting…".to_owned()));
+        }
+    }
+
     /// Tells the input method where the caret is, so what it offers opens
     /// beside it.
     fn place_input_method(&self) {
@@ -635,6 +665,10 @@ impl App {
             },
             Deed::Fit { fit, .. } => {
                 self.fit_window(fit);
+                true
+            }
+            Deed::Export(scope) => {
+                self.export(scope);
                 true
             }
             Deed::File(action) => match &mut self.mode {
@@ -1026,6 +1060,13 @@ impl ApplicationHandler<Wake> for App {
             }
             Wake::Chose(choice) => {
                 if self.choose(choice, event_loop) {
+                    self.request_redraw();
+                }
+            }
+            Wake::Exported(said) => {
+                self.is_exporting = false;
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.message = Some(said.unwrap_or_else(|failure| failure));
                     self.request_redraw();
                 }
             }

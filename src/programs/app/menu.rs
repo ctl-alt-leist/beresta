@@ -8,6 +8,7 @@
 use pinax::editor::Command;
 use pinax::editor::jumps::Landmark;
 
+use crate::export::Scope;
 use crate::files::FileAction;
 use winit::keyboard::{Key, ModifiersState};
 
@@ -77,6 +78,8 @@ pub enum Deed {
     },
     /// Does something to the open note's file.
     File(FileAction),
+    /// Builds the open note's document, or the note alone, to a PDF.
+    Export(Scope),
     /// Saves and quits.
     Quit,
 }
@@ -118,6 +121,8 @@ pub enum Choice {
     NewFolder,
     /// Does something to the open note's file.
     File(FileAction),
+    /// Builds the open note's document, or the note alone, to a PDF.
+    Export(Scope),
     /// Saves the note.
     Save,
     /// Undoes.
@@ -199,6 +204,7 @@ impl Choice {
             Self::NewNote => press("n", COMMAND),
             Self::NewFolder => press("n", COMMAND | shift),
             Self::File(action) => Deed::File(action),
+            Self::Export(scope) => Deed::Export(scope),
             Self::Save => press("s", COMMAND),
             Self::Undo => press("z", COMMAND),
             Self::Redo => press("z", COMMAND | shift),
@@ -279,6 +285,8 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Some(("Quick Open…", Choice::QuickOpen)),
                 None,
                 Some(("Save", Choice::Save)),
+                Some(("Export Document as PDF", Choice::Export(Scope::Document))),
+                Some(("Export Note as PDF", Choice::Export(Scope::Note))),
                 None,
                 Some(("Rename Note…", Choice::File(FileAction::Rename))),
                 Some(("Move Note to Trash", Choice::File(FileAction::Trash))),

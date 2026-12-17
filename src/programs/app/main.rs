@@ -5,6 +5,7 @@
 
 mod app;
 mod completing;
+mod export;
 mod files;
 mod find;
 mod gpu;
