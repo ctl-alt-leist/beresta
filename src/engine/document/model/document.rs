@@ -6,12 +6,25 @@ use std::collections::BTreeMap;
 
 use crate::document::format::syntax::Span;
 use crate::document::model::numbering::{Counts, NoteNumbers, NumberingSettings, number_note};
-use crate::document::model::{Block, Inline, InlineKind, Note, read_note};
+use crate::document::model::{Block, Inline, InlineKind, Note, read_note, reference_key};
 use crate::issues::Issue;
 use crate::project::{NotePlace, Project, ProjectError};
 
 /// The prefixes of keys that refer into the document rather than to the bibliography.
 const DOCUMENT_REFERENCE_PREFIXES: [&str; 2] = ["eq:", "fig:"];
+
+/// `key` without a file extension, so `fig:ray-fiber.png` names the figure
+/// `fig:ray-fiber`.
+fn bare_key(key: &str) -> &str {
+    key.rsplit_once('.')
+        .filter(|(_, extension)| {
+            !extension.is_empty()
+                && extension
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+        })
+        .map_or(key, |(stem, _)| stem)
+}
 
 /// How a citation of a work in the bibliography prints.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -227,21 +240,35 @@ impl Document {
     /// so `[@fig:ray-fiber.png]` finds `[@fig:ray-fiber]`.
     #[must_use]
     pub fn reference_text(&self, key: &str) -> Option<&str> {
-        let bare = key
-            .rsplit_once('.')
-            .filter(|(_, extension)| {
-                !extension.is_empty()
-                    && extension
-                        .chars()
-                        .all(|character| character.is_ascii_alphanumeric())
-            })
-            .map_or(key, |(stem, _)| stem);
+        let bare = bare_key(key);
         let text = self
             .references
             .get(key)
             .or_else(|| self.references.get(bare));
 
         text.map(String::as_str)
+    }
+
+    /// Where the figure or equation `key` names is written: the place of
+    /// its note among the document's notes, and the offset in that note's
+    /// source where it begins. The first with the name is the one.
+    #[must_use]
+    pub fn reference_place(&self, key: &str) -> Option<(usize, usize)> {
+        let bare = bare_key(key);
+
+        self.notes
+            .iter()
+            .enumerate()
+            .find_map(|(n, document_note)| {
+                document_note
+                    .note
+                    .each_block()
+                    .into_iter()
+                    .find(|block| {
+                        reference_key(block).is_some_and(|found| found == key || found == bare)
+                    })
+                    .map(|block| (n, block.span.start))
+            })
     }
 
     fn check_citations(&self, project: &Project) -> Vec<Issue> {
@@ -409,6 +436,21 @@ mod tests {
         assert_eq!(document.citation_numbers["a-1999"], 1);
         assert_eq!(document.citation_numbers["c-2001"], 2);
         assert!(!document.citation_numbers.contains_key("b-2000"));
+    }
+
+    #[test]
+    fn a_reference_finds_the_note_and_the_place_its_figure_or_equation_is_written() {
+        let two = "Words.\n\n$$\ny = 2\n$$\n{#later}\n\n::: figure ray.svg\n\nA ray.\n\n:::\n";
+        let (_root, project) = project(&[("1. One.md", "First.\n"), ("2. Two.md", two)]);
+        let document = Document::read(&project).expect("it reads");
+        assert_eq!(
+            document.reference_place("eq:later"),
+            Some((1, two.find("$$").expect("the display")))
+        );
+        let figure = Some((1, two.find(":::").expect("the figure")));
+        assert_eq!(document.reference_place("fig:ray"), figure);
+        assert_eq!(document.reference_place("fig:ray.svg"), figure);
+        assert_eq!(document.reference_place("eq:nowhere"), None);
     }
 
     #[test]

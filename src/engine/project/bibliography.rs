@@ -31,6 +31,8 @@ pub struct Reference {
     pub doi: Option<String>,
     /// Its address.
     pub url: Option<String>,
+    /// The name of its PDF, which sits beside the bibliography's file.
+    pub file_name: Option<String>,
 }
 
 /// The works a project cites from, by handle.
@@ -117,6 +119,35 @@ impl Bibliography {
         self.references.get(handle)
     }
 
+    /// The PDF of the work `handle`, beside the bibliography's file, the
+    /// file found through any link to it; none when the entry names no PDF
+    /// or the PDF is not there.
+    #[must_use]
+    pub fn paper(&self, handle: &str) -> Option<PathBuf> {
+        let file_name = self.get(handle)?.file_name.as_ref()?;
+        let library = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let paper = library.parent()?.join(file_name);
+
+        paper.is_file().then_some(paper)
+    }
+
+    /// The address the work `handle` can be read at: its own, its DOI's,
+    /// or its arXiv page's.
+    #[must_use]
+    pub fn address(&self, handle: &str) -> Option<String> {
+        let reference = self.get(handle)?;
+        let doi = reference
+            .doi
+            .as_ref()
+            .map(|doi| format!("https://doi.org/{doi}"));
+        let arxiv = reference
+            .arxiv
+            .as_ref()
+            .map(|arxiv| format!("https://arxiv.org/abs/{arxiv}"));
+
+        reference.url.clone().or(doi).or(arxiv)
+    }
+
     /// The entry for `handle` as the file writes it, from its table's
     /// header to the next table; none when the file cannot be read or holds
     /// no such entry.
@@ -193,5 +224,46 @@ mod tests {
         assert_eq!(reference.year.as_deref(), Some("1993"));
         assert_eq!(reference.title, "Information in Black Hole Radiation");
         assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn a_work_is_found_as_its_pdf_beside_the_library_or_at_its_address() {
+        let directory = tempfile::tempdir().unwrap();
+        let shelf = directory.path().join("shelf");
+        std::fs::create_dir(&shelf).unwrap();
+        let path = shelf.join("library.toml");
+        let text = r#"
+            [[papers]]
+            handle = "page-1993"
+            file_name = "page.pdf"
+            arxiv = "hep-th/9306083"
+            doi = "10.1103/PhysRevLett.71.3743"
+
+            [[papers]]
+            handle = "kogut-susskind-1975"
+            file_name = "missing.pdf"
+            arxiv = "hep-lat/0001"
+        "#;
+        std::fs::write(&path, text).unwrap();
+        std::fs::write(shelf.join("page.pdf"), "%PDF").unwrap();
+        // The project reaches the library through a link, as the vault does.
+        let link = directory.path().join("linked.toml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let bibliography = Bibliography::read(&link, &mut Vec::new()).unwrap();
+
+        assert_eq!(
+            bibliography.paper("page-1993"),
+            Some(std::fs::canonicalize(shelf.join("page.pdf")).unwrap())
+        );
+        assert_eq!(bibliography.paper("kogut-susskind-1975"), None);
+        assert_eq!(
+            bibliography.address("page-1993").as_deref(),
+            Some("https://doi.org/10.1103/PhysRevLett.71.3743")
+        );
+        assert_eq!(
+            bibliography.address("kogut-susskind-1975").as_deref(),
+            Some("https://arxiv.org/abs/hep-lat/0001")
+        );
+        assert_eq!(bibliography.address("nobody"), None);
     }
 }

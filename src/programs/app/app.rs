@@ -549,9 +549,15 @@ impl App {
         match &mut self.mode {
             Mode::Workspace(workspace) => {
                 let before = workspace.note_path();
-                workspace.press(pointer, extend);
+                let follows = self.modifiers.super_key() && workspace.follow(pointer);
+                if !follows {
+                    workspace.press(pointer, extend);
+                }
                 let wants_vault = std::mem::take(&mut workspace.wants_vault);
-                if workspace.note_path() != before {
+                if let Some(address) = workspace.wants_address.take() {
+                    open_address(&address);
+                }
+                if workspace.note_path() != before || follows {
                     self.remember();
                     self.update_title();
                 }
@@ -563,6 +569,18 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Opens `address` in the system's own handler for it: a web page in the
+/// browser, a mail address in the mail program.
+fn open_address(address: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // The browser reports its own failures; the app has nothing to add.
+    drop(std::process::Command::new(opener).arg(address).spawn());
 }
 
 /// The zoom step a key moves to from `step`: ⌘= or ⌘+ a step in, ⌘- a

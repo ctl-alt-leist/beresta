@@ -16,6 +16,7 @@ use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
 use pinax::editor::asides::{self, Aside, Sources};
 use pinax::editor::completion::Names;
+use pinax::editor::follow::{self, Destination};
 use pinax::editor::highlight::{self, Language};
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
@@ -222,6 +223,16 @@ pub struct NotePane {
     references: Option<NoteView>,
     /// The language of a file edited as plain text, which is not a note.
     pub language: Option<Language>,
+}
+
+/// What following a link opens: a file in the app, or an address in the
+/// browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// A file.
+    File(PathBuf),
+    /// A web address.
+    Address(String),
 }
 
 /// Whether the file at `path` is a note, which is set as it prints rather
@@ -884,6 +895,57 @@ impl NotePane {
         self.relayout();
 
         offset
+    }
+
+    /// Where the link, wikilink, or citation at `(x, y)` of the column
+    /// leads, if one is there; nothing in a plain file.
+    #[must_use]
+    pub fn destination_at(&self, (x, y): (f32, f32)) -> Option<Destination> {
+        self.view
+            .under(x, y)
+            .filter(|_| self.language.is_none())
+            .and_then(|offset| {
+                follow::destination_at(self.editor.text(), self.editor.tree(), offset)
+            })
+    }
+
+    /// Puts the cursor at `offset` and scrolls it into a window `height` of
+    /// the column's points tall, as a jump does: away from the edges.
+    pub fn go_to(&mut self, offset: usize, height: f64) {
+        self.aside = None;
+        self.editor.set_has_cursor(true);
+        self.editor.select(offset, offset);
+        self.relayout();
+        self.jumped = true;
+        self.reveal_cursor(height);
+    }
+
+    /// Where the figure or equation `key` is written in the project: the
+    /// path of its note, and the offset in it; none outside a project or
+    /// for a key that names nothing.
+    #[must_use]
+    pub fn reference_place(&self, key: &str) -> Option<(PathBuf, usize)> {
+        self.among.as_ref().and_then(|among| {
+            among.document.reference_place(key).map(|(n, offset)| {
+                let place = &among.document.notes[n].place.relative;
+                (among.project.root.join(place), offset)
+            })
+        })
+    }
+
+    /// The work `key`'s PDF in the library, or else the address it can be
+    /// read at.
+    #[must_use]
+    pub fn work(&self, key: &str) -> Option<Opened> {
+        let bibliography = self
+            .among
+            .as_ref()
+            .and_then(|among| among.project.bibliography.as_ref())?;
+
+        bibliography
+            .paper(key)
+            .map(Opened::File)
+            .or_else(|| bibliography.address(key).map(Opened::Address))
     }
 
     /// The pointer, held, moved to `(x, y)`: the selection runs from where

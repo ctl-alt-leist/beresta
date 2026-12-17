@@ -13,6 +13,7 @@ pub mod asides;
 pub mod change;
 mod commands;
 pub mod completion;
+pub mod follow;
 mod formatting;
 pub mod highlight;
 pub mod history;

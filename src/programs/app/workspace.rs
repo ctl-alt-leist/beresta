@@ -12,7 +12,7 @@ use pinax::document::layout::pages::{Item, Page};
 use pinax::document::model::CitationStyle;
 
 use crate::find::{FindBar, SearchPanel};
-use crate::note::{GUTTER, NotePane};
+use crate::note::{GUTTER, NotePane, Opened};
 use crate::pdf::PdfPages;
 use crate::quick_open::{self, QuickOpen};
 use crate::search::Hit;
@@ -23,6 +23,7 @@ use crate::vault::Vault;
 use crate::view::PageView;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::render::screen::PAPER;
+use pinax::editor::follow::Destination;
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -199,6 +200,9 @@ pub struct Workspace {
     hovered: Option<Control>,
     /// Whether a press asked for another vault, which the app chooses.
     pub wants_vault: bool,
+    /// A web address a followed link asked for, which the app opens in the
+    /// browser.
+    pub wants_address: Option<String>,
     /// The find bar, while it is open.
     pub find: Option<FindBar>,
     /// The vault search, while it is open in the sidebar.
@@ -235,6 +239,7 @@ impl Workspace {
             zoom_step: DEFAULT_ZOOM,
             hovered: None,
             wants_vault: false,
+            wants_address: None,
             find: None,
             search: None,
             focus: Focus::Note,
@@ -591,6 +596,90 @@ impl Workspace {
         }
 
         panel.is_some() || self.press_beneath(point, extend, now)
+    }
+
+    /// Follows the link, wikilink, or citation at `point` of the note: a
+    /// wikilink opens its note; a reference to a figure or an equation
+    /// goes to it, in its own note; a citation opens its work's PDF from
+    /// the library, or else its address; a link opens its address, or the
+    /// file it names beside the note. False when nothing there leads
+    /// anywhere, and the press goes on as a press.
+    pub fn follow(&mut self, point: (f32, f32)) -> bool {
+        let column = self.in_column(point);
+        let found = self
+            .note
+            .as_ref()
+            .and_then(|pane| pane.destination_at(column));
+        if let Some(destination) = &found {
+            match destination {
+                Destination::Note(name) => self.follow_wikilink(name),
+                Destination::Key(key) => self.follow_key(key),
+                Destination::Address(address) => self.follow_address(address),
+            }
+        }
+
+        found.is_some()
+    }
+
+    fn follow_wikilink(&mut self, name: &str) {
+        let wanted = Path::new(name);
+        let notes: Vec<PathBuf> = self
+            .vault
+            .notes()
+            .into_iter()
+            .map(|note| note.path.clone())
+            .collect();
+        let by_path = notes.iter().find(|path| {
+            path.strip_prefix(&self.vault.root)
+                .is_ok_and(|relative| relative.with_extension("") == wanted)
+        });
+        // A bare name finds the note of that name wherever it is.
+        let by_name = || {
+            notes
+                .iter()
+                .find(|path| path.file_stem() == wanted.file_name())
+        };
+        match by_path.or_else(by_name).cloned() {
+            Some(path) => self.open_note(&path),
+            None => self.message = Some(format!("No note {name} in the vault")),
+        }
+    }
+
+    fn follow_key(&mut self, key: &str) {
+        let height = self.visible_height();
+        let place = self
+            .note
+            .as_ref()
+            .and_then(|pane| pane.reference_place(key));
+        let work = self.note.as_ref().and_then(|pane| pane.work(key));
+        match (place, work) {
+            (Some((path, offset)), _) => {
+                if self.note_path().as_deref() != Some(path.as_path()) {
+                    self.open_note(&path);
+                }
+                if let Some(pane) = self.note.as_mut() {
+                    pane.go_to(offset, height);
+                }
+            }
+            (None, Some(Opened::File(paper))) => self.open_pdf(&paper),
+            (None, Some(Opened::Address(address))) => self.wants_address = Some(address),
+            (None, None) => {
+                self.message = Some(format!("Nothing to open for {key}"));
+            }
+        }
+    }
+
+    fn follow_address(&mut self, address: &str) {
+        let is_web = address.contains("://") || address.starts_with("mailto:");
+        let beside = self
+            .note_path()
+            .and_then(|note| note.parent().map(|folder| folder.join(address)))
+            .filter(|path| path.exists());
+        match (is_web, beside) {
+            (true, _) => self.wants_address = Some(address.to_owned()),
+            (false, Some(path)) => self.open(&path),
+            (false, None) => self.message = Some(format!("No file {address} beside the note")),
+        }
     }
 
     /// What a press at `point` lands on.
@@ -1344,6 +1433,101 @@ mod tests {
         workspace.zoom_to(workspace.zoom_step + 1);
         let zoomed = workspace.fitting_width(false);
         assert!((zoomed - workspace.zoom() * page - 2.0 * PAGE_CUSHION).abs() < 0.01);
+    }
+
+    /// The window point amid what is drawn of the first `mark` in the
+    /// open note's text.
+    fn point_on(workspace: &Workspace, mark: &str) -> (f32, f32) {
+        let pane = workspace.note.as_ref().expect("a note");
+        let start = pane.editor.text().find(mark).expect("the mark");
+        let carets: Vec<_> = (start..=start + mark.len())
+            .filter_map(|offset| pane.view.caret(offset))
+            .collect();
+        let (first, last) = (
+            carets.first().expect("drawn"),
+            carets.last().expect("drawn"),
+        );
+        let (x, y) = workspace.column_origin();
+        let zoom = workspace.zoom();
+
+        (
+            x + zoom * f32::midpoint(first.x, last.x),
+            y + zoom * (first.top + 0.5 * first.height),
+        )
+    }
+
+    #[test]
+    fn a_followed_link_opens_its_note_its_figure_its_work_or_its_address() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let write = |name: &str, text: &str| {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("it is made");
+            std::fs::write(path, text).expect("it is written");
+        };
+        write(
+            ".pinax/book.toml",
+            "[bibliography]\nreferences_file = \"library.toml\"\n",
+        );
+        write(
+            "library.toml",
+            "[[papers]]\nhandle = \"page-1993\"\nfile_name = \"Two.pdf\"\n\n\
+             [[papers]]\nhandle = \"kogut-susskind-1975\"\narxiv = \"hep-lat/0001\"\n",
+        );
+        write(
+            "One.md",
+            "See [[Two]], [[Three]], [@fig:ray], [@page-1993], [@kogut-susskind-1975], \
+             [the site](https://example.org), and [the other](Two.md).\n",
+        );
+        write("Notes/Three.md", "Three.\n");
+        let two = "# Two\n\nWords.\n\n::: figure ray.svg\n\nA ray.\n\n:::\n";
+        write("Two.md", two);
+        let pdf = pinax::build::build(&root.path().join("Two.md"), None)
+            .expect("the note builds")
+            .output;
+        let mut workspace = Workspace::new(root.path(), (1200.0, 800.0));
+        let one = root.path().join("One.md");
+        let follow = |workspace: &mut Workspace, mark: &str| {
+            workspace.open(&one);
+            let point = point_on(workspace, mark);
+            assert!(workspace.follow(point), "{mark} leads somewhere");
+        };
+
+        follow(&mut workspace, "[[Two");
+        assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
+        follow(&mut workspace, "[[Three");
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("Notes/Three.md"))
+        );
+        follow(&mut workspace, "[@fig:ray");
+        assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(
+            pane.editor.selection().main().head,
+            two.find(":::").expect("the figure")
+        );
+        follow(&mut workspace, "[@page");
+        assert_eq!(
+            workspace.pdf_path(),
+            Some(std::fs::canonicalize(&pdf).expect("it is there"))
+        );
+        follow(&mut workspace, "[@kogut");
+        assert_eq!(
+            workspace.wants_address.take().as_deref(),
+            Some("https://arxiv.org/abs/hep-lat/0001")
+        );
+        follow(&mut workspace, "the site");
+        assert_eq!(
+            workspace.wants_address.take().as_deref(),
+            Some("https://example.org")
+        );
+        follow(&mut workspace, "the other");
+        assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
+        workspace.open(&one);
+        assert!(
+            !workspace.follow(point_on(&workspace, "See")),
+            "plain words lead nowhere"
+        );
     }
 
     #[test]
