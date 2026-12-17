@@ -462,6 +462,9 @@ impl App {
                 } else if letter == "p" && modifiers.shift_key() {
                     workspace.toggle_pages();
                     true
+                } else if letter == "h" && modifiers.shift_key() {
+                    workspace.toggle_outline();
+                    true
                 } else if letter == "g" && workspace.find.is_some() {
                     workspace.step_find(!modifiers.shift_key());
                     true

@@ -9,6 +9,7 @@ mod find;
 mod gpu;
 mod menu;
 mod note;
+mod outline;
 mod pdf;
 mod quick_open;
 mod search;
@@ -96,6 +97,8 @@ struct Request {
     search: Option<String>,
     /// Whether the note's pages are shown first, in place of the note.
     is_paged: bool,
+    /// Whether the outline is shown first, in place of the file tree.
+    has_outline: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -111,6 +114,8 @@ impl Request {
                 request.pages = arguments.next().map(PathBuf::from);
             } else if argument == "--paged" {
                 request.is_paged = true;
+            } else if argument == "--outline" {
+                request.has_outline = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -204,6 +209,9 @@ fn main() -> ExitCode {
             }
         }
         if let Mode::Workspace(workspace) = &mut app.mode {
+            if request.has_outline {
+                workspace.toggle_outline();
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -288,6 +296,7 @@ mod tests {
                 find: Some("gauge field".to_owned()),
                 search: None,
                 is_paged: false,
+                has_outline: false,
                 hover: Some(("[@page".to_owned(), true)),
             }
         );

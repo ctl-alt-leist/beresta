@@ -19,6 +19,7 @@ pub mod highlight;
 pub mod history;
 mod input;
 pub mod jumps;
+pub mod outline;
 pub mod preview;
 pub mod selection;
 pub mod text;

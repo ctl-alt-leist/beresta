@@ -13,6 +13,7 @@ use pinax::document::model::CitationStyle;
 
 use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane, Opened};
+use crate::outline::Outline;
 use crate::pdf::PdfPages;
 use crate::quick_open::{self, QuickOpen};
 use crate::search::Hit;
@@ -24,6 +25,7 @@ use crate::view::PageView;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::render::screen::PAPER;
 use pinax::editor::follow::Destination;
+use pinax::editor::outline::{self, Heading};
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -69,6 +71,10 @@ enum Target {
     SearchHit(Hit),
     /// The vault search's empty space.
     SearchSpace,
+    /// A heading's row in the outline, by its place among the headings.
+    OutlineRow(usize),
+    /// The outline's empty space.
+    OutlineSpace,
     /// The file tree.
     Tree,
     /// The note.
@@ -207,6 +213,8 @@ pub struct Workspace {
     pub find: Option<FindBar>,
     /// The vault search, while it is open in the sidebar.
     pub search: Option<SearchPanel>,
+    /// The outline, while it is open in the sidebar.
+    pub outline: Option<Outline>,
     /// What has the keyboard.
     pub focus: Focus,
     /// The note's pages, while they are shown in place of the note.
@@ -242,6 +250,7 @@ impl Workspace {
             wants_address: None,
             find: None,
             search: None,
+            outline: None,
             focus: Focus::Note,
             paged: None,
             citations: None,
@@ -692,10 +701,17 @@ impl Workspace {
         let search = self.search.as_ref().filter(|_| region == Region::Sidebar);
         let in_results = search.is_some() && point.1 >= SearchPanel::results_top();
         let in_field = search.is_some() && point.1 >= HEADER && !in_results;
+        let outline = self
+            .outline
+            .as_ref()
+            .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
 
         match (region, self.control_at(point)) {
             (_, Some(control)) => Target::Control(control),
             _ if on_find_bar => Target::FindBar,
+            _ if outline.is_some() => outline
+                .and_then(|panel| panel.row_at(point.1, self.headings().len()))
+                .map_or(Target::OutlineSpace, Target::OutlineRow),
             _ if in_field => Target::SearchField,
             _ if in_results => search
                 .and_then(|panel| panel.hit_at(point.1))
@@ -753,6 +769,16 @@ impl Workspace {
                 self.open_hit(&hit);
                 true
             }
+            Target::OutlineRow(n) => {
+                let height = self.visible_height();
+                let heading = self.headings().get(n).map(|heading| heading.offset);
+                if let (Some(offset), Some(pane)) = (heading, self.note.as_mut()) {
+                    self.focus = Focus::Note;
+                    pane.go_to(offset, height);
+                }
+                true
+            }
+            Target::OutlineSpace => true,
             Target::Tree => {
                 let file = self.sidebar.click(&self.vault, point.1);
                 if let Some(path) = file {
@@ -868,8 +894,32 @@ impl Workspace {
         (place, marks.len())
     }
 
+    /// The open note's headings; none for a plain file or with no note.
+    #[must_use]
+    pub fn headings(&self) -> Vec<Heading> {
+        self.note
+            .as_ref()
+            .filter(|pane| pane.language.is_none())
+            .map_or_else(Vec::new, |pane| {
+                outline::headings(pane.editor.text(), pane.editor.tree())
+            })
+    }
+
+    /// Shows the outline in the sidebar, the sidebar shown with it, or the
+    /// file tree again.
+    pub fn toggle_outline(&mut self) {
+        if self.outline.take().is_none() {
+            self.outline = Some(Outline::default());
+            self.search = None;
+            if self.sidebar.is_hidden {
+                self.toggle_sidebar();
+            }
+        }
+    }
+
     /// Opens the vault search in the sidebar, or gives it the keyboard.
     pub fn show_search(&mut self) {
+        self.outline = None;
         self.search.get_or_insert_with(SearchPanel::default);
         self.focus = Focus::Search;
         if self.sidebar.is_hidden {
@@ -938,9 +988,16 @@ impl Workspace {
             panel.hovered = row;
             changed
         });
+        let count = self.headings().len();
+        let heading_changed = self.outline.as_mut().is_some_and(|panel| {
+            let row = panel.row_at(point.1, count).filter(|_| over_sidebar);
+            let changed = row != panel.hovered;
+            panel.hovered = row;
+            changed
+        });
         let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
 
-        control_changed || row_changed || result_changed || aside_changed
+        control_changed || row_changed || result_changed || heading_changed || aside_changed
     }
 
     /// A right press at `point`: a citation there shows its works as the
@@ -980,10 +1037,14 @@ impl Workspace {
         let height = self.visible_height();
         let zoom = self.zoom();
         match self.region_at(point) {
-            Region::Sidebar => match self.search.as_mut() {
-                Some(panel) => panel.scroll_by(amount, self.size.1),
-                None => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
-            },
+            Region::Sidebar => {
+                let count = self.headings().len();
+                match (self.search.as_mut(), self.outline.as_mut()) {
+                    (Some(panel), _) => panel.scroll_by(amount, self.size.1),
+                    (None, Some(panel)) => panel.scroll_by(amount, count, self.size.1),
+                    (None, None) => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
+                }
+            }
             Region::Desk | Region::Title => match (self.paged.as_mut(), self.note.as_mut()) {
                 (Some(paged), _) => paged.view.scroll_by(f64::from(amount) / paged.view.zoom),
                 (None, Some(pane)) => pane.scroll_by(f64::from(amount / zoom), height),
@@ -1101,6 +1162,14 @@ impl Workspace {
             items.push(ui::fill((0.0, HEADER), below, ui::CHROME));
             let is_focused = self.focus == Focus::Search;
             items.extend(panel.items(&mut self.ui, &self.vault.root, self.size.1, is_focused));
+        }
+        if let Some(panel) = self.outline.as_ref().filter(|_| !self.sidebar.is_hidden) {
+            let headings = self.headings();
+            let current = self
+                .note
+                .as_ref()
+                .and_then(|pane| outline::current(&headings, pane.editor.selection().main().head));
+            items.extend(panel.items(&mut self.ui, &headings, current, self.size.1));
         }
         items.extend(self.title_bar());
         if let Some(bar) = self.find.as_ref().filter(|_| self.note.is_some()) {
@@ -1528,6 +1597,42 @@ mod tests {
             !workspace.follow(point_on(&workspace, "See")),
             "plain words lead nowhere"
         );
+    }
+
+    #[test]
+    fn the_outline_takes_the_sidebar_and_a_click_on_a_heading_goes_to_it() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let text = "# One\n\nWords.\n\n## Two\n\nMore.\n\n## Three\n\nLast.\n";
+        std::fs::write(root.path().join("One.md"), text).expect("the note is written");
+        workspace.open(&root.path().join("One.md"));
+        workspace.show_search();
+        workspace.sidebar.is_hidden = true;
+        workspace.toggle_outline();
+        assert!(workspace.outline.is_some() && workspace.search.is_none());
+        assert!(
+            !workspace.sidebar.is_hidden,
+            "the outline shows the sidebar"
+        );
+        assert_eq!(workspace.headings().len(), 3);
+        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        workspace.press(row(2.0), false);
+        let head = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main()
+            .head;
+        assert_eq!(head, text.find("## Three").expect("the heading"));
+        workspace.show_search();
+        assert!(
+            workspace.outline.is_none(),
+            "the search takes the sidebar back"
+        );
+        workspace.toggle_outline();
+        workspace.toggle_outline();
+        assert!(workspace.outline.is_none());
     }
 
     #[test]

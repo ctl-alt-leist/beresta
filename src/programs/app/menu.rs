@@ -147,6 +147,8 @@ pub enum Choice {
     Sidebar,
     /// Shows the note's pages, or the note again.
     Pages,
+    /// Shows the outline in the sidebar, or the files again.
+    Outline,
     /// Switches the citations between keys and numbers.
     Citations,
     /// Zooms in.
@@ -197,6 +199,7 @@ impl Choice {
             Self::Heading(level) => press(&level.to_string(), COMMAND),
             Self::Sidebar => press("\\", COMMAND),
             Self::Pages => press("p", COMMAND | shift),
+            Self::Outline => press("h", COMMAND | shift),
             Self::Citations => Deed::ToggleCitations,
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
@@ -290,6 +293,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
             "View",
             vec![
                 Some(("Show Sidebar", Choice::Sidebar)),
+                Some(("Show Outline", Choice::Outline)),
                 Some(("Show Pages", Choice::Pages)),
                 Some(("Citations as Numbers", Choice::Citations)),
                 None,
