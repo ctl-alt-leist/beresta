@@ -75,6 +75,9 @@ pub struct Editor {
     /// Where closing brackets added for an opening one are, so typing the
     /// closer steps over them.
     closers: Vec<usize>,
+    /// Whether it edits plain text rather than a note: what is typed goes
+    /// in as typed, and the keys that write Markdown do nothing.
+    is_plain: bool,
 }
 
 impl Editor {
@@ -94,7 +97,25 @@ impl Editor {
             shown: Selection::cursor(0),
             goal_column: None,
             closers: Vec::new(),
+            is_plain: false,
         }
+    }
+
+    /// An editor holding plain text, a file that is not a note: typing
+    /// inserts exactly what is typed, Enter starts a line at the indent of
+    /// the last, and the keys that write Markdown do nothing.
+    #[must_use]
+    pub fn plain(text: &str) -> Self {
+        Self {
+            is_plain: true,
+            ..Self::new(text)
+        }
+    }
+
+    /// Whether it edits plain text rather than a note.
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        self.is_plain
     }
 
     /// The text.

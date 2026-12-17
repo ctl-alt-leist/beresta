@@ -27,11 +27,12 @@ const RIGHT_OF: [(&str, &str); 3] = [("(", ")"), ("[", "]"), ("|", "|")];
 impl Editor {
     /// Types `typed` at the selection.
     pub fn input(&mut self, typed: &str) {
-        let handled = self.close_environment(typed)
-            || self.close_delimiter(typed)
-            || self.type_dollar(typed)
-            || self.wrap_on_type(typed)
-            || self.close_bracket(typed);
+        let handled = !self.is_plain
+            && (self.close_environment(typed)
+                || self.close_delimiter(typed)
+                || self.type_dollar(typed)
+                || self.wrap_on_type(typed)
+                || self.close_bracket(typed));
         if !handled {
             self.insert_text(typed, EditKind::Type);
         }

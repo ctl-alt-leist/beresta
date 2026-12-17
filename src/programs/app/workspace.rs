@@ -237,8 +237,7 @@ impl Workspace {
     /// Opens the file at `path`: a note for editing, the note open before
     /// saved first if it has changes.
     pub fn open(&mut self, path: &Path) {
-        let is_note = path.extension().is_some_and(|extension| extension == "md");
-        if is_note {
+        if crate::note::is_editable(path) {
             self.open_note(path);
         } else {
             let name = path
@@ -1205,16 +1204,16 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_note_leaves_the_note_open() {
-        let (root, mut workspace) = workspace(&["One.md", "data.toml"]);
+    fn a_file_that_does_not_open_leaves_the_note_open() {
+        let (root, mut workspace) = workspace(&["One.md", "drawing.png"]);
         workspace.open(&root.path().join("One.md"));
-        workspace.open(&root.path().join("data.toml"));
+        workspace.open(&root.path().join("drawing.png"));
         assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
         assert!(
             workspace
                 .message
                 .as_deref()
-                .is_some_and(|text| text.starts_with("data.toml"))
+                .is_some_and(|text| text.starts_with("drawing.png"))
         );
     }
 

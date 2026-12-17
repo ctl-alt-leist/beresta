@@ -22,6 +22,81 @@ pub enum Token {
     Operator,
 }
 
+/// The languages the editor colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// Text with no syntax: every piece plain.
+    Text,
+    /// TOML.
+    Toml,
+    /// JSON.
+    Json,
+}
+
+impl Language {
+    /// The language of a file, by its extension.
+    #[must_use]
+    pub fn of(path: &std::path::Path) -> Self {
+        let extension = path.extension().map_or_else(String::new, |extension| {
+            extension.to_string_lossy().to_lowercase()
+        });
+
+        match extension.as_str() {
+            "toml" => Self::Toml,
+            "json" => Self::Json,
+            _ => Self::Text,
+        }
+    }
+
+    /// A line as its pieces and their kinds, which together are the whole
+    /// line.
+    #[must_use]
+    pub fn tokens(self, line: &str) -> Vec<(&str, Token)> {
+        match self {
+            Self::Text => vec![(line, Token::Plain)],
+            Self::Toml => toml(line),
+            Self::Json => json(line),
+        }
+    }
+}
+
+/// A line of JSON as its pieces and their kinds: a string before a `:` is
+/// a key.
+#[must_use]
+pub fn json(line: &str) -> Vec<(&str, Token)> {
+    let mut pieces = Vec::new();
+    value(line, &mut pieces);
+    // `#` starts no comment in JSON; a piece taken for one is read again
+    // as values.
+    if let Some(at) = pieces
+        .iter()
+        .position(|(_, token)| *token == Token::Comment)
+    {
+        let start: usize = pieces[..at].iter().map(|(piece, _)| piece.len()).sum();
+        pieces.truncate(at);
+        let rest = &line[start..];
+        let (hash, after) = rest.split_at(1);
+        pieces.push((hash, Token::Plain));
+        pieces.extend(json(after));
+    }
+    let mut keyed = Vec::with_capacity(pieces.len());
+    for (n, (piece, token)) in pieces.iter().enumerate() {
+        let next = pieces[n + 1..]
+            .iter()
+            .find(|(piece, _)| !piece.trim().is_empty())
+            .map(|(piece, _)| *piece);
+        let token = match *token {
+            Token::String if next.is_some_and(|next| next.starts_with(':')) => Token::Function,
+            Token::Plain if *piece == "null" => Token::Keyword,
+            Token::Plain if piece.starts_with(':') => Token::Operator,
+            other => other,
+        };
+        keyed.push((*piece, token));
+    }
+
+    keyed
+}
+
 /// A line of TOML as its pieces and their kinds, which together are the
 /// whole line.
 #[must_use]
@@ -181,5 +256,46 @@ mod tests {
             ]
         );
         assert_eq!(kinds("# a note"), [("# a note", Token::Comment)]);
+    }
+
+    #[test]
+    fn a_json_line_is_split_into_its_kinds_and_nothing_is_lost() {
+        let kinds = |line: &'static str| {
+            let pieces = json(line);
+            let joined: String = pieces.iter().map(|(piece, _)| *piece).collect();
+            assert_eq!(joined, line, "the pieces are the whole line");
+            pieces
+                .into_iter()
+                .filter(|(piece, _)| !piece.trim().is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds("  \"title\": \"A # B\", \"year\": 1993,"),
+            [
+                ("\"title\"", Token::Function),
+                (":", Token::Operator),
+                ("\"A # B\"", Token::String),
+                (",", Token::Plain),
+                ("\"year\"", Token::Function),
+                (":", Token::Operator),
+                ("1993", Token::Number),
+                (",", Token::Plain),
+            ]
+        );
+        assert_eq!(
+            kinds("[true, null, \"#\"] # x"),
+            [
+                ("[", Token::Plain),
+                ("true", Token::Keyword),
+                (",", Token::Plain),
+                ("null", Token::Keyword),
+                (",", Token::Plain),
+                ("\"#\"", Token::String),
+                ("]", Token::Plain),
+                ("#", Token::Plain),
+                ("x", Token::Plain),
+            ]
+        );
+        assert_eq!(Language::Text.tokens("a = 1"), [("a = 1", Token::Plain)]);
     }
 }

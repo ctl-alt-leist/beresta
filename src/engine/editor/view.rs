@@ -13,12 +13,12 @@ use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
 use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
 use crate::document::layout::fonts::FontBook;
 use crate::document::layout::pages::Item;
-use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style};
+use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style, SyntaxColors};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::units::Color;
 use crate::document::model::Document;
 use crate::editor::Editor;
-use crate::editor::highlight::Token;
+use crate::editor::highlight::{Language, Token};
 use crate::editor::preview::{Look, Preview};
 use crate::editor::text;
 use crate::project::Project;
@@ -83,6 +83,21 @@ pub struct Caret {
     pub height: f32,
 }
 
+/// The color of a piece of code of kind `token`, `plain` for one without
+/// a color of its own.
+fn token_color(token: Token, plain: Color, syntax: &SyntaxColors) -> Color {
+    match token {
+        Token::Plain => plain,
+        Token::Keyword => syntax.keyword,
+        Token::String => syntax.string,
+        Token::Number => syntax.number,
+        Token::Comment => syntax.comment,
+        Token::Function => syntax.function,
+        Token::Type => syntax.type_name,
+        Token::Operator => syntax.operator,
+    }
+}
+
 /// How tall a cursor is where no text sizes it, in ems of the body text:
 /// about a serif's ascent and descent together.
 const CARET_EMS: f32 = 1.1;
@@ -134,16 +149,7 @@ impl NoteView {
         for line in lines {
             let mut pieces = Pieces::default();
             for (piece, token) in line {
-                let color = match token {
-                    Token::Plain => look.color,
-                    Token::Keyword => syntax.keyword,
-                    Token::String => syntax.string,
-                    Token::Number => syntax.number,
-                    Token::Comment => syntax.comment,
-                    Token::Function => syntax.function,
-                    Token::Type => syntax.type_name,
-                    Token::Operator => syntax.operator,
-                };
+                let color = token_color(*token, look.color, syntax);
                 let colored = TextLook {
                     color,
                     ..look.clone()
@@ -737,6 +743,50 @@ impl Builder<'_> {
         self.y += height;
     }
 
+    /// Every line of the text set as plain text, colored by `language`.
+    fn plain_lines(&mut self, language: Language) {
+        let look = TextLook {
+            font: self.style.code.font.clone(),
+            size: self.style.text.size * self.style.source_scale,
+            color: self.style.text.color,
+            rise: 0.0,
+        };
+        let line_height = self.style.code.block_line_height;
+        let syntax = self.style.syntax;
+        let lines: Vec<text::Line> = text::lines(self.text).collect();
+        for line in lines {
+            let written = line.text(self.text);
+            let indent = written.len() - written.trim_start().len();
+            let mut pieces = Pieces::default();
+            let mut at = line.from + indent;
+            for (piece, token) in language.tokens(&written[indent..]) {
+                let colored = TextLook {
+                    color: token_color(token, look.color, &syntax),
+                    ..look.clone()
+                };
+                self.source_text(at, at + piece.len(), &colored, &mut pieces);
+                at += piece.len();
+            }
+            let shift = 0.5 * look.size * f32::from(u16::try_from(indent).unwrap_or(u16::MAX));
+            if pieces.list.is_empty() {
+                self.empty_line(0.0, look.size * line_height, line.to);
+            } else {
+                let start = Stop {
+                    x: 0.0,
+                    offset: line.from,
+                };
+                self.set(
+                    &pieces,
+                    shift,
+                    self.width - shift,
+                    Align::Left,
+                    line_height,
+                    vec![start],
+                );
+            }
+        }
+    }
+
     /// Each source line of `span` set as written, in the source look; with
     /// `flows`, as for a directive's caption, a run of lines of prose is set
     /// as one paragraph wrapped to the width, its fence lines kept apart.
@@ -1108,6 +1158,44 @@ impl Editor {
     /// The note laid out in `style` for editing, with fonts from `book`.
     pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
         self.lay_out_in(style, book, None, measure(style))
+    }
+
+    /// The text laid out as plain text `width` wide, line by line in the
+    /// code font at the size of the body, each piece colored by its kind
+    /// in `language`, a long line wrapping and its indent kept.
+    #[must_use]
+    pub fn lay_out_plain(
+        &self,
+        style: &Style,
+        book: &mut FontBook,
+        width: f32,
+        language: Language,
+    ) -> NoteView {
+        let fonts = MathFonts::of(style, book);
+        let mut builder = Builder {
+            text: self.text(),
+            preview: Preview::default(),
+            style,
+            setter: Setter {
+                book,
+                hyphenates: false,
+            },
+            fonts,
+            width,
+            y: 0.0,
+            items: Vec::new(),
+            lines: Vec::new(),
+            in_quote: false,
+            setting: None,
+        };
+        builder.plain_lines(language);
+
+        NoteView {
+            items: builder.items,
+            lines: builder.lines,
+            width,
+            height: builder.y,
+        }
     }
 
     /// The note laid out in `style` for editing, `width` wide, among its

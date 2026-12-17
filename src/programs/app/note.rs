@@ -16,7 +16,7 @@ use pinax::document::layout::units::Color;
 use pinax::document::model::{CitationStyle, Document};
 use pinax::editor::asides::{self, Aside, Sources};
 use pinax::editor::completion::Names;
-use pinax::editor::highlight;
+use pinax::editor::highlight::{self, Language};
 use pinax::editor::view::{NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
 use pinax::project::images::reachable_images;
@@ -220,6 +220,29 @@ pub struct NotePane {
     pub aside: Option<Shown>,
     /// The works the note cites, set below it, when it cites any.
     references: Option<NoteView>,
+    /// The language of a file edited as plain text, which is not a note.
+    pub language: Option<Language>,
+}
+
+/// Whether the file at `path` is a note, which is set as it prints rather
+/// than edited as plain text.
+#[must_use]
+pub fn is_note(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "md")
+}
+
+/// Whether the file at `path` opens to be edited: a note, or a file of
+/// text the editor colors or shows plain.
+#[must_use]
+pub fn is_editable(path: &Path) -> bool {
+    let extension = path.extension().map_or_else(String::new, |extension| {
+        extension.to_string_lossy().to_lowercase()
+    });
+
+    matches!(
+        extension.as_str(),
+        "md" | "toml" | "json" | "txt" | "csv" | "tex" | "bib" | "yaml" | "yml"
+    )
 }
 
 /// What a mark shows beside the text: its works or its footnote, set in a
@@ -265,7 +288,14 @@ impl NotePane {
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let (style, profile, among) = style_for(&path);
-        let editor = Editor::new(&text);
+        // A file that is not a note is edited as plain text, among nothing.
+        let language = (!is_note(&path)).then(|| Language::of(&path));
+        let among = among.filter(|_| language.is_none());
+        let editor = if language.is_some() {
+            Editor::plain(&text)
+        } else {
+            Editor::new(&text)
+        };
         let saved = text;
         let width = measure(&style);
         let mut pane = Self {
@@ -288,18 +318,24 @@ impl NotePane {
             jumped: false,
             aside: None,
             references: None,
+            language,
         };
         pane.relayout();
 
         Ok(pane)
     }
 
-    /// The note's name: its file's, without the extension.
+    /// The file's name: a note's without its extension, any other file's
+    /// whole, so its kind shows.
     #[must_use]
     pub fn name(&self) -> String {
-        self.path
-            .file_stem()
-            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
+        let name = if self.language.is_some() {
+            self.path.file_name()
+        } else {
+            self.path.file_stem()
+        };
+
+        name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     }
 
     /// The window's title: the note's name, marked while unsaved.
@@ -409,11 +445,17 @@ impl NotePane {
         if self.editor.text() == before {
             self.relayout();
         } else {
-            self.editor.rewrap(self.line_length());
+            if self.language.is_none() {
+                self.editor.rewrap(self.line_length());
+            }
             self.changed(now);
         }
         if chosen.is_none() {
-            self.completing = if is_typing { self.offer() } else { None };
+            self.completing = if is_typing && self.language.is_none() {
+                self.offer()
+            } else {
+                None
+            };
         }
 
         handled || put_away
@@ -611,9 +653,22 @@ impl NotePane {
         style
     }
 
-    /// Lays the note out again after a change, the document first taking
-    /// in the text as edited so its numbers count what is on the page.
+    /// Lays the file out again after a change: a plain file line by line,
+    /// a note among its project.
     pub fn relayout(&mut self) {
+        match self.language {
+            Some(language) => {
+                self.view =
+                    self.editor
+                        .lay_out_plain(&self.style, &mut self.book, self.width, language);
+            }
+            None => self.relayout_note(),
+        }
+    }
+
+    /// Lays a note out again among its project, the document first taking
+    /// in the text as edited so its numbers count what is on the page.
+    fn relayout_note(&mut self) {
         let text = self.editor.text();
         if let Some(among) = self.among.as_mut() {
             let is_stale = among
@@ -685,19 +740,24 @@ impl NotePane {
     /// leaving when it leaves the mark and its box; a raw box stays until
     /// put away. True when what is shown changed.
     pub fn show_aside(&mut self, (x, y): (f32, f32), raw: bool, height: f64) -> bool {
+        let is_note = self.language.is_none();
         let is_over_box = self.aside.as_ref().is_some_and(|shown| {
             let (left, top) = shown.origin;
             (left..left + shown.size.0).contains(&x) && (top..top + shown.size.1).contains(&y)
         });
-        let found = self.view.under(x, y).and_then(|offset| {
-            asides::aside_at(
-                self.editor.text(),
-                self.editor.tree(),
-                offset,
-                self.sources(),
-                raw,
-            )
-        });
+        let found = self
+            .view
+            .under(x, y)
+            .filter(|_| is_note)
+            .and_then(|offset| {
+                asides::aside_at(
+                    self.editor.text(),
+                    self.editor.tree(),
+                    offset,
+                    self.sources(),
+                    raw,
+                )
+            });
         let is_kept = is_over_box || self.aside.as_ref().is_some_and(|shown| shown.raw && !raw);
         let is_same = match (&found, &self.aside) {
             (Some(aside), Some(shown)) => aside.span == shown.span && raw == shown.raw,
@@ -1080,6 +1140,51 @@ mod tests {
             ),
             Action::Run(Command::Math)
         );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_note_is_edited_as_plain_text() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let long = format!("{{\n  \"title\": \"{}\"\n}}\n", ["word"; 60].join(" "));
+        let path = root.path().join("settings.json");
+        std::fs::write(&path, &long).expect("the file is written");
+        let mut pane = NotePane::open(path).expect("it opens");
+        pane.editor.set_has_cursor(true);
+        assert_eq!(pane.language, Some(Language::Json));
+        assert_eq!(pane.name(), "settings.json");
+        assert!(!is_editable(Path::new("paper.pdf")));
+        assert!(is_editable(Path::new("library.toml")));
+
+        // The key's line wraps on screen but keeps its one line in the file.
+        let after_brace = 1;
+        pane.editor.select(after_brace, after_brace);
+        let now = Instant::now();
+        pane.key(Action::Run(Command::Enter), now);
+        for typed in ["$", "("] {
+            pane.key(Action::Type(typed.to_owned()), now);
+        }
+        pane.key(Action::Run(Command::Bold), now);
+        let text = pane.editor.text().to_owned();
+        assert!(text.starts_with("{\n$(\n  \"title\""), "{text:?}");
+        assert_eq!(
+            text.lines().count(),
+            long.lines().count() + 1,
+            "nothing rewrapped"
+        );
+        let key_line = text.find("\"title\"").expect("the key");
+        pane.editor.select(key_line, key_line);
+        pane.key(Action::Run(Command::Enter), now);
+        assert!(
+            pane.editor.text()[key_line..].starts_with("\n  \"title\""),
+            "the indent is kept"
+        );
+        let rows = pane
+            .view
+            .lines
+            .iter()
+            .filter(|line| line.stops.iter().any(|stop| stop.offset > key_line + 20))
+            .count();
+        assert!(rows > 2, "the long line wraps on screen: {rows}");
     }
 
     #[test]

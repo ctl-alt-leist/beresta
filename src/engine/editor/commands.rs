@@ -197,7 +197,29 @@ impl Editor {
     pub fn run(&mut self, command: Command) -> bool {
         let text_before = self.text.len();
         let selection_before = self.selection.clone();
+        let writes_markdown = matches!(
+            command,
+            Command::Bold
+                | Command::Italic
+                | Command::Strike
+                | Command::Code
+                | Command::Math
+                | Command::DisplayMath
+                | Command::Link
+                | Command::BulletList
+                | Command::NumberedList
+                | Command::Quote
+                | Command::Heading(_)
+        );
         let handled = match command {
+            _ if self.is_plain && writes_markdown => false,
+            Command::Backspace | Command::Enter if self.is_plain => {
+                if command == Command::Enter {
+                    self.new_line()
+                } else {
+                    self.delete_by(Unit::Character, false)
+                }
+            }
             Command::Bold => self.marked(Mark::Bold),
             Command::Italic => self.marked(Mark::Italic),
             Command::Strike => self.marked(Mark::Strike),
