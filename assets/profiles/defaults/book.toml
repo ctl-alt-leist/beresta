@@ -1,7 +1,14 @@
 # defaults/book: a book, as pinax sets one by default.
 #
 # The base is already a book: full-page dividers for Parts and chapters,
-# headings by size alone, and citations by key. This profile changes nothing,
-# so that `book` names that look and a profile of your own can extend it:
+# headings by size, and citations by key. This profile numbers the sections
+# and subsections, 2 and 2.1, so that `book` names that look and a profile of
+# your own can extend it:
 #
 #     extends = "defaults/book"
+
+[typography.headings]
+section_numbered = true
+subsection_numbered = true
+number_nested = true                # 2.1 rather than 1
+number_suffix_text = " "            # the number, then a space
