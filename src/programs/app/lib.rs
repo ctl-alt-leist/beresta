@@ -8,6 +8,7 @@ pub mod context_menu;
 pub mod export;
 pub mod files;
 pub mod find;
+pub mod keys;
 pub mod note;
 pub mod outline;
 pub mod pdf;

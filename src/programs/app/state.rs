@@ -75,7 +75,8 @@ pub fn old_lexicon(folder: &Path) -> PathBuf {
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let system = if cfg!(target_os = "macos") {
+    // iPadOS's home is the app's own folder, laid out as a Mac home is.
+    let system = if cfg!(any(target_os = "macos", target_os = "ios")) {
         home.map(|home| home.join("Library/Application Support/pinax"))
     } else {
         std::env::var_os("XDG_STATE_HOME")

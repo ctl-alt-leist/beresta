@@ -14,14 +14,21 @@ use crate::project::paths::{FONTS_DIRECTORY, LEXICON_DIRECTORY, PROFILES_DIRECTO
 pub const CONFIG_VARIABLE: &str = "PINAX_CONFIG_DIR";
 
 /// The configuration folder: as `PINAX_CONFIG_DIR` says; or else
-/// `$XDG_CONFIG_HOME/pinax`; or else `~/.config/pinax`, on every system.
+/// `$XDG_CONFIG_HOME/pinax`; or else `~/.config/pinax`. On iPadOS, whose
+/// home is the app's own folder, it is the app's `Documents`, which the
+/// Files app shows as On My iPad › pinax, so the writer can put a profile,
+/// a list of words, or a font there as on the Mac.
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let system = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home.map(|home| home.join(".config")))
-        .map(|config| config.join("pinax"));
+    let system = if cfg!(target_os = "ios") {
+        home.map(|home| home.join("Documents"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|home| home.join(".config")))
+            .map(|config| config.join("pinax"))
+    };
 
     std::env::var_os(CONFIG_VARIABLE)
         .map(PathBuf::from)

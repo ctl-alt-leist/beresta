@@ -800,7 +800,11 @@ mod tests {
     fn what_an_input_method_gives_is_typed_into_the_note() {
         for text in ["é", "日本語", "$"] {
             let press = Press::typed(text);
-            let action = note::action(&press.key, press.text.as_deref(), press.modifiers);
+            let action = note::action(
+                &crate::app::pinax_key(&press.key),
+                press.text.as_deref(),
+                crate::app::pinax_modifiers(press.modifiers),
+            );
             assert_eq!(action, Action::Type(text.to_owned()));
         }
     }
@@ -843,7 +847,11 @@ mod tests {
             let Deed::Press(press) = choice.deed() else {
                 panic!("{choice:?} presses a key");
             };
-            let action = note::action(&press.key, press.text.as_deref(), press.modifiers);
+            let action = note::action(
+                &crate::app::pinax_key(&press.key),
+                press.text.as_deref(),
+                crate::app::pinax_modifiers(press.modifiers),
+            );
             assert_eq!(action, Action::Run(command), "{choice:?}");
         }
         let clipboard = [
@@ -856,7 +864,11 @@ mod tests {
             let Deed::Press(press) = choice.deed() else {
                 panic!("{choice:?} presses a key");
             };
-            let action = note::action(&press.key, press.text.as_deref(), press.modifiers);
+            let action = note::action(
+                &crate::app::pinax_key(&press.key),
+                press.text.as_deref(),
+                crate::app::pinax_modifiers(press.modifiers),
+            );
             assert_eq!(action, expected, "{choice:?}");
         }
         assert_eq!(Choice::Paragraph.deed(), Deed::Run(Command::Heading(0)));

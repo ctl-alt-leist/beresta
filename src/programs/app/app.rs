@@ -24,6 +24,7 @@ use crate::menu::{Choice, Deed, Fit, Press};
 use crate::watch::{self, Watcher};
 use pinax_app::export::{self, Scope};
 use pinax_app::files::FileAction;
+use pinax_app::keys;
 use pinax_app::note::{self, Action};
 use pinax_app::spelling::Spelling;
 use pinax_app::state::{self, Remembered};
@@ -1073,6 +1074,46 @@ fn search_key(workspace: &mut Workspace, event: &Press) {
     }
 }
 
+/// winit's key as the workspace reads keys.
+pub fn pinax_key(key: &Key) -> keys::Key {
+    use keys::NamedKey as Pinax;
+
+    let named = |named: &NamedKey| match named {
+        NamedKey::ArrowLeft => Some(Pinax::ArrowLeft),
+        NamedKey::ArrowRight => Some(Pinax::ArrowRight),
+        NamedKey::ArrowUp => Some(Pinax::ArrowUp),
+        NamedKey::ArrowDown => Some(Pinax::ArrowDown),
+        NamedKey::Home => Some(Pinax::Home),
+        NamedKey::End => Some(Pinax::End),
+        NamedKey::PageUp => Some(Pinax::PageUp),
+        NamedKey::PageDown => Some(Pinax::PageDown),
+        NamedKey::Backspace => Some(Pinax::Backspace),
+        NamedKey::Delete => Some(Pinax::Delete),
+        NamedKey::Enter => Some(Pinax::Enter),
+        NamedKey::Tab => Some(Pinax::Tab),
+        NamedKey::Escape => Some(Pinax::Escape),
+        NamedKey::Space => Some(Pinax::Space),
+        _ => None,
+    };
+    let key = match key {
+        Key::Named(found) => named(found).map_or(keys::Key::Other, keys::Key::Named),
+        Key::Character(text) => keys::Key::Character(text.to_string()),
+        _ => keys::Key::Other,
+    };
+
+    key
+}
+
+/// winit's modifiers as the workspace reads them.
+pub fn pinax_modifiers(modifiers: ModifiersState) -> keys::Modifiers {
+    keys::Modifiers {
+        shift: modifiers.shift_key(),
+        control: modifiers.control_key(),
+        alt: modifiers.alt_key(),
+        command: modifiers.super_key(),
+    }
+}
+
 /// What a key does to a note, reaching the clipboard for copy, cut, and
 /// paste; false when it does nothing.
 fn note_key(
@@ -1082,7 +1123,11 @@ fn note_key(
     clipboard: &mut Option<arboard::Clipboard>,
 ) -> bool {
     let now = Instant::now();
-    let action = note::action(&event.key, event.text.as_deref(), modifiers);
+    let action = note::action(
+        &pinax_key(&event.key),
+        event.text.as_deref(),
+        pinax_modifiers(modifiers),
+    );
     if clipboard.is_none() {
         *clipboard = arboard::Clipboard::new().ok();
     }

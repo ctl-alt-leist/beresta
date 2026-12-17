@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::find::MARK;
+use crate::keys::{Key, Modifiers};
 use std::time::{Duration, Instant};
 
 use crate::reading::Reading;
@@ -26,7 +27,6 @@ use pinax::project::images::reachable_images;
 use crate::completing::Completing;
 use pinax::project::Project;
 use pinax::project::profile::{self, Profile};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// The space beside the column, in points, as the earlier editor left it.
 pub const GUTTER: f32 = 24.0;
@@ -88,28 +88,28 @@ pub enum Action {
 }
 
 /// The action of a key: its logical key, the text it types, and the
-/// modifiers held. On a Mac ⌘ is the command key and ⌃ jumps; elsewhere
-/// Control is the command key and Alt jumps.
+/// modifiers held. On Apple's systems ⌘ is the command key and ⌃ jumps;
+/// elsewhere Control is the command key and Alt jumps.
 #[must_use]
-pub fn action(key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Action {
-    let is_mac = cfg!(target_os = "macos");
-    let command = if is_mac {
-        modifiers.super_key()
+pub fn action(key: &Key, typed: Option<&str>, modifiers: Modifiers) -> Action {
+    let is_apple = cfg!(any(target_os = "macos", target_os = "ios"));
+    let command = if is_apple {
+        modifiers.command
     } else {
-        modifiers.control_key()
+        modifiers.control
     };
     let jumping = !command
-        && if is_mac {
-            modifiers.control_key()
+        && if is_apple {
+            modifiers.control
         } else {
-            modifiers.alt_key()
+            modifiers.alt
         };
-    let shift = modifiers.shift_key();
-    let alt = modifiers.alt_key();
+    let shift = modifiers.shift;
+    let alt = modifiers.alt;
     let name = match key {
-        Key::Named(named) => named_key(*named),
+        Key::Named(named) => named.editor_name(),
         Key::Character(text) => Some(text.as_str()),
-        _ => None,
+        Key::Other => None,
     };
     let as_command = if jumping {
         name.and_then(|name| Command::for_jump(name, shift))
@@ -150,24 +150,6 @@ pub fn file_text(text: &str, shows_final_line: bool) -> std::borrow::Cow<'_, str
         std::borrow::Cow::Borrowed(text)
     } else {
         std::borrow::Cow::Owned(format!("{text}\n"))
-    }
-}
-
-/// The name the editor's key table uses for a named key.
-fn named_key(key: NamedKey) -> Option<&'static str> {
-    match key {
-        NamedKey::ArrowLeft => Some("ArrowLeft"),
-        NamedKey::ArrowRight => Some("ArrowRight"),
-        NamedKey::ArrowUp => Some("ArrowUp"),
-        NamedKey::ArrowDown => Some("ArrowDown"),
-        NamedKey::Home => Some("Home"),
-        NamedKey::End => Some("End"),
-        NamedKey::Backspace => Some("Backspace"),
-        NamedKey::Delete => Some("Delete"),
-        NamedKey::Enter => Some("Enter"),
-        NamedKey::Tab => Some("Tab"),
-        NamedKey::Escape => Some("Escape"),
-        _ => None,
     }
 }
 
@@ -1330,11 +1312,12 @@ impl NotePane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::NamedKey;
     use pinax::document::layout::pages::Item;
     use pinax::editor::jumps::Landmark;
 
-    fn plain() -> ModifiersState {
-        ModifiersState::empty()
+    fn plain() -> Modifiers {
+        Modifiers::NONE
     }
 
     #[test]
@@ -1348,11 +1331,7 @@ mod tests {
             Action::Run(Command::Enter)
         );
         assert_eq!(
-            action(
-                &Key::Named(NamedKey::ArrowLeft),
-                None,
-                ModifiersState::SHIFT
-            ),
+            action(&Key::Named(NamedKey::ArrowLeft), None, Modifiers::SHIFT),
             Action::Run(Command::Move {
                 unit: Unit::Character,
                 forward: false,
@@ -1365,8 +1344,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn control_jumps_forward_and_with_shift_back_and_never_types() {
         let jump = |landmark, forward| Action::Run(Command::Jump { landmark, forward });
-        let control = ModifiersState::CONTROL;
-        let back = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        let control = Modifiers::CONTROL;
+        let back = Modifiers::CONTROL | Modifiers::SHIFT;
         assert_eq!(
             action(&Key::Character("e".into()), Some("\u{5}"), control),
             jump(Landmark::Equation, true)
@@ -1381,11 +1360,7 @@ mod tests {
         );
         // ⌘E still makes inline math.
         assert_eq!(
-            action(
-                &Key::Character("e".into()),
-                Some("e"),
-                ModifiersState::SUPER
-            ),
+            action(&Key::Character("e".into()), Some("e"), Modifiers::COMMAND),
             Action::Run(Command::Math)
         );
     }
@@ -1601,27 +1576,15 @@ mod tests {
     #[test]
     fn command_keys_format_and_save_and_never_type() {
         assert_eq!(
-            action(
-                &Key::Character("b".into()),
-                Some("b"),
-                ModifiersState::SUPER
-            ),
+            action(&Key::Character("b".into()), Some("b"), Modifiers::COMMAND),
             Action::Run(Command::Bold)
         );
         assert_eq!(
-            action(
-                &Key::Character("s".into()),
-                Some("s"),
-                ModifiersState::SUPER
-            ),
+            action(&Key::Character("s".into()), Some("s"), Modifiers::COMMAND),
             Action::Save
         );
         assert_eq!(
-            action(
-                &Key::Character("q".into()),
-                Some("q"),
-                ModifiersState::SUPER
-            ),
+            action(&Key::Character("q".into()), Some("q"), Modifiers::COMMAND),
             Action::Nothing
         );
     }

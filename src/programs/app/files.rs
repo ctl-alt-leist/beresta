@@ -180,13 +180,20 @@ pub fn trash(path: &Path) -> Result<(), String> {
     discard(path).map_err(|error| format!("Move to Trash failed: {error}"))
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_os = "ios")))]
 fn discard(path: &Path) -> Result<(), trash::Error> {
     trash::delete(path)
 }
 
+/// iPadOS keeps no Trash an app can reach; until its shell offers one, a
+/// file is never removed in its place.
+#[cfg(all(not(test), target_os = "ios"))]
+fn discard(_path: &Path) -> Result<(), String> {
+    Err("this device has no Trash".to_owned())
+}
+
 // Tests reach the Trash through `discard` below, never the crate itself.
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 use trash as _;
 
 /// Tests remove what they would trash, so as not to fill the Trash.
