@@ -132,6 +132,19 @@ const SETTINGS_FILE: &str = "settings.toml";
 const SENT_FILE: &str = "sent";
 const CONFLICTS_FILE: &str = "conflicts";
 
+/// The folder the project at `root` syncs through, read without beginning
+/// a history for a project that has none; none when it does not sync.
+#[must_use]
+pub fn sync_folder(root: &Path) -> Option<PathBuf> {
+    let settings = root
+        .join(crate::project::paths::PROJECT_DIRECTORY)
+        .join(store::HISTORY_DIRECTORY)
+        .join(SETTINGS_FILE);
+    let read: Option<Settings> = read_toml(&settings).ok().flatten();
+
+    read.and_then(|settings| settings.storage)
+}
+
 /// A project's history on this device.
 pub struct History {
     root: PathBuf,

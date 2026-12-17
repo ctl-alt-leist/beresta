@@ -87,6 +87,10 @@ pub enum Deed {
     File(FileAction),
     /// Builds the open note's document, or the note alone, to a PDF.
     Export(Scope),
+    /// Syncs the vault's projects now.
+    SyncNow,
+    /// Asks for a folder for the open note's project to sync through.
+    SyncThrough,
     /// Saves and quits.
     Quit,
 }
@@ -130,6 +134,10 @@ pub enum Choice {
     File(FileAction),
     /// Builds the open note's document, or the note alone, to a PDF.
     Export(Scope),
+    /// Syncs the vault's projects now.
+    SyncNow,
+    /// Asks for a folder for the open note's project to sync through.
+    SyncThrough,
     /// Saves the note.
     Save,
     /// Undoes.
@@ -213,6 +221,8 @@ impl Choice {
             Self::NewFolder => press("n", COMMAND | shift),
             Self::File(action) => Deed::File(action),
             Self::Export(scope) => Deed::Export(scope),
+            Self::SyncNow => Deed::SyncNow,
+            Self::SyncThrough => Deed::SyncThrough,
             Self::Save => press("s", COMMAND),
             Self::Undo => press("z", COMMAND),
             Self::Redo => press("z", COMMAND | shift),
@@ -349,6 +359,13 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                     vec![
                         Item("Document as PDF", Choice::Export(Scope::Document)),
                         Item("Note as PDF", Choice::Export(Scope::Note)),
+                    ],
+                ),
+                Menu(
+                    "Sync",
+                    vec![
+                        Item("Sync Now", Choice::SyncNow),
+                        Item("Sync Project Through Folder…", Choice::SyncThrough),
                     ],
                 ),
                 Separator,

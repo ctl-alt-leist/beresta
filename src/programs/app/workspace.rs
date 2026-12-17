@@ -327,6 +327,9 @@ pub struct Workspace {
     /// How citations print while editing, once chosen here; until then,
     /// as each note's profile says.
     pub citations: Option<CitationStyle>,
+    /// The quiet word of the last sync, for the status bar: that it synced,
+    /// is waiting, or left conflicts; none when nothing in the vault syncs.
+    pub sync_word: Option<String>,
     /// The profile notes are set, paged, and exported through, once chosen
     /// here; until then, and in a project without it, the project's own.
     pub profile: Option<String>,
@@ -369,6 +372,7 @@ impl Workspace {
             paged: None,
             citations: None,
             profile: None,
+            sync_word: None,
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
@@ -2063,6 +2067,7 @@ impl Workspace {
                 state.to_owned(),
             ]
         });
+        let right: Vec<String> = right.into_iter().chain(self.sync_word.clone()).collect();
         let mut x = left + width - 12.0;
         for text in right.iter().rev() {
             let text_width = self.ui.width(text, look);
@@ -2569,6 +2574,36 @@ mod tests {
             x + zoom * f32::midpoint(first.x, last.x),
             y + zoom * (first.top + 0.5 * first.height),
         )
+    }
+
+    #[test]
+    fn the_last_sync_is_a_quiet_word_at_the_end_of_the_status_bar() {
+        let (root, mut workspace) = workspace(&["Book/.pinax/book.toml", "Book/1. One.md"]);
+        workspace.open(&root.path().join("Book/1. One.md"));
+        let status = |workspace: &mut Workspace| -> Vec<String> {
+            workspace
+                .status_bar()
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { run, .. } => Some(run.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            !status(&mut workspace)
+                .iter()
+                .any(|text| text.starts_with("sync"))
+        );
+        workspace.sync_word = Some("sync: 1 conflict".to_owned());
+        let texts = status(&mut workspace);
+        // The right side is laid from the window's edge inward, so the
+        // rightmost text comes first.
+        assert_eq!(
+            texts.first().map(String::as_str),
+            Some("sync: 1 conflict"),
+            "{texts:?}"
+        );
     }
 
     #[test]

@@ -27,6 +27,7 @@ use pinax_app::files::FileAction;
 use pinax_app::note::{self, Action};
 use pinax_app::spelling::Spelling;
 use pinax_app::state::{self, Remembered};
+use pinax_app::sync;
 use pinax_app::ui::{self, LabelLook, MUTED, Ui};
 use pinax_app::view::{self, DESK, LINE, PageView};
 use pinax_app::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
@@ -41,6 +42,9 @@ pub enum Wake {
     Chose(Choice),
     /// An export finished, with what to say of it.
     Exported(Result<String, String>),
+    /// A sync of the vault's projects finished: the vault, and what came
+    /// of it.
+    Synced(PathBuf, sync::Outcome),
 }
 
 /// The window's size on first opening, in points.
@@ -92,6 +96,10 @@ pub struct App {
     proxy: Option<EventLoopProxy<Wake>>,
     /// Whether an export is being built.
     is_exporting: bool,
+    /// Whether a sync is running.
+    is_syncing: bool,
+    /// When the next sync is due; none for as soon as the loop is free.
+    next_sync: Option<Instant>,
     /// The menu bar, once the app is running.
     #[cfg(target_os = "macos")]
     menus: Option<crate::menu::Menus>,
@@ -138,6 +146,8 @@ impl App {
             window: None,
             proxy: None,
             is_exporting: false,
+            is_syncing: false,
+            next_sync: None,
             #[cfg(target_os = "macos")]
             menus: None,
             watcher: None,
@@ -221,6 +231,8 @@ impl App {
             workspace.save();
         }
         let mut workspace = Workspace::new(root, points(self.window_size));
+        // A vault opened syncs at once.
+        self.next_sync = None;
         workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         workspace.spelling = Spelling::new(self.state_folder.as_deref().map(state::learned_words));
         workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);
@@ -248,6 +260,54 @@ impl App {
         }
         if let Some(folder) = dialog.pick_folder() {
             self.open_vault(&folder, None);
+        }
+    }
+
+    /// Saves the open note and syncs the vault's projects on a thread of
+    /// its own, the outcome coming back as a wake; one sync at a time.
+    fn sync(&mut self) {
+        if let (Mode::Workspace(workspace), Some(proxy), false) =
+            (&mut self.mode, &self.proxy, self.is_syncing)
+        {
+            workspace.save();
+            let vault = workspace.vault.root.clone();
+            let proxy = proxy.clone();
+            self.is_syncing = true;
+            std::thread::spawn(move || {
+                let outcome = sync::run(&vault, &sync::syncing(&vault));
+                // The vault is sent back with what came of it, so a sync of a
+                // vault left meanwhile is not taken for the new one's.
+                drop(proxy.send_event(Wake::Synced(vault, outcome)));
+            });
+        }
+        // Until the sync comes back, none is due.
+        self.next_sync = Some(Instant::now() + sync::INTERVAL);
+    }
+
+    /// Asks for a folder for the open note's project to sync through, and
+    /// syncs through it.
+    fn choose_sync_folder(&mut self) {
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            let said = match workspace.note_path() {
+                None => "Open a note of the project to sync it".to_owned(),
+                Some(note) => {
+                    let dialog =
+                        rfd::FileDialog::new().set_title("Sync This Project Through a Folder");
+                    match dialog.pick_folder() {
+                        None => String::new(),
+                        Some(folder) => match sync::sync_through(&note, &folder) {
+                            Ok(root) => {
+                                self.next_sync = None;
+                                format!("{} syncs through {}", name_of(&root), name_of(&folder))
+                            }
+                            Err(error) => format!("Cannot sync: {error}"),
+                        },
+                    }
+                }
+            };
+            if !said.is_empty() {
+                workspace.message = Some(said);
+            }
         }
     }
 
@@ -726,6 +786,14 @@ impl App {
                 self.export(scope);
                 true
             }
+            Deed::SyncNow => {
+                self.next_sync = None;
+                true
+            }
+            Deed::SyncThrough => {
+                self.choose_sync_folder();
+                true
+            }
             Deed::File(action) => match &mut self.mode {
                 Mode::Workspace(workspace) => {
                     if action == FileAction::Rename {
@@ -1118,6 +1186,28 @@ impl ApplicationHandler<Wake> for App {
                     self.request_redraw();
                 }
             }
+            Wake::Synced(vault, outcome) => {
+                self.is_syncing = false;
+                self.next_sync = Some(Instant::now() + sync::INTERVAL);
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.vault.root == vault
+                {
+                    let written: Vec<PathBuf> = outcome
+                        .written
+                        .iter()
+                        .map(|path| workspace.vault.root.join(path))
+                        .collect();
+                    if !written.is_empty() && workspace.take_in(&written) {
+                        self.update_title();
+                    }
+                }
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.vault.root == vault
+                {
+                    workspace.sync_word = outcome.word();
+                    self.request_redraw();
+                }
+            }
             Wake::Exported(said) => {
                 self.is_exporting = false;
                 if let Mode::Workspace(workspace) = &mut self.mode {
@@ -1134,14 +1224,19 @@ impl ApplicationHandler<Wake> for App {
         let mut flow = ControlFlow::Wait;
         // A press, a key, or a menu may each change what is shown.
         self.mark_menus();
+        let now = Instant::now();
         if let Mode::Workspace(workspace) = &mut self.mode {
-            if workspace.save_if_due(Instant::now()) {
+            if workspace.save_if_due(now) {
                 self.update_title();
             }
-            if let Mode::Workspace(workspace) = &self.mode
-                && let Some(due) = workspace.note.as_ref().and_then(|pane| pane.save_due)
-            {
-                flow = ControlFlow::WaitUntil(due);
+            if self.next_sync.is_none_or(|due| now >= due) {
+                self.sync();
+            }
+            if let Mode::Workspace(workspace) = &self.mode {
+                let save_due = workspace.note.as_ref().and_then(|pane| pane.save_due);
+                let sync_due = self.next_sync.filter(|_| !self.is_syncing);
+                let due = save_due.into_iter().chain(sync_due).min();
+                flow = due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
             }
         }
         event_loop.set_control_flow(flow);
@@ -1248,6 +1343,14 @@ impl ApplicationHandler<Wake> for App {
             _ => {}
         }
     }
+}
+
+/// The last name of `path`, for a message.
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(test)]

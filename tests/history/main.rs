@@ -256,3 +256,22 @@ fn a_deletion_reaches_the_other_device_and_empties_its_directory() {
     assert!(!world.pad.root.join("2. Gauge").exists());
     assert_eq!(world.pad.read("1. Fibers.md").as_deref(), Some(NOTE));
 }
+
+#[test]
+fn the_folder_a_project_syncs_through_is_read_without_beginning_a_history() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let project = place.path().join("Book");
+    fs::create_dir_all(project.join(".pinax")).expect("made");
+    assert_eq!(pinax::history::sync_folder(&project), None);
+    assert!(!project.join(".pinax/history").exists());
+
+    let mut history = History::open(&project).expect("the history opens");
+    assert_eq!(pinax::history::sync_folder(&project), None);
+    let mut settings = history.settings().clone();
+    settings.storage = Some(place.path().join("Shared"));
+    history.set_settings(settings).expect("saved");
+    assert_eq!(
+        pinax::history::sync_folder(&project),
+        Some(place.path().join("Shared"))
+    );
+}

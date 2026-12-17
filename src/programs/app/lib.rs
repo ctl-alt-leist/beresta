@@ -17,6 +17,7 @@ pub mod search;
 pub mod sidebar;
 pub mod spelling;
 pub mod state;
+pub mod sync;
 pub mod ui;
 pub mod vault;
 pub mod view;
