@@ -25,6 +25,7 @@ pub mod selection;
 pub mod spelling;
 pub mod text;
 pub mod view;
+pub mod vocabulary;
 
 use std::time::Instant;
 

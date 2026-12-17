@@ -8,6 +8,7 @@ use pinax::document::layout::pages::Item;
 use pinax::document::render::screen::PAPER;
 
 use crate::files::FileAction;
+use crate::spelling::Place;
 use crate::ui::{self, BORDER, HOVER, LabelLook, MUTED, Ui};
 
 /// What choosing an item of the menu does.
@@ -22,8 +23,9 @@ pub enum Offer {
         /// The word to put there.
         to: String,
     },
-    /// Takes the word as spelled rightly from now on.
-    Learn(String),
+    /// Takes the word as spelled rightly from now on, kept where the place
+    /// says.
+    Learn(String, Place),
     /// Leaves the word unmarked while the app is open.
     Ignore(String),
     /// Sets the notes through the profile of this name.
@@ -92,6 +94,7 @@ impl ContextMenu {
         word: Range<usize>,
         spelled: &str,
         suggestions: Vec<String>,
+        places: &[Place],
         point: (f32, f32),
         size: (f32, f32),
     ) -> Self {
@@ -108,10 +111,16 @@ impl ContextMenu {
         if entries.is_empty() {
             entries.push(("No Guesses".to_owned(), None));
         }
-        entries.push((
-            "Learn Spelling".to_owned(),
-            Some(Offer::Learn(spelled.to_owned())),
-        ));
+        entries.extend(places.iter().map(|place| {
+            let text = match place {
+                Place::Project => "Learn for This Project",
+                Place::Everywhere => "Learn for Every Project",
+            };
+            (
+                text.to_owned(),
+                Some(Offer::Learn(spelled.to_owned(), *place)),
+            )
+        }));
         entries.push((
             "Ignore Spelling".to_owned(),
             Some(Offer::Ignore(spelled.to_owned())),
@@ -259,11 +268,40 @@ mod tests {
     }
 
     #[test]
-    fn a_word_with_no_guesses_says_so_and_offers_only_learning_and_ignoring() {
-        let menu =
-            ContextMenu::of_misspelling(4..9, "xqzzt", Vec::new(), (10.0, 10.0), (800.0, 600.0));
-        let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.as_str()).collect();
-        assert_eq!(texts, ["No Guesses", "Learn Spelling", "Ignore Spelling"]);
+    fn a_word_with_no_guesses_says_so_and_offers_learning_where_it_can_be_kept_and_ignoring() {
+        let texts_of = |places: &[Place]| -> Vec<String> {
+            let menu = ContextMenu::of_misspelling(
+                4..9,
+                "xqzzt",
+                Vec::new(),
+                places,
+                (10.0, 10.0),
+                (800.0, 600.0),
+            );
+            menu.entries.into_iter().map(|(text, _)| text).collect()
+        };
+        assert_eq!(
+            texts_of(&[Place::Project, Place::Everywhere]),
+            [
+                "No Guesses",
+                "Learn for This Project",
+                "Learn for Every Project",
+                "Ignore Spelling"
+            ]
+        );
+        assert_eq!(
+            texts_of(&[Place::Everywhere]),
+            ["No Guesses", "Learn for Every Project", "Ignore Spelling"],
+            "a note in no project has no project to learn for"
+        );
+        let menu = ContextMenu::of_misspelling(
+            4..9,
+            "xqzzt",
+            Vec::new(),
+            &[Place::Everywhere],
+            (10.0, 10.0),
+            (800.0, 600.0),
+        );
         let first = (
             menu.origin.0 + 10.0,
             menu.origin.1 + MENU_PAD + 0.5 * MENU_ROW,

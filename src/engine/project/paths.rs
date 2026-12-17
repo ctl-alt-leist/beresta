@@ -7,6 +7,10 @@ use std::path::{Component, Path, PathBuf};
 /// The directory that marks a project's root and holds its profiles.
 pub const PROJECT_DIRECTORY: &str = ".pinax";
 
+/// The project's own words for spelling, one to a line, in `.pinax/`:
+/// shared with the project, never compiled.
+pub const WORDS_FILE: &str = "words.txt";
+
 /// The file, at the project root, that says what the document is.
 pub const DOCUMENT_FILE: &str = "+document.toml";
 
@@ -127,9 +131,12 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         && Path::new(&below[0])
             .extension()
             .is_some_and(|extension| extension == "toml");
+    let is_words_file = below.len() == 1 && below[0] == WORDS_FILE;
     let membership = if name == PROJECT_DIRECTORY {
         if is_profile_file {
             Membership::Profile
+        } else if is_words_file {
+            Membership::Auxiliary
         } else {
             Membership::Local
         }
@@ -225,6 +232,14 @@ mod tests {
             membership("1. Chapter/2. Gauge.audio.md"),
             Membership::Auxiliary
         );
+    }
+
+    #[test]
+    fn the_projects_words_are_shared_and_the_rest_of_its_directory_kept_home() {
+        assert_eq!(membership(".pinax/words.txt"), Membership::Auxiliary);
+        assert!(membership(".pinax/words.txt").is_shared());
+        assert_eq!(membership(".pinax/history/words.txt"), Membership::Local);
+        assert_eq!(membership(".pinax/notes.txt"), Membership::Local);
     }
 
     #[test]

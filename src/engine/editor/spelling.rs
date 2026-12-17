@@ -11,6 +11,8 @@ use std::ops::Range;
 
 use spellbook::Dictionary;
 
+use super::vocabulary::Vocabulary;
+
 use crate::document::format::parse;
 use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 
@@ -22,7 +24,8 @@ const ENGLISH_WORDS: &str = include_str!("../../../assets/dictionaries/en-US.dic
 /// The most suggestions offered for a word.
 const SUGGESTIONS: usize = 5;
 
-/// A dictionary, with the words the writer has taught it.
+/// A dictionary; the words the writer has taught it are kept apart, in
+/// vocabularies.
 pub struct Speller {
     dictionary: Dictionary,
 }
@@ -37,37 +40,53 @@ impl Speller {
             .map(|dictionary| Self { dictionary })
     }
 
-    /// Takes `word` as spelled rightly from now on.
-    pub fn learn(&mut self, word: &str) {
-        let word = plain(word);
-        // A word with a slash would be read as carrying affix flags.
-        if !word.contains('/') {
-            drop(self.dictionary.add(&word));
-        }
-    }
-
     /// Whether `word` is spelled rightly.
     #[must_use]
     pub fn knows(&self, word: &str) -> bool {
         self.dictionary.check(&plain(word))
     }
 
-    /// The words `word` may have been meant to be, likeliest first.
+    /// The words `word` may have been meant to be, likeliest first: the
+    /// near words of `vocabularies` (a name misspelled is likelier meant as
+    /// a name), then the dictionary's.
     #[must_use]
-    pub fn suggestions(&self, word: &str) -> Vec<String> {
-        let mut suggestions = Vec::new();
-        self.dictionary.suggest(&plain(word), &mut suggestions);
+    pub fn suggestions(&self, word: &str, vocabularies: &[&Vocabulary]) -> Vec<String> {
+        let mut suggestions: Vec<String> = Vec::new();
+        for near in vocabularies
+            .iter()
+            .flat_map(|vocabulary| vocabulary.near(word))
+        {
+            if !suggestions.contains(&near) {
+                suggestions.push(near);
+            }
+        }
+        let mut guessed = Vec::new();
+        self.dictionary.suggest(&plain(word), &mut guessed);
+        for guess in guessed {
+            if !suggestions.contains(&guess) {
+                suggestions.push(guess);
+            }
+        }
         suggestions.truncate(SUGGESTIONS);
 
         suggestions
     }
 
-    /// The words of `text`'s prose that the dictionary does not know.
+    /// The words of `text`'s prose that neither the dictionary nor any of
+    /// `vocabularies` knows.
     #[must_use]
-    pub fn misspelled(&self, text: &str, tree: &SyntaxNode) -> Vec<Range<usize>> {
+    pub fn misspelled(
+        &self,
+        text: &str,
+        tree: &SyntaxNode,
+        vocabularies: &[&Vocabulary],
+    ) -> Vec<Range<usize>> {
         words(text, tree)
             .into_iter()
-            .filter(|word| !self.knows(&text[word.clone()]))
+            .filter(|word| {
+                let word = &text[word.clone()];
+                !self.knows(word) && !vocabularies.iter().any(|vocabulary| vocabulary.knows(word))
+            })
             .collect()
     }
 }
@@ -136,7 +155,7 @@ fn passed_over(text: &str, node: &SyntaxNode, offset: usize, passed: &mut Vec<Ra
 
 /// The runs of letters in `text`, an apostrophe between two letters kept
 /// within its word.
-fn runs(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn runs(text: &str) -> Vec<Range<usize>> {
     let mut runs = Vec::new();
     let mut start = None;
     let mut characters = text.char_indices().peekable();
@@ -226,24 +245,26 @@ mod tests {
     }
 
     #[test]
-    fn a_word_the_dictionary_lacks_is_marked_until_it_is_learned() {
-        let mut speller = Speller::english().expect("the dictionary reads");
-        let text = "The holonomies are recieved, and it doesn\u{2019}t care.\n";
+    fn a_word_the_dictionary_lacks_is_marked_unless_a_vocabulary_holds_it() {
+        let speller = Speller::english().expect("the dictionary reads");
+        let text = "The holonomies Hooft recieved, and it doesn\u{2019}t care.\n";
         let editor = Editor::new(text);
-        let marked = |speller: &Speller| -> Vec<&str> {
+        let marked = |vocabularies: &[&Vocabulary]| -> Vec<&str> {
             speller
-                .misspelled(text, editor.tree())
+                .misspelled(text, editor.tree(), vocabularies)
                 .into_iter()
                 .map(|word| &text[word])
                 .collect()
         };
-        assert_eq!(marked(&speller), ["holonomies", "recieved"]);
+        assert_eq!(marked(&[]), ["holonomies", "Hooft", "recieved"]);
         assert!(
             speller
-                .suggestions("recieved")
+                .suggestions("recieved", &[])
                 .contains(&"received".to_owned())
         );
-        speller.learn("holonomies");
-        assert_eq!(marked(&speller), ["recieved"]);
+        let mine = Vocabulary::from_lines("holonomies\n");
+        let names = Vocabulary::from_lines("Hooft\n");
+        assert_eq!(marked(&[&mine, &names]), ["recieved"]);
+        assert_eq!(speller.suggestions("Hoft", &[&mine, &names])[0], "Hooft");
     }
 }

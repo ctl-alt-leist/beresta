@@ -56,11 +56,31 @@ impl Remembered {
     }
 }
 
-/// The file of the words the writer has taught the dictionary, in the
-/// state's `folder`.
+/// The file of the writer's own words for spelling, one to a line, in the
+/// configuration `folder` or, before they were kept there, the state's.
 #[must_use]
 pub fn learned_words(folder: &Path) -> PathBuf {
     folder.join("words.txt")
+}
+
+/// The variable naming the configuration folder, for a test or a second
+/// setup; without it the folder is `$XDG_CONFIG_HOME/pinax`, or
+/// `~/.config/pinax`, on every system.
+pub const CONFIG_VARIABLE: &str = "PINAX_CONFIG_DIR";
+
+/// The writer's configuration folder, which holds what they choose for
+/// every project: their own words for spelling among it.
+#[must_use]
+pub fn config_folder() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let system = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".config")))
+        .map(|config| config.join("pinax"));
+
+    std::env::var_os(CONFIG_VARIABLE)
+        .map(PathBuf::from)
+        .or(system)
 }
 
 /// Where the state is kept: as the environment says, or else the system's

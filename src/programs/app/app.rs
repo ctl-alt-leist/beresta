@@ -234,7 +234,17 @@ impl App {
         // A vault opened syncs at once.
         self.next_sync = None;
         workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
-        workspace.spelling = Spelling::new(self.state_folder.as_deref().map(state::learned_words));
+        let global = state::config_folder().map(|folder| state::learned_words(&folder));
+        // Words learned before the configuration folder kept them move there.
+        if let (Some(old), Some(global)) = (
+            self.state_folder.as_deref().map(state::learned_words),
+            &global,
+        ) && old != *global
+            && old.is_file()
+        {
+            pinax_app::spelling::move_learned(&old, global);
+        }
+        workspace.spelling = Spelling::new(global);
         workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);
         let note = note
             .map(Path::to_owned)

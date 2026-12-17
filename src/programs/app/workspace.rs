@@ -22,7 +22,7 @@ use crate::reading::Reading;
 use crate::search::Hit;
 use crate::sidebar::Sidebar;
 use crate::sidebar::{HEADER, WIDTH};
-use crate::spelling::Spelling;
+use crate::spelling::{Sources, Spelling};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
 use crate::view::PageView;
@@ -32,6 +32,7 @@ use pinax::document::render::svg;
 use pinax::editor::Editor;
 use pinax::editor::follow::Destination;
 use pinax::editor::outline::{self, Heading};
+use pinax::project::paths::{PROJECT_DIRECTORY, WORDS_FILE};
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -1029,11 +1030,13 @@ impl Workspace {
                 let spelled = self.note.as_ref().map_or_else(String::new, |pane| {
                     pane.editor.text()[word.clone()].to_owned()
                 });
-                let suggestions = self.spelling.suggestions(&spelled);
+                let sources = self.spelling_sources();
+                let suggestions = self.spelling.suggestions(&spelled, &sources);
                 self.context_menu = Some(ContextMenu::of_misspelling(
                     word,
                     &spelled,
                     suggestions,
+                    &self.spelling.places(&sources),
                     point,
                     self.size,
                 ));
@@ -1078,7 +1081,10 @@ impl Workspace {
                     pane.reveal_cursor(height);
                 }
             }
-            Offer::Learn(word) => self.spelling.learn(&word),
+            Offer::Learn(word, place) => {
+                let sources = self.spelling_sources();
+                self.spelling.learn(&word, place, &sources);
+            }
             Offer::Profile(name) => self.choose_profile(name),
             Offer::Ignore(word) => self.spelling.ignore(&word),
         }
@@ -1089,6 +1095,7 @@ impl Workspace {
     /// is in is left unmarked while it is being written.
     pub fn misspellings(&mut self) -> Vec<Range<usize>> {
         let is_shown = self.reading.is_none() && self.paged.is_none();
+        let sources = self.spelling_sources();
         let spelling = &mut self.spelling;
         self.note
             .as_ref()
@@ -1097,11 +1104,27 @@ impl Workspace {
                 let head = pane.editor.selection().main().head;
                 let has_cursor = pane.editor.has_cursor();
                 spelling
-                    .misspelled(&pane.editor)
+                    .misspelled(&pane.editor, &sources)
                     .into_iter()
                     .filter(|word| !(has_cursor && word.start <= head && head <= word.end))
                     .collect()
             })
+    }
+
+    /// The files the open note is spelled against: its project's words,
+    /// when it is in a project, and the references its profile names.
+    fn spelling_sources(&self) -> Sources {
+        let project = self.note.as_ref().and_then(|pane| pane.among.as_ref());
+        let root = project
+            .map(|among| &among.project.root)
+            .filter(|root| root.join(PROJECT_DIRECTORY).is_dir());
+
+        Sources {
+            project_words: root.map(|root| root.join(PROJECT_DIRECTORY).join(WORDS_FILE)),
+            references: project
+                .and_then(|among| among.project.bibliography.as_ref())
+                .map(|bibliography| bibliography.path.clone()),
+        }
     }
 
     /// The misspelled word at `point` of the note, if one is there.
@@ -2177,6 +2200,7 @@ fn is_profile(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::sidebar::{HEADER, ROW, WIDTH};
+    use crate::spelling::Place;
     use crate::vault::tests::vault_of;
     use pinax::document::layout::pages::Item;
 
@@ -2672,12 +2696,33 @@ mod tests {
         assert_eq!(pane.profile_in_force(), None);
     }
 
+    /// A workspace open on `text` in a project whose references name
+    /// Gerard 't Hooft, with the writer's words kept in the vault's
+    /// `config/`; the vault, and the project's root.
+    fn spelled_among_references(text: &str) -> (tempfile::TempDir, Workspace, PathBuf) {
+        let (root, mut workspace) = workspace(&["Book/.pinax/book.toml", "Book/One.md"]);
+        let book = root.path().join("Book");
+        std::fs::write(
+            book.join(".pinax/book.toml"),
+            "[bibliography]\nreferences_file = \"works.toml\"\n",
+        )
+        .expect("written");
+        std::fs::write(
+            book.join("works.toml"),
+            "[[papers]]\nhandle = \"thooft-1974\"\nauthors = \"Gerard 't Hooft\"\ntitle = \"GR\"\n",
+        )
+        .expect("written");
+        std::fs::write(book.join("One.md"), text).expect("written");
+        workspace.spelling = Spelling::new(Some(root.path().join("config/words.txt")));
+        workspace.open(&book.join("One.md"));
+
+        (root, workspace, book)
+    }
+
     #[test]
     fn a_misspelled_word_is_marked_and_a_right_click_corrects_learns_or_ignores_it() {
-        let (root, mut workspace) = workspace(&["One.md"]);
-        let text = "The fiber is recieved, the holonomies wrnog.\n";
-        std::fs::write(root.path().join("One.md"), text).expect("written");
-        workspace.open(&root.path().join("One.md"));
+        let text = "The fiber is recieved, as Hooft says, the holonomies wrnog.\n";
+        let (_root, mut workspace, book) = spelled_among_references(text);
         let marked = |workspace: &mut Workspace| -> Vec<String> {
             let text = workspace
                 .note
@@ -2717,9 +2762,36 @@ mod tests {
             pane.editor.text(),
             text.replace("recieved", "received").trim_end()
         );
+        let menu_of = |workspace: &mut Workspace, word: &str| -> Vec<String> {
+            assert!(workspace.press_secondary(point_on(workspace, word)));
+            let texts = workspace
+                .context_menu
+                .take()
+                .expect("the spelling menu")
+                .entries
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect();
+            texts
+        };
+        let texts = menu_of(&mut workspace, "holonomies");
+        assert!(
+            texts.ends_with(&[
+                "Learn for This Project".to_owned(),
+                "Learn for Every Project".to_owned(),
+                "Ignore Spelling".to_owned()
+            ]),
+            "{texts:?}"
+        );
         choose(&mut workspace, "holonomies", &|offer| {
-            matches!(offer, Offer::Learn(_))
+            matches!(offer, Offer::Learn(_, Place::Project))
         });
+        assert_eq!(
+            std::fs::read_to_string(book.join(".pinax/words.txt"))
+                .ok()
+                .as_deref(),
+            Some("holonomies\n")
+        );
         choose(&mut workspace, "wrnog", &|offer| {
             matches!(offer, Offer::Ignore(_))
         });
