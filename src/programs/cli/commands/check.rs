@@ -1,12 +1,13 @@
 //! `pinax check`: problems in the project and in its document, lines
-//! longer than the line length and figures written as HTML among them, and
-//! a failing status when there are any.
+//! longer than the line length, figures written as HTML, and departures
+//! from the house layout among them, and a failing status when there are
+//! any.
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use pinax::document::format::wrap;
+use pinax::document::format::{lint, wrap};
 use pinax::document::model::{BlockKind, Document};
 use pinax::issues::Issue;
 use pinax::project::Project;
@@ -20,12 +21,14 @@ pub fn run(
 ) -> io::Result<ExitCode> {
     let long = long_lines(project, document);
     let html = html_figures(project, document);
+    let layout = layout(project, document);
     let issues: Vec<&Issue> = project
         .issues
         .iter()
         .chain(&document.issues)
         .chain(&long)
         .chain(&html)
+        .chain(&layout)
         .collect();
     let status = if issues.is_empty() {
         writeln!(output, "no problems in {}", project.root.display())?;
@@ -66,6 +69,31 @@ fn long_lines(project: &Project, document: &Document) -> Vec<Issue> {
                 )),
             };
             message.map(|message| Issue::new(origin, message))
+        })
+        .collect()
+}
+
+/// A problem for each place a note departs from the house layout its
+/// profile's `[source.checks]` holds.
+fn layout(project: &Project, document: &Document) -> Vec<Issue> {
+    let rules = lint::Rules::from_profile(&project.profile);
+    document
+        .notes
+        .iter()
+        .flat_map(|note| {
+            let origin = project
+                .root
+                .join(&note.place.relative)
+                .display()
+                .to_string();
+            lint::findings(&note.source, &rules)
+                .into_iter()
+                .map(move |finding| {
+                    Issue::new(
+                        origin.clone(),
+                        format!("line {}: {}", finding.line, finding.message),
+                    )
+                })
         })
         .collect()
 }

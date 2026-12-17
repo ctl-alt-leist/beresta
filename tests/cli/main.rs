@@ -70,9 +70,42 @@ fn files_lists_the_notes_from_any_path_inside_the_project() {
 
 #[test]
 fn check_passes_on_a_clean_project() {
-    let output = pinax(&["check", "docs/+sample"]);
+    let project = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir(project.path().join(".pinax")).expect("the project directory");
+    std::fs::write(
+        project.path().join("1. Note.md"),
+        "# Note\n\nA paragraph.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n",
+    )
+    .expect("the note");
+    let path = project.path().to_string_lossy().into_owned();
+    assert!(
+        !pinax(&["check", &path]).status.success(),
+        "the table is not aligned"
+    );
+    assert!(pinax(&["format", &path]).status.success());
 
-    assert!(output.status.success());
+    assert!(pinax(&["check", &path]).status.success());
+}
+
+#[test]
+fn the_sample_has_no_problems_but_those_of_its_layout() {
+    let output = pinax(&["check", "docs/+sample"]);
+    let layout = [
+        "names no width",
+        "columns do not line up",
+        "lone \\\\",
+        "two relations on one line",
+        "runs past 80 characters; wrap it before an operator",
+    ];
+    let text = stdout(&output);
+    let problems: Vec<&str> = text.lines().filter(|line| line.starts_with("  ")).collect();
+
+    assert!(
+        problems
+            .iter()
+            .all(|line| layout.iter().any(|kind| line.contains(kind))),
+        "{text}"
+    );
 }
 
 #[test]

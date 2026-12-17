@@ -8,6 +8,7 @@ pub mod blocks;
 pub mod directives;
 pub mod inlines;
 pub mod lines;
+pub mod lint;
 pub mod settings;
 pub mod syntax;
 pub mod wrap;

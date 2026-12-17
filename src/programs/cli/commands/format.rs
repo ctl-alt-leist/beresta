@@ -1,20 +1,24 @@
-//! `pinax format`: the notes' paragraphs wrapped to the line length.
+//! `pinax format`: the notes' paragraphs wrapped to the line length, and
+//! what is mechanical of the house layout mended: tables aligned and lone
+//! row breaks of aligned displays doubled.
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use pinax::document::format::wrap;
+use pinax::document::format::{lint, wrap};
 use pinax::project::Project;
 
 /// Wraps the paragraphs of every note at or under `target` to the
-/// project's line length, writing each note that changes, and names them.
+/// project's line length and mends what the profile's checks can, writing
+/// each note that changes, and names them.
 ///
 /// # Errors
 ///
 /// When a note cannot be read or written, or the output written to.
 pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Result<ExitCode> {
     let width = project.line_length();
+    let rules = lint::Rules::from_profile(&project.profile);
     let target = std::path::absolute(target)?;
     let mut changed = Vec::new();
 
@@ -22,7 +26,7 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
         let path = project.root.join(&place.relative);
         if path.starts_with(&target) || target == project.root {
             let source = std::fs::read_to_string(&path)?;
-            let wrapped = wrap::wrap(&source, width);
+            let wrapped = lint::fix(&wrap::wrap(&source, width), &rules);
             if wrapped != source {
                 write_atomically(&path, &wrapped)?;
                 changed.push(place.relative.display().to_string());
@@ -31,9 +35,12 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
     }
 
     if changed.is_empty() {
-        writeln!(output, "every note is wrapped to {width} characters")?;
+        writeln!(
+            output,
+            "every note is formatted, wrapped to {width} characters"
+        )?;
     } else {
-        writeln!(output, "wrapped to {width} characters:")?;
+        writeln!(output, "formatted, wrapped to {width} characters:")?;
         for note in &changed {
             writeln!(output, "  {note}")?;
         }
