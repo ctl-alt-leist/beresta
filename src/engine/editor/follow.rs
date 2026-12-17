@@ -62,7 +62,7 @@ fn mark_at(node: &SyntaxNode, offset: usize) -> Option<&SyntaxNode> {
 
 /// The key of the citation `written` that holds `within`, counted from the
 /// citation's start, or the first key when `within` falls between keys.
-fn key_at(written: &str, within: usize) -> Option<String> {
+pub(crate) fn key_at(written: &str, within: usize) -> Option<String> {
     let keys = citation_keys(written);
     let mut start = 0;
     let mut under = None;

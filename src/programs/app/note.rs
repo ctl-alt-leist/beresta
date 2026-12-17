@@ -796,7 +796,20 @@ impl NotePane {
             (0.7 * self.width).min(34.0 * self.style.text.size)
         };
         let inner = width - 2.0 * ASIDE_PAD;
-        let view = if aside.is_toml {
+        let printed = aside.printed.and_then(|place| {
+            let among = self.among.as_ref()?;
+            NoteView::printed(
+                &self.style,
+                &mut self.book,
+                &among.project,
+                &among.document,
+                place,
+                inner,
+            )
+        });
+        let view = if let Some(printed) = printed {
+            printed
+        } else if aside.is_toml {
             let lines: Vec<_> = aside.source.lines().map(highlight::toml).collect();
             NoteView::code(&lines, &self.style, &mut self.book, inner)
         } else {
@@ -1247,6 +1260,54 @@ mod tests {
             .filter(|line| line.stops.iter().any(|stop| stop.offset > key_line + 20))
             .count();
         assert!(rows > 2, "the long line wraps on screen: {rows}");
+    }
+
+    #[test]
+    fn a_reference_shows_its_equation_as_it_prints_while_the_pointer_rests_on_it() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        std::fs::write(
+            root.path().join(".pinax/book.toml"),
+            "[equations]\nnumbered = true\n",
+        )
+        .expect("the profile is written");
+        let text = "See [@eq:gauss] here.\n\n$$\nE = 1\n$$\n{#first}\n\n$$\nB = 0\n$$\n{#gauss}\n";
+        let path = root.path().join("Note.md");
+        std::fs::write(&path, text).expect("the note is written");
+        let mut pane = NotePane::open(path).expect("the note opens");
+        pane.editor.set_has_cursor(true);
+        let at = text.find("eq:gauss").expect("the reference");
+        let carets: Vec<_> = (at - 2..at + 9)
+            .filter_map(|offset| pane.view.caret(offset))
+            .collect();
+        let (first, last) = (
+            carets.first().expect("drawn"),
+            carets.last().expect("drawn"),
+        );
+        let point = (
+            f32::midpoint(first.x, last.x),
+            first.top + 0.5 * first.height,
+        );
+        assert!(pane.show_aside(point, false, 800.0));
+        let shown = pane.aside.as_ref().expect("a box");
+        assert_eq!(
+            shown.span,
+            text.find("[@").expect("it")..text.find(" here").expect("it")
+        );
+        let texts: String = shown
+            .view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. } => Some(run.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.contains("(2)"),
+            "the second equation, with its number: {texts:?}"
+        );
+        assert!(!texts.contains("See"), "the equation alone: {texts:?}");
     }
 
     #[test]

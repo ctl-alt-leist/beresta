@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 use crate::document::model::{CitationStyle, Document, citation_keys};
+use crate::editor::follow::key_at;
 use crate::project::Bibliography;
 
 /// Where a note's citations are looked up.
@@ -28,6 +29,10 @@ pub struct Aside {
     /// Whether it shows the bibliography's entries as the file writes
     /// them, which are TOML.
     pub is_toml: bool,
+    /// The figure or equation it shows as it prints, in place of `source`:
+    /// the place of its note among the document's notes, and where in that
+    /// note it is written.
+    pub printed: Option<(usize, usize)>,
 }
 
 impl Sources<'_> {
@@ -85,6 +90,12 @@ pub fn aside_at(
     let mark = mark_at(tree, offset)?;
     let span = mark.span.range();
     let written = text.get(span.clone()).unwrap_or_default();
+    // A figure or an equation under the pointer shows as it prints,
+    // numbered or not.
+    let printed = (mark.kind == SyntaxKind::Citation)
+        .then(|| key_at(written, offset - span.start))
+        .flatten()
+        .and_then(|key| sources.document?.reference_place(&key));
     let source = if mark.kind == SyntaxKind::Citation {
         let works: Vec<String> = citation_keys(written)
             .iter()
@@ -98,11 +109,17 @@ pub fn aside_at(
     };
 
     let is_toml = raw && mark.kind == SyntaxKind::Citation;
+    let shown = match (printed, source) {
+        (Some(place), _) => Some((String::new(), false, Some(place))),
+        (None, Some(source)) => Some((source, is_toml, None)),
+        (None, None) => None,
+    };
 
-    source.map(|source| Aside {
+    shown.map(|(source, is_toml, printed)| Aside {
         span,
         source,
         is_toml,
+        printed,
     })
 }
 

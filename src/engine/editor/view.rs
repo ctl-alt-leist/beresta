@@ -116,6 +116,37 @@ pub struct NoteView {
 }
 
 impl NoteView {
+    /// The figure or equation written at `start` in note `n` of
+    /// `document`, set `width` wide as it prints, its number and caption
+    /// with it; none when no block begins there.
+    #[must_use]
+    pub fn printed(
+        style: &Style,
+        book: &mut FontBook,
+        project: &Project,
+        document: &Document,
+        (n, start): (usize, usize),
+        width: f32,
+    ) -> Option<NoteView> {
+        let entry = document.notes.get(n)?;
+        let block = entry
+            .note
+            .each_block()
+            .into_iter()
+            .find(|block| block.span.start == start)?;
+        let path = project.root.join(&entry.place.relative);
+        let directory = path.parent().unwrap_or(&project.root);
+        let mut flow = Flow::new(style, book, project, document);
+        let (items, height) = flow.block_alone(block, entry, directory, width);
+
+        Some(NoteView {
+            items,
+            lines: Vec::new(),
+            width,
+            height,
+        })
+    }
+
     /// Lines of code laid out `width` wide in the source look, each piece
     /// in the color `[editor.syntax]` gives its kind, a long line wrapping
     /// at its spaces. Nothing in it is a place for a cursor.
