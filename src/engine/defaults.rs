@@ -2,7 +2,7 @@
 //! exactly one copy of them and every program reads the same values: the
 //! base every profile rests on, the default profiles (`defaults/book`,
 //! `defaults/article`, and the journals'), the default lexicon, and the
-//! fonts pinax carries.
+//! math font pinax carries.
 //!
 //! The defaults are also written out, into the configuration folder's
 //! `profiles/defaults/`, `lexicon/defaults/`, and `fonts/defaults/`, so the
@@ -65,40 +65,23 @@ const LEXICON: [(&str, &str); 3] = [
     ),
 ];
 
-/// The fonts pinax carries, by file name within `defaults/`: the math font
-/// the default profiles set mathematics in and the integral signs they set
-/// displays with, both under the SIL Open Font License, so that math is set
-/// the same way on every device.
-pub const FONTS: [(&str, &[u8]); 3] = [
-    (
-        "STIXTwoMath-Regular.otf",
-        include_bytes!("../../assets/fonts/defaults/STIXTwoMath-Regular.otf"),
-    ),
-    (
-        "STIXIntegralsD-Regular.otf",
-        include_bytes!("../../assets/fonts/defaults/STIXIntegralsD-Regular.otf"),
-    ),
-    (
-        "STIXIntegralsD-Bold.otf",
-        include_bytes!("../../assets/fonts/defaults/STIXIntegralsD-Bold.otf"),
-    ),
-];
+/// The fonts pinax carries, by file name within `defaults/`: New Computer
+/// Modern Math, which sets all of the default profiles' math, under the
+/// GUST Font License, so that math is set the same way on every device.
+pub const FONTS: [(&str, &[u8]); 1] = [(
+    "NewCMMath-Regular.otf",
+    include_bytes!("../../assets/fonts/defaults/NewCMMath-Regular.otf"),
+)];
 
 /// What the written-out defaults say of themselves.
 const PROFILES_README: &str = include_str!("../../assets/profiles/defaults/README.md");
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
-const FONTS_LICENSES: [(&str, &str); 2] = [
-    (
-        "OFL.txt",
-        include_str!("../../assets/fonts/defaults/OFL.txt"),
-    ),
-    (
-        "STIX-Font-License-2010.txt",
-        include_str!("../../assets/fonts/defaults/STIX-Font-License-2010.txt"),
-    ),
-];
+const FONTS_LICENSES: [(&str, &str); 1] = [(
+    "GUST-FONT-LICENSE.txt",
+    include_str!("../../assets/fonts/defaults/GUST-FONT-LICENSE.txt"),
+)];
 
 /// The base, parsed once.
 pub static BASE_TABLE: LazyLock<Table> = LazyLock::new(|| {
@@ -318,20 +301,20 @@ mod tests {
                 Some(data)
             );
         }
-        for name in ["OFL.txt", "STIX-Font-License-2010.txt", "README.md"] {
+        for name in ["GUST-FONT-LICENSE.txt", "README.md"] {
             assert!(defaults.join(name).is_file(), "{name}");
         }
         assert!(!write_fonts(&fonts).expect("read"), "nothing differs");
 
         std::fs::write(defaults.join("Stray.TTF"), "").expect("written");
-        std::fs::write(defaults.join("STIXIntegralsD-Bold.otf"), "").expect("written");
+        std::fs::write(defaults.join("NewCMMath-Regular.otf"), "").expect("written");
         assert!(write_fonts(&fonts).expect("written"));
         assert!(!defaults.join("Stray.TTF").exists(), "only pinax's fonts");
         assert_eq!(
-            std::fs::read(defaults.join("STIXIntegralsD-Bold.otf"))
+            std::fs::read(defaults.join("NewCMMath-Regular.otf"))
                 .ok()
                 .map(|data| data.len()),
-            Some(FONTS[2].1.len())
+            Some(FONTS[0].1.len())
         );
     }
 }

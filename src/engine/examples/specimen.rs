@@ -4,9 +4,7 @@
 //! cargo run --example specimen -- formulas.txt specimen.pdf [size] [math font]
 //! ```
 //!
-//! The math font is STIX Two Math, the default, unless named; STIX Two Math
-//! takes its display integrals from STIX Integrals D, as the default profile
-//! does.
+//! The math font is New Computer Modern Math, the default, unless named.
 //!
 //! Each line of the formulas file is one formula, set in display style; a
 //! line starting `inline:` is set in text style, and `#` starts a comment.
@@ -77,23 +75,17 @@ fn text_items(
     (items, width)
 }
 
-/// The math font named by the fourth argument, STIX Two Math when none
-/// is, and for STIX Two Math the integral font when it is installed.
-fn math_fonts(
-    book: &mut FontBook,
-    arguments: &[String],
-) -> Result<(FontId, Option<FontId>), String> {
-    let family = arguments.get(3).map_or("STIX Two Math", String::as_str);
+/// The math font named by the fourth argument, New Computer Modern Math
+/// when none is.
+fn math_font(book: &mut FontBook, arguments: &[String]) -> Result<FontId, String> {
+    let family = arguments
+        .get(3)
+        .map_or("NewComputerModern Math", String::as_str);
     let math_font = book
         .resolve(&font(family, false))
         .ok_or_else(|| format!("{family} is not installed"))?;
-    let integral_font = if family == "STIX Two Math" {
-        book.resolve(&font("STIXIntegralsD", false))
-    } else {
-        None
-    };
 
-    Ok((math_font, integral_font))
+    Ok(math_font)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -103,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size: f32 = arguments.get(2).map_or(Ok(24.0), |size| size.parse())?;
     let text = std::fs::read_to_string(&source)?;
     let mut book = FontBook::new();
-    let (math_font, integral_font) = math_fonts(&mut book, &arguments)?;
+    let math_font = math_font(&mut book, &arguments)?;
     let text_font = font("Times New Roman", false);
     let label_look = TextLook {
         font: font("Menlo", false),
@@ -132,9 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_or((line, true), |tex| (tex.trim(), false));
         let settings = MathSettings {
             math_font,
-            integral_font,
             text_font: text_font.clone(),
-            letter_font: None,
             size,
             color: BLACK,
         };

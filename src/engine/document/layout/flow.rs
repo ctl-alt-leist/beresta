@@ -57,8 +57,6 @@ pub struct Flow<'a> {
     /// since a figure may move away from the page that cites them.
     in_figure: bool,
     math_font: Option<FontId>,
-    /// The font of display integrals, when one is named and installed.
-    integral_font: Option<FontId>,
     /// The note being set, as the writer knows it, for issues found in it.
     origin: String,
     /// Problems found while setting, such as a figure whose image is missing.
@@ -75,12 +73,6 @@ impl<'a> Flow<'a> {
         document: &'a Document,
     ) -> Self {
         let math_font = book.resolve(&style.math.font);
-        // A missing integral font is no fault: the math font has its own.
-        let integral_font = style
-            .math
-            .integral_font
-            .as_ref()
-            .and_then(|choice| book.resolve(choice));
         let mut issues = Vec::new();
         if math_font.is_none() {
             issues.push(Issue::new(
@@ -106,7 +98,6 @@ impl<'a> Flow<'a> {
             footnotes_set: HashSet::new(),
             in_figure: false,
             math_font,
-            integral_font,
             origin: String::new(),
             issues,
         }
@@ -734,7 +725,6 @@ impl<'a> Flow<'a> {
     fn math(&mut self, tex: &str, size: f32, is_display: bool) -> MathBox {
         let fonts = MathFonts {
             math: self.math_font,
-            integral: self.integral_font,
         };
         let (set, errors) = set_math(&mut self.setter, self.style, fonts, tex, size, is_display);
         for error in errors {
@@ -1510,8 +1500,6 @@ fn words(text: &str, look: &TextLook) -> Vec<Piece> {
 pub(crate) struct MathFonts {
     /// The math font.
     pub math: Option<FontId>,
-    /// The font of display integrals.
-    pub integral: Option<FontId>,
 }
 
 impl MathFonts {
@@ -1519,11 +1507,6 @@ impl MathFonts {
     pub(crate) fn of(style: &Style, book: &mut FontBook) -> Self {
         Self {
             math: book.resolve(&style.math.font),
-            integral: style
-                .math
-                .integral_font
-                .as_ref()
-                .and_then(|choice| book.resolve(choice)),
         }
     }
 }
@@ -1543,9 +1526,7 @@ pub(crate) fn set_math(
     let set = if let Some(math_font) = fonts.math {
         let settings = MathSettings {
             math_font,
-            integral_font: fonts.integral,
             text_font: style.text.font.clone(),
-            letter_font: style.math.letter_font.clone(),
             size,
             color: style.text.color,
         };

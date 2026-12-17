@@ -230,12 +230,6 @@ pub struct CodeStyle {
 pub struct MathStyle {
     /// The math font, which must carry an OpenType MATH table.
     pub font: FontChoice,
-    /// The font of display integrals, when one is named; otherwise the
-    /// math font draws them.
-    pub integral_font: Option<FontChoice>,
-    /// The font math letters are drawn from, to match the text, when one is
-    /// named; otherwise the math font draws them.
-    pub letter_font: Option<FontChoice>,
     /// The gap a doubled row break makes, as written; empty sets it as written.
     pub row_gap: String,
     /// Inline math's size.
@@ -378,19 +372,7 @@ impl Style {
                 ("code", &self.code.font),
                 ("captions", &self.figures.caption_font),
                 ("math", &self.math.font),
-            ])
-            .chain(
-                self.math
-                    .letter_font
-                    .iter()
-                    .map(|font| ("math letters", font)),
-            )
-            .chain(
-                self.math
-                    .integral_font
-                    .iter()
-                    .map(|font| ("integrals", font)),
-            );
+            ]);
         for (role, font) in roles {
             if !fonts.iter().any(|(_, listed)| *listed == font) {
                 fonts.push((role, font));
@@ -618,10 +600,6 @@ impl Reader<'_> {
             code: self.code_style(base),
             math: MathStyle {
                 font: self.font("math.math_font", 400, false),
-                integral_font: (!self.text("math.integral_font").is_empty())
-                    .then(|| self.font("math.integral_font", 400, false)),
-                letter_font: (!self.text("math.letter_font").is_empty())
-                    .then(|| self.font("math.letter_font", 400, false)),
                 row_gap: self.text("math.row_gap"),
                 inline_size: base * self.number("math.inline_scale", 1.0),
                 display_size: base * self.number("math.display_scale", 1.0),

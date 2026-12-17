@@ -479,18 +479,15 @@ fn shape(loaded: &LoadedFont, text: &str, features: &[rustybuzz::Feature]) -> Ve
 mod tests {
     use super::*;
 
-    const INTEGRALS: &str = "STIXIntegralsD";
+    const MATH: &str = "NewComputerModern Math";
 
-    fn integrals(weight: u16) -> FontChoice {
-        FontChoice {
-            families: vec![INTEGRALS.to_owned()],
-            weight,
+    fn found(book: &mut FontBook) -> Option<FontOrigin> {
+        let choice = FontChoice {
+            families: vec![MATH.to_owned()],
+            weight: 400,
             italic: false,
-        }
-    }
-
-    fn found(book: &mut FontBook, weight: u16) -> Option<FontOrigin> {
-        let id = book.resolve(&integrals(weight)).expect("pinax carries it");
+        };
+        let id = book.resolve(&choice).expect("pinax carries it");
 
         book.origin(id)
     }
@@ -498,7 +495,7 @@ mod tests {
     fn copy_regular(folder: &Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(folder).expect("the folder is made");
         let path = folder.join(name);
-        std::fs::write(&path, FONTS[1].1).expect("the font is copied");
+        std::fs::write(&path, FONTS[0].1).expect("the font is copied");
 
         path
     }
@@ -510,29 +507,24 @@ mod tests {
         let configuration = root.path().join("configuration");
 
         let mut book = FontBook::among(Some(&project), Some(&configuration));
-        assert_eq!(found(&mut book, 400), Some(FontOrigin::Pinax));
+        assert_eq!(found(&mut book), Some(FontOrigin::Pinax));
 
-        let mine = copy_regular(&configuration, "Integrals.otf");
-        copy_regular(&configuration.join(DEFAULTS_FOLDER), "Integrals.otf");
+        let mine = copy_regular(&configuration, "Math.otf");
+        copy_regular(&configuration.join(DEFAULTS_FOLDER), "Math.otf");
         let mut book = FontBook::among(Some(&project), Some(&configuration));
-        assert_eq!(found(&mut book, 400), Some(FontOrigin::Configuration(mine)));
+        assert_eq!(found(&mut book), Some(FontOrigin::Configuration(mine)));
 
-        let own = copy_regular(&project, "Integrals.OTF");
-        copy_regular(&project, "_Integrals.otf");
+        let own = copy_regular(&project, "Math.OTF");
+        copy_regular(&project, "_Math.otf");
         let mut book = FontBook::among(Some(&project), Some(&configuration));
-        assert_eq!(found(&mut book, 400), Some(FontOrigin::Project(own)));
-        assert_eq!(
-            found(&mut book, 700),
-            Some(FontOrigin::Pinax),
-            "the bold only pinax has comes from pinax"
-        );
+        assert_eq!(found(&mut book), Some(FontOrigin::Project(own)));
     }
 
     #[test]
     fn each_font_a_style_sets_is_told_with_where_it_was_found() {
         let root = tempfile::tempdir().expect("a folder");
         let project = root.path().join("fonts");
-        let own = copy_regular(&project, "Integrals.otf");
+        let own = copy_regular(&project, "Math.otf");
         let mut book = FontBook::among(Some(&project), None);
         let profile = crate::project::Profile::defaults();
         let style = Style::from_profile(&profile).0;
@@ -541,27 +533,25 @@ mod tests {
         let roles: Vec<&str> = fonts.iter().map(|font| font.role).collect();
         assert_eq!(
             roles,
-            ["text", "headings", "code", "captions", "math", "integrals"],
+            ["text", "headings", "code", "captions", "math"],
             "each font once, the headings' levels sharing one"
         );
-        let integrals = fonts
+        let math = fonts
             .iter()
-            .find(|font| font.role == "integrals")
-            .expect("the default sets display integrals apart");
-        assert_eq!(integrals.family.as_deref(), Some(INTEGRALS));
-        assert_eq!(integrals.origin, Some(FontOrigin::Project(own.clone())));
-        let math = fonts.iter().find(|font| font.role == "math").expect("math");
-        assert_eq!(math.origin, Some(FontOrigin::Pinax));
+            .find(|font| font.role == "math")
+            .expect("the default sets math");
+        assert_eq!(math.family.as_deref(), Some(MATH));
+        assert_eq!(math.origin, Some(FontOrigin::Project(own.clone())));
         assert_eq!(device_only(&fonts), []);
 
         let mine = FoundFont {
             origin: Some(FontOrigin::Configuration(own.clone())),
-            ..integrals.clone()
+            ..math.clone()
         };
-        let issues = device_only(&[mine, integrals.clone()]);
+        let issues = device_only(&[mine, math.clone()]);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].origin, own.display().to_string());
-        assert!(issues[0].message.contains("integrals in STIXIntegralsD"));
+        assert!(issues[0].message.contains("math in NewComputerModern Math"));
     }
 
     #[test]
