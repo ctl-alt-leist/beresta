@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 winit = "0.30"
 arboard = { version = "3", default-features = false }
 notify = "8"
+hayro = "0.10"
 rfd = "0.15"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"

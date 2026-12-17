@@ -9,6 +9,7 @@ mod find;
 mod gpu;
 mod menu;
 mod note;
+mod pdf;
 mod quick_open;
 mod search;
 mod sidebar;

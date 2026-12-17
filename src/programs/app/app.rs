@@ -12,6 +12,7 @@ use pinax::document::model::CitationStyle;
 use pinax::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
+use vello::peniko::ImageBrush;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -295,9 +296,11 @@ impl App {
                 let ground = ui::fill((left, 0.0), (width, workspace.size.1), color);
                 self.painter
                     .draw_item(&mut self.scene, &ground, &workspace.ui.book, window);
-                if let Some(paged) = &workspace.paged {
+                if let Some(paged) = workspace.paged.as_mut() {
                     let desk = window * Affine::translate((f64::from(left), f64::from(top)));
-                    for n in paged.view.visible() {
+                    let book = paged.book.as_ref().unwrap_or(&workspace.ui.book);
+                    let visible = paged.view.visible();
+                    for n in visible.clone() {
                         let origin = paged.view.page_origin(n);
                         let transform =
                             desk * Affine::translate(origin) * Affine::scale(paged.view.zoom);
@@ -305,9 +308,25 @@ impl App {
                             &mut self.scene,
                             &paged.view.pages[n],
                             paged.page_size,
-                            &paged.book,
+                            book,
                             transform,
                         );
+                        let seen_at = paged.view.zoom * scale;
+                        if let Some(image) =
+                            paged.pdf.as_mut().and_then(|pdf| pdf.image(n, seen_at))
+                        {
+                            // Each page fills the slot of the first, whatever its own size.
+                            let fitted = Affine::scale_non_uniform(
+                                f64::from(paged.page_size.0) / f64::from(image.width),
+                                f64::from(paged.page_size.1) / f64::from(image.height),
+                            );
+                            self.scene
+                                .draw_image(&ImageBrush::new(image.clone()), transform * fitted);
+                        }
+                    }
+                    if let Some(pdf) = paged.pdf.as_mut() {
+                        // A page just above or below stays drawn for a short scroll.
+                        pdf.keep(&(visible.start.saturating_sub(1)..visible.end + 1));
                     }
                 } else if let Some(pane) = &workspace.note {
                     let marks = workspace.find_marks();

@@ -8,11 +8,12 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pinax::document::layout::pages::Item;
+use pinax::document::layout::pages::{Item, Page};
 use pinax::document::model::CitationStyle;
 
 use crate::find::{FindBar, SearchPanel};
 use crate::note::{GUTTER, NotePane};
+use crate::pdf::PdfPages;
 use crate::quick_open::{self, QuickOpen};
 use crate::search::Hit;
 use crate::sidebar::Sidebar;
@@ -106,8 +107,11 @@ const CITE_SLOT: f32 = 108.0;
 
 /// The open note's pages, as they print, shown in place of the note.
 pub struct Paged {
-    /// The fonts the pages use.
-    pub book: FontBook,
+    /// The fonts the pages use; none for a PDF's, which are drawn whole.
+    pub book: Option<FontBook>,
+    /// The PDF the pages are drawn from, when they are a PDF's rather than
+    /// the open note's.
+    pub pdf: Option<PdfPages>,
     /// Every page's size, in points.
     pub page_size: (f32, f32),
     /// The pages, and where the desk looks at them.
@@ -237,7 +241,12 @@ impl Workspace {
     /// Opens the file at `path`: a note for editing, the note open before
     /// saved first if it has changes.
     pub fn open(&mut self, path: &Path) {
-        if crate::note::is_editable(path) {
+        let is_pdf = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+        if is_pdf {
+            self.open_pdf(path);
+        } else if crate::note::is_editable(path) {
             self.open_note(path);
         } else {
             let name = path
@@ -264,9 +273,50 @@ impl Workspace {
             .collect()
     }
 
+    /// Shows the PDF at `path` in pages, in place of the open note, which
+    /// is saved; one that cannot be read leaves a message.
+    fn open_pdf(&mut self, path: &Path) {
+        self.save();
+        match PdfPages::open(path) {
+            Ok(pdf) => {
+                let (_, _, width, height) = self.desk();
+                let page_size = pdf.sizes[0];
+                let pages = vec![Page::default(); pdf.sizes.len()];
+                let mut view =
+                    PageView::new(pages, page_size, (f64::from(width), f64::from(height)));
+                view.zoom = f64::from(self.zoom());
+                // Page sizes are a few hundred points, well inside f32.
+                #[allow(clippy::cast_possible_truncation)]
+                let size = (page_size.0 as f32, page_size.1 as f32);
+                self.note = None;
+                self.paged = Some(Paged {
+                    book: None,
+                    pdf: Some(pdf),
+                    page_size: size,
+                    view,
+                });
+                self.message = None;
+                self.sidebar.set_active(&self.vault.root, Some(path));
+            }
+            Err(error) => {
+                self.message = Some(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+
+    /// The PDF shown, if one is.
+    #[must_use]
+    pub fn pdf_path(&self) -> Option<PathBuf> {
+        self.paged
+            .as_ref()
+            .and_then(|paged| paged.pdf.as_ref())
+            .map(|pdf| pdf.path.clone())
+    }
+
     fn open_note(&mut self, path: &Path) {
         self.save();
-        let was_paged = self.paged.take().is_some();
+        // The note's own pages follow it; a PDF's do not.
+        let was_paged = self.paged.take().is_some_and(|paged| paged.pdf.is_none());
         let opened = NotePane::open(path.to_owned());
         match opened {
             Ok(mut pane) => {
@@ -301,10 +351,14 @@ impl Workspace {
     #[must_use]
     pub fn title(&self) -> String {
         let vault = self.vault.name();
+        let shown = self.note.as_ref().map(NotePane::title).or_else(|| {
+            self.pdf_path().and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+        });
 
-        self.note
-            .as_ref()
-            .map_or(vault.clone(), |pane| format!("{} — {vault}", pane.title()))
+        shown.map_or(vault.clone(), |name| format!("{name} — {vault}"))
     }
 
     /// The desk the note lies on: its left edge, top, width, and height.
@@ -443,7 +497,7 @@ impl Workspace {
 
     /// Shows the open note's pages in place of the note, or the note again.
     pub fn toggle_pages(&mut self) {
-        if self.paged.take().is_none() {
+        if self.note.is_some() && self.paged.take().is_none() {
             self.show_pages();
         }
     }
@@ -467,7 +521,8 @@ impl Workspace {
                 );
                 view.zoom = f64::from(self.zoom());
                 self.paged = Some(Paged {
-                    book: laid_out.book,
+                    book: Some(laid_out.book),
+                    pdf: None,
                     page_size: size,
                     view,
                 });
@@ -881,7 +936,16 @@ impl Workspace {
         if profile_changed {
             self.fit_note();
         }
-        let pages_changed = self.paged.is_some()
+        let pdf_changed = self.pdf_path().filter(|path| paths.contains(path));
+        if let Some(path) = &pdf_changed {
+            let scroll = self.paged.as_ref().map_or(0.0, |paged| paged.view.scroll);
+            self.open_pdf(path);
+            if let Some(paged) = self.paged.as_mut() {
+                paged.view.scroll = scroll.clamp(0.0, paged.view.max_scroll());
+            }
+        }
+        let pages_changed = self.note.is_some()
+            && self.paged.is_some()
             && (profile_changed || self.note_path().is_some_and(|path| paths.contains(&path)));
         if pages_changed {
             let scroll = self.paged.as_ref().map_or(0.0, |paged| paged.view.scroll);
@@ -891,7 +955,7 @@ impl Workspace {
             }
         }
 
-        tree_changed || note_changed || pages_changed
+        tree_changed || note_changed || pages_changed || pdf_changed.is_some()
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -899,7 +963,7 @@ impl Workspace {
     pub fn chrome_items(&mut self) -> Vec<Item> {
         let (left, _, width, desk_height) = self.desk();
         let mut items = Vec::new();
-        if self.note.is_none() {
+        if self.note.is_none() && self.paged.is_none() {
             let look = LabelLook {
                 size: 15.0,
                 ..LabelLook::PLAIN.in_color(MUTED)
@@ -975,7 +1039,16 @@ impl Workspace {
         ];
         let is_hovered = self.hovered == Some(Control::Sidebar);
         items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
-        let name = self.note.as_ref().map_or_else(String::new, NotePane::name);
+        let pdf_name = self.pdf_path().and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let name = self
+            .note
+            .as_ref()
+            .map(NotePane::name)
+            .or(pdf_name)
+            .unwrap_or_default();
         // The name is kept clear of the button on either side.
         let room = width - 2.0 * (18.0 + Button::SIZE.0);
         let name_width = self.ui.width(&name, look).min(room);
@@ -1201,6 +1274,35 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("Gone.md"))
         );
+    }
+
+    #[test]
+    fn a_pdf_opens_in_pages_in_place_of_the_note_and_a_note_opens_after_it() {
+        let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
+        std::fs::create_dir(root.path().join(".pinax")).expect("the anchor is made");
+        let pdf = pinax::build::build(&root.path().join("Two.md"), None)
+            .expect("the note builds")
+            .output;
+        workspace.open(&root.path().join("One.md"));
+        workspace.open(&pdf);
+        assert!(workspace.note.is_none());
+        assert_eq!(workspace.pdf_path(), Some(pdf.clone()));
+        assert!(
+            workspace.title().starts_with("Two.pdf"),
+            "{}",
+            workspace.title()
+        );
+        workspace.toggle_pages();
+        assert!(
+            workspace.paged.is_some(),
+            "a PDF has no note to turn back to"
+        );
+        workspace.open(&root.path().join("One.md"));
+        assert!(
+            workspace.paged.is_none(),
+            "a note after a PDF opens as a note"
+        );
+        assert_eq!(workspace.note_path(), Some(root.path().join("One.md")));
     }
 
     #[test]
