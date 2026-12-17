@@ -526,7 +526,15 @@ mod tests {
         let project = root.path().join("fonts");
         let own = copy_regular(&project, "Math.otf");
         let mut book = FontBook::among(Some(&project), None);
-        let profile = crate::project::Profile::defaults();
+        // The book's look, whose captions are italic and whose headings
+        // share one face, so each role has a font of its own.
+        let profile = crate::project::Profile::resolve_among(
+            root.path(),
+            None,
+            Some("defaults/book"),
+            &mut Vec::new(),
+        )
+        .expect("pinax's book");
         let style = Style::from_profile(&profile).0;
 
         let fonts = super::found(&mut book, &style);
