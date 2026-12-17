@@ -73,6 +73,9 @@ pub enum Deed {
     Show(View),
     /// Marks misspelled words, or stops marking them.
     ToggleSpelling,
+    /// Sets the notes through the profile in this place of the open
+    /// note's project's list.
+    Profile(usize),
     /// Sizes the window, the menu showing `key` and answering it itself.
     Fit {
         /// The size.
@@ -181,6 +184,9 @@ pub enum Choice {
     Citations(CitationStyle),
     /// Marks misspelled words, or stops marking them.
     Spelling,
+    /// Sets the notes through the open note's project's profile in this
+    /// place of its list.
+    Profile(usize),
     /// Zooms in.
     ZoomIn,
     /// Zooms out.
@@ -239,6 +245,7 @@ impl Choice {
             Self::Desk(Desk::Reader) => press("r", COMMAND),
             Self::Citations(style) => Deed::Show(View::Citations(style)),
             Self::Spelling => Deed::ToggleSpelling,
+            Self::Profile(n) => Deed::Profile(n),
             Self::ZoomIn => press("=", COMMAND),
             Self::ZoomOut => press("-", COMMAND),
             Self::ActualSize => press("0", COMMAND),
@@ -278,6 +285,7 @@ impl Choice {
             Self::Desk(desk) => Some(shown.desk == desk),
             Self::Citations(style) => Some(shown.citations == style),
             Self::Spelling => Some(shown.is_spelling),
+            Self::Profile(n) => Some(shown.profile == Some(n)),
             _ => None,
         }
     }
@@ -294,6 +302,9 @@ pub enum Entry {
     Mark(&'static str, Choice),
     /// A menu within the menu, opened beside it.
     Menu(&'static str, Vec<Entry>),
+    /// The open note's project's profiles, the one in force marked, filled
+    /// in as the note's project has them.
+    Profiles,
     /// A line between groups of items.
     Separator,
 }
@@ -430,6 +441,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Mark("Reader", Choice::Desk(Desk::Reader)),
                     ],
                 ),
+                Menu("Profile", vec![Entry::Profiles]),
                 Menu(
                     "Citations",
                     vec![
@@ -486,23 +498,34 @@ mod bar {
         AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
         Submenu,
     };
+    use std::sync::{Arc, Mutex};
+
     use pinax_app::workspace::Shown;
     use winit::keyboard::{Key, ModifiersState};
 
     use super::{Choice, Deed, Entry, layout};
 
-    /// The menu bar, kept alive while the app runs, with its marked items.
+    /// The menu bar, kept alive while the app runs, with its marked items
+    /// and the menu of profiles, refilled as the open note's project
+    /// changes.
     pub struct Menus {
         _menu: Menu,
         marks: Vec<(CheckMenuItem, Choice)>,
+        choices: Arc<Mutex<Vec<(MenuId, Choice)>>>,
+        profiles: Option<Submenu>,
+        profile_items: Vec<CheckMenuItem>,
+        no_profiles: Option<MenuItem>,
+        profile_names: Option<Vec<String>>,
+        marked: Option<Shown>,
     }
 
-    /// What building the menus gathers: each item's choice, by its id, and
-    /// the marked items.
+    /// What building the menus gathers: each item's choice, by its id, the
+    /// marked items, and the menu of profiles.
     #[derive(Default)]
     struct Built {
         choices: Vec<(MenuId, Choice)>,
         marks: Vec<(CheckMenuItem, Choice)>,
+        profiles: Option<Submenu>,
     }
 
     impl Menus {
@@ -560,12 +583,15 @@ mod bar {
                 append_menu(&menu, &submenu);
             }
 
-            let choices = built.choices;
+            let choices = Arc::new(Mutex::new(built.choices));
+            let known = Arc::clone(&choices);
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-                let chosen = choices
-                    .iter()
-                    .find(|(item, _)| *item == event.id)
-                    .map(|(_, choice)| *choice);
+                let chosen = known.lock().ok().and_then(|known| {
+                    known
+                        .iter()
+                        .find(|(item, _)| *item == event.id)
+                        .map(|(_, choice)| *choice)
+                });
                 if let Some(choice) = chosen {
                     send(choice);
                 }
@@ -575,13 +601,59 @@ mod bar {
             Self {
                 _menu: menu,
                 marks: built.marks,
+                choices,
+                profiles: built.profiles,
+                profile_items: Vec::new(),
+                no_profiles: None,
+                profile_names: None,
+                marked: None,
+            }
+        }
+
+        /// Fills the menu of profiles with `names`, the open note's
+        /// project's, when they differ from those it holds.
+        pub fn show_profiles(&mut self, names: &[String]) {
+            let is_new = self.profile_names.as_deref() != Some(names);
+            if let (true, Some(submenu)) = (is_new, &self.profiles) {
+                for item in self.profile_items.drain(..) {
+                    drop(submenu.remove(&item));
+                }
+                if let Some(empty) = self.no_profiles.take() {
+                    drop(submenu.remove(&empty));
+                }
+                let mut choices = self.choices.lock().ok();
+                if let Some(choices) = choices.as_mut() {
+                    choices.retain(|(_, choice)| !matches!(choice, Choice::Profile(_)));
+                }
+                for (n, name) in names.iter().enumerate() {
+                    let item = CheckMenuItem::new(name, true, false, None);
+                    if let Some(choices) = choices.as_mut() {
+                        choices.push((item.id().clone(), Choice::Profile(n)));
+                    }
+                    append(submenu, &item);
+                    self.profile_items.push(item);
+                }
+                if names.is_empty() {
+                    let empty = MenuItem::new("No profiles in this project", false, None);
+                    append(submenu, &empty);
+                    self.no_profiles = Some(empty);
+                }
+                self.profile_names = Some(names.to_vec());
+                // The new items are marked afresh.
+                self.marked = None;
             }
         }
 
         /// Marks the items that choose what `shown` shows, and only those.
-        pub fn show(&self, shown: Shown) {
-            for (item, choice) in &self.marks {
-                item.set_checked(choice.is_marked(shown).unwrap_or(false));
+        pub fn show(&mut self, shown: Shown) {
+            if self.marked != Some(shown) {
+                for (item, choice) in &self.marks {
+                    item.set_checked(choice.is_marked(shown).unwrap_or(false));
+                }
+                for (n, item) in self.profile_items.iter().enumerate() {
+                    item.set_checked(Choice::Profile(n).is_marked(shown).unwrap_or(false));
+                }
+                self.marked = Some(shown);
             }
         }
     }
@@ -608,6 +680,7 @@ mod bar {
                 append(submenu, &inner);
             }
             Entry::Separator => append(submenu, &PredefinedMenuItem::separator()),
+            Entry::Profiles => built.profiles = Some(submenu.clone()),
         }
     }
 
@@ -781,7 +854,7 @@ mod tests {
                 Entry::Item(text, choice) => vec![(*text, *choice, false)],
                 Entry::Mark(text, choice) => vec![(*text, *choice, true)],
                 Entry::Menu(_, entries) => items(entries),
-                Entry::Separator => Vec::new(),
+                Entry::Separator | Entry::Profiles => Vec::new(),
             })
             .collect()
     }
@@ -800,6 +873,7 @@ mod tests {
             desk: Desk::Reader,
             citations: CitationStyle::Numbered,
             is_spelling: false,
+            profile: Some(1),
         };
         let marks: Vec<&str> = marked
             .iter()
@@ -807,6 +881,8 @@ mod tests {
             .map(|(text, _, _)| *text)
             .collect();
         assert_eq!(marks, ["Outline", "Reader", "By Number"]);
+        assert_eq!(Choice::Profile(1).is_marked(shown), Some(true));
+        assert_eq!(Choice::Profile(0).is_marked(shown), Some(false));
         let unmarked: Vec<_> = menus
             .iter()
             .flat_map(|(_, entries)| items(entries))

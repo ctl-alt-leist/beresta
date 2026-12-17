@@ -26,6 +26,8 @@ pub enum Offer {
     Learn(String),
     /// Leaves the word unmarked while the app is open.
     Ignore(String),
+    /// Sets the notes through the profile of this name.
+    Profile(String),
 }
 
 /// A menu beside the pointer: each item's text, and what it does, or
@@ -114,6 +116,25 @@ impl ContextMenu {
             "Ignore Spelling".to_owned(),
             Some(Offer::Ignore(spelled.to_owned())),
         ));
+
+        Self::new(entries, point, size)
+    }
+
+    /// The menu of `profiles`, the one in force, `current`, checked.
+    #[must_use]
+    pub fn of_profiles(
+        profiles: &[String],
+        current: &str,
+        point: (f32, f32),
+        size: (f32, f32),
+    ) -> Self {
+        let entries = profiles
+            .iter()
+            .map(|name| {
+                let mark = if name == current { "✓ " } else { "   " };
+                (format!("{mark}{name}"), Some(Offer::Profile(name.clone())))
+            })
+            .collect();
 
         Self::new(entries, point, size)
     }

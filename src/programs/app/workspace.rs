@@ -121,6 +121,10 @@ const VIEW_SLOT: f32 = 84.0;
 /// number, after the view's.
 const CITE_SLOT: f32 = 108.0;
 
+/// The width of the status bar's name of the profile, which a click opens
+/// the other profiles from.
+const PROFILE_SLOT: f32 = 150.0;
+
 /// The open note's pages, as they print, shown in place of the note.
 pub struct Paged {
     /// The fonts the pages use; none for a PDF's or an image's, which
@@ -191,6 +195,9 @@ pub struct Shown {
     pub citations: CitationStyle,
     /// Whether misspelled words are marked.
     pub is_spelling: bool,
+    /// The place of the profile in force in the open note's project's
+    /// list, if it is there.
+    pub profile: Option<usize>,
 }
 
 /// What the pages on the desk are.
@@ -224,6 +231,8 @@ pub enum Control {
     View,
     /// The status bar's switch between citations by key and by number.
     Citations,
+    /// The status bar's name of the profile, which offers the others.
+    Profile,
 }
 
 /// How long apart, and how far, two presses may be to count as one double
@@ -318,6 +327,9 @@ pub struct Workspace {
     /// How citations print while editing, once chosen here; until then,
     /// as each note's profile says.
     pub citations: Option<CitationStyle>,
+    /// The profile notes are set, paged, and exported through, once chosen
+    /// here; until then, and in a project without it, the project's own.
+    pub profile: Option<String>,
     /// The presses on the note in quick succession, for double and triple
     /// clicks.
     clicks: Option<Clicks>,
@@ -356,6 +368,7 @@ impl Workspace {
             focus: Focus::Note,
             paged: None,
             citations: None,
+            profile: None,
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
@@ -485,7 +498,7 @@ impl Workspace {
             .paged
             .take()
             .is_some_and(|paged| matches!(paged.source, Source::Note));
-        let opened = NotePane::open(path.to_owned());
+        let opened = NotePane::open_as(path.to_owned(), self.profile.as_deref());
         match opened {
             Ok(mut pane) => {
                 if let Some(left) = self.note.take() {
@@ -738,6 +751,13 @@ impl Workspace {
         let on_view = in_status && x >= view_left && x < view_left + VIEW_SLOT;
         let on_citations =
             in_status && x >= view_left + VIEW_SLOT && x < view_left + VIEW_SLOT + CITE_SLOT;
+        let profile_left = view_left + VIEW_SLOT + CITE_SLOT;
+        let has_profiles = self
+            .note
+            .as_ref()
+            .is_some_and(|pane| !pane.profiles.is_empty());
+        let on_profile =
+            in_status && has_profiles && x >= profile_left && x < profile_left + PROFILE_SLOT;
         if on_vault {
             Some(Control::Vault)
         } else if self.sidebar_button().contains((x, y)) {
@@ -746,8 +766,25 @@ impl Workspace {
             Some(Control::View)
         } else if on_citations {
             Some(Control::Citations)
+        } else if on_profile {
+            Some(Control::Profile)
         } else {
             None
+        }
+    }
+
+    /// Sets the open note, and every note opened after it, through the
+    /// profile `name`, the pages and the reader laid out again through it.
+    pub fn choose_profile(&mut self, name: String) {
+        self.profile = Some(name);
+        if let Some(pane) = self.note.as_mut() {
+            pane.set_profile(self.profile.clone());
+        }
+        if self.desk_shows() == Desk::Pages {
+            self.show_pages();
+        }
+        if self.reading.is_some() {
+            self.refresh_reading();
         }
     }
 
@@ -788,6 +825,10 @@ impl Workspace {
             desk: self.desk_shows(),
             citations,
             is_spelling: self.spelling.is_on,
+            profile: self
+                .note
+                .as_ref()
+                .and_then(|pane| pane.profiles.iter().position(|name| *name == pane.profile)),
         }
     }
 
@@ -877,9 +918,10 @@ impl Workspace {
     /// shows them; a note that cannot be laid out leaves a message.
     pub fn show_pages(&mut self) {
         self.save();
-        let laid_out = self
-            .note_path()
-            .map(|path| pinax::build::lay_out(&path, None));
+        let laid_out = self.note_path().map(|path| {
+            let profile = self.note.as_ref().and_then(NotePane::profile_in_force);
+            pinax::build::lay_out(&path, profile)
+        });
         let (_, _, width, height) = self.desk();
         match laid_out {
             Some(Ok(laid_out)) => {
@@ -997,6 +1039,29 @@ impl Workspace {
         }
     }
 
+    /// Does what the chrome's button `control`, pressed at `point`, does.
+    fn press_control(&mut self, control: Control, point: (f32, f32)) {
+        match control {
+            Control::Vault => self.wants_vault = true,
+            Control::Sidebar => self.toggle_sidebar(),
+            Control::View if self.reading.is_some() => self.toggle_reading(),
+            Control::View => self.toggle_pages(),
+            Control::Citations => self.toggle_citations(),
+            Control::Profile => self.offer_profiles(point),
+        }
+    }
+
+    /// Opens the menu of the open note's project's profiles, upward from
+    /// `point` in the status bar.
+    fn offer_profiles(&mut self, point: (f32, f32)) {
+        self.context_menu = self.note.as_ref().map(|pane| {
+            let mut menu =
+                ContextMenu::of_profiles(&pane.profiles, &pane.profile, point, self.size);
+            menu.origin.1 = (point.1 - STATUS - menu.size().1).max(0.0);
+            menu
+        });
+    }
+
     /// Does what an item of the context menu offers.
     pub fn take_offer(&mut self, offer: Offer) {
         match offer {
@@ -1010,6 +1075,7 @@ impl Workspace {
                 }
             }
             Offer::Learn(word) => self.spelling.learn(&word),
+            Offer::Profile(name) => self.choose_profile(name),
             Offer::Ignore(word) => self.spelling.ignore(&word),
         }
     }
@@ -1345,24 +1411,8 @@ impl Workspace {
         });
 
         match self.target_at(point) {
-            Target::Control(Control::Vault) => {
-                self.wants_vault = true;
-                true
-            }
-            Target::Control(Control::Sidebar) => {
-                self.toggle_sidebar();
-                true
-            }
-            Target::Control(Control::View) => {
-                if self.reading.is_some() {
-                    self.toggle_reading();
-                } else {
-                    self.toggle_pages();
-                }
-                true
-            }
-            Target::Control(Control::Citations) => {
-                self.toggle_citations();
+            Target::Control(control) => {
+                self.press_control(control, point);
                 true
             }
             Target::FindBar => {
@@ -1540,7 +1590,10 @@ impl Workspace {
     /// place.
     fn refresh_reading(&mut self) {
         let scroll = self.reading.as_ref().map_or(0.0, |reading| reading.scroll);
-        let reopened = self.note_path().and_then(|path| NotePane::open(path).ok());
+        let chosen = self.profile.clone();
+        let reopened = self
+            .note_path()
+            .and_then(|path| NotePane::open_as(path, chosen.as_deref()).ok());
         if let Some(mut pane) = reopened {
             if self.citations.is_some() {
                 pane.set_citations(self.citations);
@@ -2060,11 +2113,17 @@ impl Workspace {
             .map(|pane| format!("profile: {}", pane.profile));
         let left_texts: Vec<String> = profile.into_iter().chain(self.message.clone()).collect();
         let mut from = left + 12.0 + switch.map_or(0.0, |_| VIEW_SLOT + CITE_SLOT);
-        for text in &left_texts {
+        for (n, text) in left_texts.iter().enumerate() {
             let room = (x - from).max(0.0);
             let text_width = self.ui.width(text, look).min(room);
-            items.extend(self.ui.label(text, look, (from, baseline), room));
-            from += text_width + 16.0;
+            let is_hovered_profile = n == 0 && self.hovered == Some(Control::Profile);
+            let text_look = if is_hovered_profile {
+                look.in_color(ui::TEXT)
+            } else {
+                look
+            };
+            items.extend(self.ui.label(text, text_look, (from, baseline), room));
+            from += text_width.max(if n == 0 { PROFILE_SLOT } else { 0.0 }) + 16.0;
         }
 
         items
@@ -2510,6 +2569,72 @@ mod tests {
             x + zoom * f32::midpoint(first.x, last.x),
             y + zoom * (first.top + 0.5 * first.height),
         )
+    }
+
+    #[test]
+    fn a_profile_chosen_from_the_status_bar_sets_every_note_its_project_has_it_for() {
+        let (root, mut workspace) = workspace(&[
+            "Book/.pinax/book.toml",
+            "Book/.pinax/article.toml",
+            "Book/1. One.md",
+            "Book/2. Two.md",
+            "Loose/.pinax/book.toml",
+            "Loose/Other.md",
+        ]);
+        let book = root.path().join("Book");
+        std::fs::write(book.join(".pinax/book.toml"), "").expect("written");
+        std::fs::write(
+            book.join(".pinax/article.toml"),
+            "[typography]\nbase_size = \"14pt\"\n\n[layout]\npaper_size = \"a5\"\n",
+        )
+        .expect("written");
+        std::fs::write(root.path().join("Loose/.pinax/book.toml"), "").expect("written");
+        workspace.open(&book.join("1. One.md"));
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(pane.profiles, ["article", "book"]);
+        assert_eq!(
+            (pane.profile.as_str(), workspace.shown().profile),
+            ("book", Some(1))
+        );
+        let size = |workspace: &Workspace| workspace.note.as_ref().expect("a note").style.text.size;
+        let book_size = size(&workspace);
+
+        let left = workspace.sidebar.width() + 12.0 + VIEW_SLOT + CITE_SLOT + 20.0;
+        let status = 800.0 - 0.5 * STATUS;
+        assert_eq!(workspace.control_at((left, status)), Some(Control::Profile));
+        workspace.press((left, status), false);
+        let menu = workspace.context_menu.as_ref().expect("the profiles");
+        let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.trim()).collect();
+        assert_eq!(texts, ["article", "✓ book"]);
+        let point = menu
+            .point_of(&Offer::Profile("article".to_owned()))
+            .expect("offered");
+        workspace.press(point, false);
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(pane.profile, "article");
+        assert_eq!(pane.profile_in_force(), Some("article"));
+        assert!(size(&workspace) > book_size);
+        assert_eq!(workspace.shown().profile, Some(0));
+
+        workspace.show(View::Desk(Desk::Pages));
+        assert_eq!(
+            workspace.shown().desk,
+            Desk::Pages,
+            "{:?}",
+            workspace.message
+        );
+        let paper = workspace.paged.as_ref().expect("the pages").page_size;
+        assert!(
+            paper.0 < 500.0,
+            "the pages are laid out through the profile: {paper:?}"
+        );
+        workspace.show(View::Desk(Desk::Editor));
+        workspace.open(&book.join("2. Two.md"));
+        assert_eq!(workspace.note.as_ref().expect("a note").profile, "article");
+        workspace.open(&root.path().join("Loose/Other.md"));
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(pane.profile, "book", "a project without it keeps its own");
+        assert_eq!(pane.profile_in_force(), None);
     }
 
     #[test]

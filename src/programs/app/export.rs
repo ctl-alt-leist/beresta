@@ -28,15 +28,15 @@ pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
     })
 }
 
-/// Builds `target` with its project's own profile: what to say when it is
-/// done, or why it failed.
+/// Builds `target` through `profile`, or its project's own when none:
+/// what to say when it is done, or why it failed.
 ///
 /// # Errors
 ///
 /// When the build fails, with what failed.
-pub fn run(target: &Path) -> Result<String, String> {
+pub fn run(target: &Path, profile: Option<&str>) -> Result<String, String> {
     let built =
-        pinax::build::build(target, None).map_err(|error| format!("Export failed: {error}"))?;
+        pinax::build::build(target, profile).map_err(|error| format!("Export failed: {error}"))?;
     let pages = if built.pages == 1 { "page" } else { "pages" };
 
     Ok(format!(
@@ -73,10 +73,10 @@ mod tests {
         let whole = target(&note, Scope::Document).expect("a project");
         assert_eq!(whole.canonicalize().ok(), project.canonicalize().ok());
 
-        let said = run(&whole).expect("it builds");
+        let said = run(&whole, None).expect("it builds");
         assert!(said.starts_with("Exported Book.pdf, "), "{said}");
         assert!(root.path().join("Book.pdf").is_file());
-        let alone = run(&note).expect("it builds");
+        let alone = run(&note, None).expect("it builds");
         assert_eq!(alone, "Exported 1. One.pdf, 1 page");
         assert!(project.join("1. One.pdf").is_file());
 
@@ -84,6 +84,10 @@ mod tests {
         std::fs::write(&loose, "text\n").expect("written");
         let refused = target(&loose, Scope::Note).expect_err("no project");
         assert!(refused.contains("Loose.md"), "{refused}");
-        assert!(run(&root.path().join("Missing.md")).is_err());
+        assert!(run(&root.path().join("Missing.md"), None).is_err());
+        let refused = run(&note, Some("article")).expect_err("no such profile");
+        assert!(refused.contains("article"), "{refused}");
+        std::fs::write(project.join(".pinax/article.toml"), "").expect("written");
+        assert!(run(&note, Some("article")).is_ok());
     }
 }

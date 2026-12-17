@@ -274,8 +274,21 @@ impl App {
         if let Some((window, _)) = &self.window {
             window.set_title(&self.title);
         }
+        self.mark_menus();
+    }
+
+    /// Marks in the menus what the workspace shows, and fills the menu of
+    /// profiles with the open note's project's; the menus change only when
+    /// what they mark has.
+    fn mark_menus(&mut self) {
         #[cfg(target_os = "macos")]
-        if let (Mode::Workspace(workspace), Some(menus)) = (&self.mode, &self.menus) {
+        if let (Mode::Workspace(workspace), Some(menus)) = (&self.mode, &mut self.menus) {
+            let no_profiles = Vec::new();
+            let profiles = workspace
+                .note
+                .as_ref()
+                .map_or(&no_profiles, |pane| &pane.profiles);
+            menus.show_profiles(profiles);
             menus.show(workspace.shown());
         }
     }
@@ -463,13 +476,17 @@ impl App {
         if let Mode::Workspace(workspace) = &mut self.mode {
             workspace.save();
             let note = workspace.note_path();
+            let profile = workspace
+                .note
+                .as_ref()
+                .and_then(|pane| pane.profile_in_force().map(str::to_owned));
             let started = match (note, &self.proxy) {
                 _ if self.is_exporting => Err("An export is already being built".to_owned()),
                 (None, _) => Err("Open a note to export it, or its document".to_owned()),
                 (Some(path), Some(proxy)) => export::target(&path, scope).map(|target| {
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
-                        let said = export::run(&target);
+                        let said = export::run(&target, profile.as_deref());
                         drop(proxy.send_event(Wake::Exported(said)));
                     });
                 }),
@@ -669,6 +686,19 @@ impl App {
                         pane.reveal_cursor(height);
                         handled
                     })
+                }
+                _ => false,
+            },
+            Deed::Profile(n) => match &mut self.mode {
+                Mode::Workspace(workspace) => {
+                    let name = workspace
+                        .note
+                        .as_ref()
+                        .and_then(|pane| pane.profiles.get(n).cloned());
+                    if let Some(name) = name {
+                        workspace.choose_profile(name);
+                    }
+                    true
                 }
                 _ => false,
             },
@@ -1102,6 +1132,8 @@ impl ApplicationHandler<Wake> for App {
     /// paused, and the loop sleeps until the next save is due.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let mut flow = ControlFlow::Wait;
+        // A press, a key, or a menu may each change what is shown.
+        self.mark_menus();
         if let Mode::Workspace(workspace) = &mut self.mode {
             if workspace.save_if_due(Instant::now()) {
                 self.update_title();

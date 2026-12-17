@@ -25,7 +25,7 @@ use pinax::project::images::reachable_images;
 
 use crate::completing::Completing;
 use pinax::project::Project;
-use pinax::project::profile::Profile;
+use pinax::project::profile::{self, Profile};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// The space beside the column, in points, as the earlier editor left it.
@@ -171,6 +171,15 @@ fn named_key(key: NamedKey) -> Option<&'static str> {
     }
 }
 
+/// The profiles of the project holding `path`, by name, in order; none for
+/// a note in no project.
+fn profiles_of(path: &Path) -> Vec<String> {
+    pinax::project::find_root(path)
+        .ok()
+        .and_then(|root| profile::available(&root).ok())
+        .unwrap_or_default()
+}
+
 /// What a note is set among: its project, the project read as one
 /// document, and the note's place in it.
 pub struct Among {
@@ -182,14 +191,17 @@ pub struct Among {
     pub index: usize,
 }
 
-/// The style a note at `path` is set in, the name of the profile it comes
-/// from, and what it is set among: its project's, or the defaults and the
-/// note alone for a note in no project, or the defaults with nothing to
-/// set among when even that cannot be read.
-fn style_for(path: &Path) -> (Style, String, Option<Among>) {
+/// The style a note at `path` is set in, through the profile `chosen` when
+/// its project has one by that name and through the project's own
+/// otherwise; the name of the profile it comes from; and what it is set
+/// among: its project's, or the defaults and the note alone for a note in
+/// no project, or the defaults with nothing to set among when even that
+/// cannot be read.
+fn style_for(path: &Path, chosen: Option<&str>) -> (Style, String, Option<Among>) {
+    let is_chosen = chosen.is_some_and(|name| profiles_of(path).iter().any(|each| each == name));
     // A note in no project is set as a project of its own, in the
     // default profile, so its figures and tables still print.
-    let project = Project::open(path, None)
+    let project = Project::open(path, chosen.filter(|_| is_chosen))
         .or_else(|_| Project::of_note(path))
         .ok();
     let defaults = Profile::defaults();
@@ -223,6 +235,11 @@ pub struct NotePane {
     pub style: Style,
     /// The name of the profile the style comes from.
     pub profile: String,
+    /// The profile asked for, which the style comes from when the note's
+    /// project has it; none for the project's own.
+    pub chosen_profile: Option<String>,
+    /// The profiles of the note's project, by name, in order.
+    pub profiles: Vec<String>,
     /// What it is set among, when it is a note of a project.
     pub among: Option<Among>,
     /// How its citations print in this view, when chosen here rather than
@@ -334,8 +351,20 @@ impl NotePane {
     ///
     /// When the note cannot be read.
     pub fn open(path: PathBuf) -> Result<Self, String> {
+        Self::open_as(path, None)
+    }
+
+    /// The note at `path`, opened through the profile `chosen` when its
+    /// project has one by that name, and through the project's own
+    /// otherwise.
+    ///
+    /// # Errors
+    ///
+    /// When the note cannot be read.
+    pub fn open_as(path: PathBuf, chosen: Option<&str>) -> Result<Self, String> {
         let file = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let (style, profile, among) = style_for(&path);
+        let (style, profile, among) = style_for(&path, chosen);
+        let profiles = profiles_of(&path);
         let text = shown_text(&file, style.final_empty_line).to_owned();
         // A file that is not a note is edited as plain text, among nothing.
         let language = (!is_note(&path)).then(|| Language::of(&path));
@@ -352,6 +381,8 @@ impl NotePane {
             editor,
             style,
             profile,
+            chosen_profile: chosen.map(str::to_owned),
+            profiles,
             among,
             citations: None,
             book: FontBook::new(),
@@ -678,7 +709,7 @@ impl NotePane {
     /// Sets the note again in its project's style, after the profile
     /// changed.
     pub fn restyle(&mut self) {
-        let (style, profile, among) = style_for(&self.path);
+        let (style, profile, among) = style_for(&self.path, self.chosen_profile.as_deref());
         // A change to whether the last line break is shown takes the text
         // through its file form, unsaved edits and all.
         if style.final_empty_line != self.style.final_empty_line {
@@ -692,7 +723,24 @@ impl NotePane {
         self.style = style;
         self.profile = profile;
         self.among = among;
+        self.profiles = profiles_of(&self.path);
         self.relayout();
+    }
+
+    /// Sets the note through the profile `chosen`, when its project has
+    /// one by that name, or through the project's own.
+    pub fn set_profile(&mut self, chosen: Option<String>) {
+        self.chosen_profile = chosen;
+        self.restyle();
+    }
+
+    /// The profile the note's pages are laid out and exported through: the
+    /// one chosen, when its project has it, or none for the project's own.
+    #[must_use]
+    pub fn profile_in_force(&self) -> Option<&str> {
+        self.chosen_profile
+            .as_deref()
+            .filter(|chosen| *chosen == self.profile)
     }
 
     /// Prints the note's citations in `style`, or as the profile says when
