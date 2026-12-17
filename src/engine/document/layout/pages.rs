@@ -86,6 +86,25 @@ pub enum Item {
 }
 
 impl Item {
+    /// Whether any of the item can reach between heights `from` and `to`:
+    /// for text, whether its baseline is within twice its size of them, which
+    /// holds the tallest glyph a font draws.
+    #[must_use]
+    pub fn reaches(&self, from: f32, to: f32) -> bool {
+        let (top, bottom) = match self {
+            Self::Text { origin, run } => (origin.1 - 2.0 * run.size, origin.1 + 2.0 * run.size),
+            Self::Image { origin, size, .. } | Self::Fill { origin, size, .. } => {
+                (origin.1, origin.1 + size.1)
+            }
+            Self::Rule { from, to, style } => (
+                from.1.min(to.1) - style.width,
+                from.1.max(to.1) + style.width,
+            ),
+        };
+
+        bottom >= from && top <= to
+    }
+
     /// The item moved down by `amount`.
     #[must_use]
     pub fn moved_down(self, amount: f32) -> Self {
@@ -129,4 +148,51 @@ impl Item {
 pub struct Page {
     /// The items, in drawing order.
     pub items: Vec<Item>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_reaches_the_heights_it_covers_and_text_its_glyphs_tallest() {
+        let fill = Item::Fill {
+            origin: (0.0, 100.0),
+            size: (10.0, 20.0),
+            color: Color::BLACK,
+        };
+        assert!(
+            fill.reaches(110.0, 115.0) && fill.reaches(0.0, 100.0) && fill.reaches(120.0, 200.0)
+        );
+        assert!(!fill.reaches(0.0, 99.0) && !fill.reaches(121.0, 200.0));
+        let rule = Item::Rule {
+            from: (0.0, 50.0),
+            to: (10.0, 40.0),
+            style: RuleStyle {
+                width: 1.0,
+                color: Color::BLACK,
+            },
+        };
+        assert!(rule.reaches(0.0, 39.5) && rule.reaches(50.5, 60.0));
+        assert!(!rule.reaches(0.0, 38.0) && !rule.reaches(52.0, 60.0));
+        let style = crate::document::layout::style::Style::from_profile(
+            &crate::project::Profile::defaults(),
+        )
+        .0;
+        let font = crate::document::layout::fonts::FontBook::new()
+            .resolve(&style.text.font)
+            .expect("a text font");
+        let text = Item::Text {
+            origin: (0.0, 100.0),
+            run: GlyphRun {
+                font,
+                size: 10.0,
+                color: Color::BLACK,
+                text: String::new(),
+                glyphs: Vec::new(),
+            },
+        };
+        assert!(text.reaches(0.0, 81.0) && text.reaches(119.0, 200.0));
+        assert!(!text.reaches(0.0, 79.0) && !text.reaches(121.0, 200.0));
+    }
 }

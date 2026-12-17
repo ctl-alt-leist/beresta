@@ -509,11 +509,7 @@ impl Builder<'_> {
         while position < to {
             let character = self.text[position..].chars().next().unwrap_or(' ');
             let width = character.len_utf8();
-            let hidden = self
-                .preview
-                .hidden
-                .iter()
-                .find(|range| range.start <= position && position < range.end);
+            let hidden = self.preview.hidden_at(position);
             if let Some(range) = hidden {
                 position = range.end.min(to).max(position + width);
             } else if character == '\n' {
@@ -531,12 +527,7 @@ impl Builder<'_> {
                     .char_indices()
                     .find(|(at, c)| {
                         let at = position + at;
-                        c.is_whitespace()
-                            || self
-                                .preview
-                                .hidden
-                                .iter()
-                                .any(|range| range.start <= at && at < range.end)
+                        c.is_whitespace() || self.preview.hidden_at(at).is_some()
                     })
                     .map_or(to, |(at, _)| position + at)
                     // Each step takes at least the character it stands on.

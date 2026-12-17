@@ -4,7 +4,7 @@
 //! greedily; justified lines share the slack among their spaces, and the
 //! last line of a paragraph keeps its natural spacing.
 
-use crate::document::layout::fonts::{FontBook, FontId};
+use crate::document::layout::fonts::{FontBook, FontId, Quick, QuickHasher, SetParagraph};
 use crate::document::layout::pages::GlyphRun;
 use crate::document::layout::style::{Align, FontChoice};
 use crate::document::layout::units::Color;
@@ -222,6 +222,36 @@ impl Setter<'_> {
     /// Sets `pieces` in lines at most `width` wide, the first indented by
     /// `indent`, choosing the breaks that set the paragraph best as a whole.
     pub fn set(&mut self, pieces: &[Piece], width: f32, indent: f32, align: Align) -> Vec<SetLine> {
+        let measure = (width, indent, align, self.hyphenates);
+        let fingerprint = fingerprint(pieces, measure);
+        let kept = self
+            .book
+            .set_paragraph(fingerprint, pieces, measure)
+            .cloned();
+        let lines = kept.unwrap_or_else(|| {
+            let lines = self.set_afresh(pieces, width, indent, align);
+            self.book.keep_paragraph(
+                fingerprint,
+                SetParagraph {
+                    pieces: pieces.to_vec(),
+                    measure,
+                    lines: lines.clone(),
+                },
+            );
+            lines
+        });
+
+        lines
+    }
+
+    /// Sets `pieces` as [`Setter::set`] does when it has not set them before.
+    fn set_afresh(
+        &mut self,
+        pieces: &[Piece],
+        width: f32,
+        indent: f32,
+        align: Align,
+    ) -> Vec<SetLine> {
         let words = self.words(pieces, align == Align::Justify);
         let ends = breaks(&words, width, indent, align == Align::Justify);
         let mut lines = Vec::with_capacity(ends.len());
@@ -520,6 +550,50 @@ fn breaks(words: &[Word], width: f32, indent: f32, can_shrink: bool) -> Vec<usiz
 /// The first line is indented; the rest are not.
 fn indent_for(lines: &[SetLine], indent: f32) -> f32 {
     if lines.is_empty() { indent } else { 0.0 }
+}
+
+/// A quick hash of what a paragraph is set from, to find it among those set
+/// before; a match is confirmed by comparing the pieces themselves.
+fn fingerprint(pieces: &[Piece], measure: (f32, f32, Align, bool)) -> u64 {
+    use std::hash::{BuildHasher, Hash, Hasher};
+
+    let mut hasher = Quick.build_hasher();
+    let look = |hasher: &mut QuickHasher, look: &TextLook| {
+        look.font.hash(hasher);
+        look.size.to_bits().hash(hasher);
+        look.rise.to_bits().hash(hasher);
+        (look.color.red, look.color.green, look.color.blue).hash(hasher);
+    };
+    for piece in pieces {
+        match piece {
+            Piece::Text(text, text_look) => {
+                0_u8.hash(&mut hasher);
+                text.hash(&mut hasher);
+                look(&mut hasher, text_look);
+            }
+            Piece::Math(set, text_look) => {
+                1_u8.hash(&mut hasher);
+                set.width.to_bits().hash(&mut hasher);
+                set.ascent.to_bits().hash(&mut hasher);
+                set.descent.to_bits().hash(&mut hasher);
+                set.items.len().hash(&mut hasher);
+                look(&mut hasher, text_look);
+            }
+            Piece::Space => 2_u8.hash(&mut hasher),
+            Piece::Break => 3_u8.hash(&mut hasher),
+            Piece::Anchor(label) => {
+                4_u8.hash(&mut hasher);
+                label.hash(&mut hasher);
+            }
+        }
+    }
+    let (width, indent, align, hyphenates) = measure;
+    width.to_bits().hash(&mut hasher);
+    indent.to_bits().hash(&mut hasher);
+    (align as u8).hash(&mut hasher);
+    hyphenates.hash(&mut hasher);
+
+    hasher.finish()
 }
 
 #[cfg(test)]

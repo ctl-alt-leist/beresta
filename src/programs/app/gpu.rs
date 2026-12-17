@@ -52,13 +52,17 @@ impl Gpu {
     pub fn new(window: Arc<Window>) -> Result<Self, GpuError> {
         let mut context = RenderContext::new();
         let size = window.inner_size();
-        let surface = pollster::block_on(context.create_surface(
+        let mut surface = pollster::block_on(context.create_surface(
             window,
             size.width.max(1),
             size.height.max(1),
             wgpu::PresentMode::AutoVsync,
         ))
         .map_err(|error| GpuError::Device(error.to_string()))?;
+        // A typed letter should be shown at the next refresh, not one or two
+        // after it, so no more than one frame waits to be shown.
+        surface.config.desired_maximum_frame_latency = 1;
+        context.configure_surface(&surface);
         let renderer = renderer(&context.devices[surface.dev_id].device)?;
 
         Ok(Self {

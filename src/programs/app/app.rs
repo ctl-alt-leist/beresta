@@ -453,7 +453,10 @@ impl App {
                         * Affine::translate((f64::from(x), f64::from(y)))
                         * Affine::scale(f64::from(workspace.zoom()));
                     if let Some(pane) = &workspace.note {
-                        for item in pane.items(&marks, &misspelled) {
+                        // Only what the window shows of the column is drawn.
+                        let zoom = workspace.zoom();
+                        let shown = (-y / zoom)..((workspace.size.1 - y) / zoom);
+                        for item in pane.items_within(&marks, &misspelled, shown) {
                             self.painter
                                 .draw_item(&mut self.scene, &item, &pane.book, column);
                         }

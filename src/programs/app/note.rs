@@ -1218,6 +1218,20 @@ impl NotePane {
     /// up, in the column's points.
     #[must_use]
     pub fn items(&self, marks: &[Range<usize>], misspelled: &[Range<usize>]) -> Vec<Item> {
+        self.items_within(marks, misspelled, f32::MIN..f32::MAX)
+    }
+
+    /// As [`NotePane::items`], with only what reaches the heights `shown`
+    /// of the column: what the window shows of a long note, so a frame
+    /// draws a screen's worth, not the whole note.
+    #[must_use]
+    pub fn items_within(
+        &self,
+        marks: &[Range<usize>],
+        misspelled: &[Range<usize>],
+        shown: Range<f32>,
+    ) -> Vec<Item> {
+        let reaches = |item: &Item| item.reaches(shown.start, shown.end);
         let range = self.editor.selection().main();
         let mut items: Vec<Item> = marks
             .iter()
@@ -1239,7 +1253,7 @@ impl NotePane {
                     color: SELECTED,
                 }),
         );
-        items.extend(self.view.items.iter().cloned());
+        items.extend(self.view.items.iter().filter(|item| reaches(item)).cloned());
         items.extend(
             misspelled
                 .iter()
@@ -1280,7 +1294,8 @@ impl NotePane {
                     .items
                     .iter()
                     .cloned()
-                    .map(|item| item.moved(0.0, below)),
+                    .map(|item| item.moved(0.0, below))
+                    .filter(reaches),
             );
         }
         if let Some(shown) = &self.aside {
@@ -1591,6 +1606,26 @@ mod tests {
 
     /// A note holding `text` in a project of its own with the default
     /// profile, and the directory that holds it.
+    #[test]
+    fn a_frame_draws_what_the_window_shows_of_a_long_note() {
+        let text = "A line of the note.\n\n".repeat(200);
+        let (_root, pane) = pane(&text);
+        let all = pane.items(&[], &[]);
+        let height = pane.view.height;
+        assert!(height > 2000.0, "a long note");
+        let shown = pane.items_within(&[], &[], 500.0..900.0);
+        assert!(!shown.is_empty() && shown.len() < all.len() / 4);
+        let text = |items: &[Item], within: bool| -> Vec<Item> {
+            items
+                .iter()
+                .filter(|item| matches!(item, Item::Text { .. }))
+                .filter(|item| !within || item.reaches(500.0, 900.0))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(text(&shown, false), text(&all, true));
+    }
+
     fn pane(text: &str) -> (tempfile::TempDir, NotePane) {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::document::layout::fonts::{FontBook, FontId};
+use crate::document::layout::fonts::{FontBook, FontId, MathKey};
 use crate::document::layout::pages::{Item, Page};
 use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
 use crate::document::layout::style::{
@@ -1522,6 +1522,38 @@ pub(crate) fn set_math(
     is_display: bool,
 ) -> (MathBox, Vec<String>) {
     let tex = apply_row_gap(tex, &style.math.row_gap);
+    let key = MathKey {
+        tex: tex.clone(),
+        size: size.to_bits(),
+        is_display,
+        math_font: fonts.math,
+        text_font: style.text.font.clone(),
+        color: (
+            style.text.color.red,
+            style.text.color.green,
+            style.text.color.blue,
+        ),
+    };
+    let kept = setter.book.typeset(&key).cloned();
+    let result = kept.unwrap_or_else(|| {
+        let set = typeset_math(setter, style, fonts, &tex, size, is_display);
+        setter.book.keep_typeset(key, set.clone());
+        set
+    });
+
+    result
+}
+
+/// Sets `tex` afresh, as [`set_math`] does when it has not set it before.
+fn typeset_math(
+    setter: &mut Setter<'_>,
+    style: &Style,
+    fonts: MathFonts,
+    tex: &str,
+    size: f32,
+    is_display: bool,
+) -> (MathBox, Vec<String>) {
+    let tex = tex.to_owned();
     let mut errors = Vec::new();
     let set = if let Some(math_font) = fonts.math {
         let settings = MathSettings {
@@ -1658,6 +1690,34 @@ mod tests {
             descent: ink.1,
             ..SetLine::default()
         }
+    }
+
+    #[test]
+    fn math_set_again_is_set_as_before_and_each_size_and_style_on_its_own() {
+        let style = Style::from_profile(&crate::project::Profile::defaults()).0;
+        let fresh = |tex: &str, size: f32, is_display: bool| {
+            let mut book = FontBook::new();
+            let fonts = MathFonts::of(&style, &mut book);
+            let mut setter = Setter {
+                book: &mut book,
+                hyphenates: false,
+            };
+            set_math(&mut setter, &style, fonts, tex, size, is_display)
+        };
+        let mut book = FontBook::new();
+        let fonts = MathFonts::of(&style, &mut book);
+        let mut setter = Setter {
+            book: &mut book,
+            hyphenates: false,
+        };
+        let tex = "\\sum_{a} x_a";
+        for (size, is_display) in [(11.0, true), (11.0, false), (14.0, true), (11.0, true)] {
+            let kept = set_math(&mut setter, &style, fonts, tex, size, is_display);
+            assert_eq!(kept, fresh(tex, size, is_display), "{size} {is_display}");
+        }
+        let inline = set_math(&mut setter, &style, fonts, tex, 11.0, false).0;
+        let display = set_math(&mut setter, &style, fonts, tex, 11.0, true).0;
+        assert!(display.ascent + display.descent > inline.ascent + inline.descent);
     }
 
     #[test]

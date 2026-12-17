@@ -40,7 +40,8 @@ pub struct Shown {
 pub struct Preview {
     /// The constructs, in source order.
     pub shown: Vec<Shown>,
-    /// Source hidden from view: marks around rendered text.
+    /// Source hidden from view: marks around rendered text, in source
+    /// order, none overlapping.
     pub hidden: Vec<Range<usize>>,
     /// Where each collapsed blank line starts.
     pub collapsed: Vec<usize>,
@@ -54,6 +55,17 @@ impl Preview {
             .iter()
             .find(|shown| shown.kind == kind && shown.span.start == start)
             .map(|shown| shown.look)
+    }
+
+    /// The hidden range `position` is in, if it is hidden.
+    #[must_use]
+    pub fn hidden_at(&self, position: usize) -> Option<&Range<usize>> {
+        let after = self.hidden.partition_point(|range| range.start <= position);
+
+        after
+            .checked_sub(1)
+            .and_then(|n| self.hidden.get(n))
+            .filter(|range| position < range.end)
     }
 
     /// Whether the text from `from` to `to` is hidden.
@@ -327,9 +339,26 @@ impl Editor {
         };
         builder.visit(self.tree(), None);
         builder.collapse_blank_lines();
+        // Sorted and joined where they overlap, so the view finds the range
+        // a position is in by halving, not by reading them all.
+        builder.preview.hidden = joined(std::mem::take(&mut builder.preview.hidden));
 
         builder.preview
     }
+}
+
+/// `ranges` in order of their starts, those that overlap or touch joined.
+fn joined(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+
+    joined
 }
 
 #[cfg(test)]
@@ -339,6 +368,46 @@ mod tests {
 
     fn look(start: &str, kind: SyntaxKind, at: usize) -> Option<Look> {
         editor(start).preview().look_at(kind, at)
+    }
+
+    #[test]
+    fn hidden_ranges_are_sorted_and_joined_where_they_meet() {
+        assert_eq!(
+            joined(vec![9..12, 0..2, 4..8, 5..6, 2..3]),
+            [0..3, 4..8, 9..12]
+        );
+    }
+
+    #[test]
+    fn the_hidden_ranges_are_in_order_and_a_position_finds_its_own() {
+        let preview = editor("|x\n\n**a** $y$ *b* and **c *d* e** ~~*f* g~~").preview();
+        let starts: Vec<usize> = preview.hidden.iter().map(|range| range.start).collect();
+        let mut sorted = starts.clone();
+        sorted.sort_unstable();
+        assert_eq!(starts, sorted);
+        assert!(
+            preview
+                .hidden
+                .windows(2)
+                .all(|pair| pair[0].end < pair[1].start)
+        );
+        for position in 0..60 {
+            let found = preview.hidden_at(position);
+            let any = preview
+                .hidden
+                .iter()
+                .find(|range| range.start <= position && position < range.end);
+            assert_eq!(found, any, "at {position}");
+        }
+        let text = "x\n\n**a** $y$ *b* and **c *d* e** ~~*f* g~~";
+        for mark in ["**a", "*b", "*d", "d*", "*f", "f*"] {
+            let at = text.find(mark).expect("the mark") + mark.find('*').expect("a star");
+            assert!(preview.hidden_at(at).is_some(), "{mark} is hidden");
+        }
+        assert!(
+            preview.hidden_at(text.find("d*").expect("d")).is_none(),
+            "d is shown"
+        );
     }
 
     #[test]
