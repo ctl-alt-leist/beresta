@@ -28,6 +28,15 @@ impl Node {
                 .is_some_and(|extension| extension == "md")
     }
 
+    /// Whether it is a PDF.
+    #[must_use]
+    pub fn is_pdf(&self) -> bool {
+        !self.is_dir
+            && Path::new(&self.name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    }
+
     /// The name the tree shows: a note's without `.md`.
     #[must_use]
     pub fn shown_name(&self) -> &str {

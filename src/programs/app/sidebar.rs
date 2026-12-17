@@ -202,7 +202,9 @@ impl Sidebar {
         let is_auxiliary = node.name.starts_with('_') || node.name.starts_with('+');
         let look = LabelLook::PLAIN
             .in_color(if is_auxiliary { MUTED } else { ui::TEXT })
-            .at_weight(if is_active { 500 } else { 400 });
+            .at_weight(if is_active { 500 } else { 400 })
+            // A PDF beside the note it was built from reads apart from it.
+            .in_italic(node.is_pdf());
         #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
         let left = PAD + 8.0 + row.depth as f32 * INDENT;
         let baseline = ui::baseline_in(top, ROW, look);

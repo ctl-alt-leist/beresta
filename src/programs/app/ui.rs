@@ -32,7 +32,7 @@ pub const MUTED: Color = color(0x8a, 0x87, 0x7f);
 pub const SIZE: f32 = 13.0;
 
 /// The chrome's typeface: the system's sans, or the nearest installed.
-fn font(weight: u16) -> FontChoice {
+fn font(weight: u16, italic: bool) -> FontChoice {
     FontChoice {
         families: [
             "Helvetica Neue",
@@ -46,7 +46,7 @@ fn font(weight: u16) -> FontChoice {
         .map(str::to_owned)
         .to_vec(),
         weight,
-        italic: false,
+        italic,
     }
 }
 
@@ -59,6 +59,8 @@ pub struct LabelLook {
     pub color: Color,
     /// 400 regular, 600 semibold.
     pub weight: u16,
+    /// Whether it is set in italic.
+    pub italic: bool,
 }
 
 impl LabelLook {
@@ -67,6 +69,7 @@ impl LabelLook {
         size: SIZE,
         color: TEXT,
         weight: 400,
+        italic: false,
     };
 
     /// The same, in `color`.
@@ -79,6 +82,12 @@ impl LabelLook {
     #[must_use]
     pub const fn at_weight(self, weight: u16) -> Self {
         Self { weight, ..self }
+    }
+
+    /// The same, in italic when `italic`.
+    #[must_use]
+    pub const fn in_italic(self, italic: bool) -> Self {
+        Self { italic, ..self }
     }
 }
 
@@ -107,7 +116,7 @@ impl Ui {
             hyphenates: false,
         };
         let text_look = TextLook {
-            font: font(look.weight),
+            font: font(look.weight, look.italic),
             size: look.size,
             color: look.color,
             rise: 0.0,
