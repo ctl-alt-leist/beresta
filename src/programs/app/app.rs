@@ -495,6 +495,21 @@ impl App {
         }
     }
 
+    /// The wheel turned by `delta`: what is under the pointer scrolls.
+    fn wheel(&mut self, delta: MouseScrollDelta) {
+        let amount = match delta {
+            MouseScrollDelta::LineDelta(_, lines) => -f64::from(lines) * LINE,
+            MouseScrollDelta::PixelDelta(position) => -position.y / self.scale(),
+        };
+        match &mut self.mode {
+            Mode::Pages { view, .. } => view.scroll_by(amount / view.zoom),
+            Mode::Workspace(workspace) => {
+                workspace.wheel(points(self.pointer), points((amount, 0.0)).0);
+            }
+            Mode::Welcome(_) => {}
+        }
+    }
+
     fn request_redraw(&self) {
         if let Some((window, _)) = &self.window {
             window.request_redraw();
@@ -1112,6 +1127,12 @@ impl ApplicationHandler<Wake> for App {
             WindowEvent::Occluded(false)
             | WindowEvent::Focused(true)
             | WindowEvent::ScaleFactorChanged { .. } => self.request_redraw(),
+            // Leaving for another program leaves the note saved.
+            WindowEvent::Focused(false) => {
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.save();
+                }
+            }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorLeft { .. } => {
                 if let Mode::Workspace(workspace) = &mut self.mode
@@ -1121,17 +1142,7 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let amount = match delta {
-                    MouseScrollDelta::LineDelta(_, lines) => -f64::from(lines) * LINE,
-                    MouseScrollDelta::PixelDelta(position) => -position.y / self.scale(),
-                };
-                match &mut self.mode {
-                    Mode::Pages { view, .. } => view.scroll_by(amount / view.zoom),
-                    Mode::Workspace(workspace) => {
-                        workspace.wheel(points(self.pointer), points((amount, 0.0)).0);
-                    }
-                    Mode::Welcome(_) => {}
-                }
+                self.wheel(delta);
                 self.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {

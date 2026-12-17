@@ -27,6 +27,7 @@ use crate::view::PageView;
 use pinax::document::layout::fonts::FontBook;
 use pinax::document::render::screen::PAPER;
 use pinax::document::render::svg;
+use pinax::editor::Editor;
 use pinax::editor::follow::Destination;
 use pinax::editor::outline::{self, Heading};
 
@@ -107,6 +108,9 @@ impl FieldChange {
         }
     }
 }
+
+/// How many notes edited and left keep their undo history.
+const KEPT_NOTES: usize = 32;
 
 /// The width the status bar gives the view's switch.
 const VIEW_SLOT: f32 = 84.0;
@@ -244,6 +248,10 @@ pub struct Workspace {
     pub file_menu: Option<FileMenu>,
     /// A file or folder to show in the Finder.
     pub wants_reveal: Option<PathBuf>,
+    /// The notes edited and left, most recent last: each with its editor,
+    /// so its undo history comes back when it opens again, and where it was
+    /// scrolled.
+    kept: Vec<(PathBuf, Editor, f64)>,
     /// The text an input method is composing, not yet in the note: a dead
     /// key's accent, or the kana before they become kanji.
     pub composing: String,
@@ -287,6 +295,7 @@ impl Workspace {
             file_menu: None,
             wants_reveal: None,
             composing: String::new(),
+            kept: Vec::new(),
             focus: Focus::Note,
             paged: None,
             citations: None,
@@ -422,6 +431,10 @@ impl Workspace {
         let opened = NotePane::open(path.to_owned());
         match opened {
             Ok(mut pane) => {
+                if let Some(left) = self.note.take() {
+                    self.keep(left);
+                }
+                self.restore(&mut pane);
                 if self.citations.is_some() {
                     pane.set_citations(self.citations);
                 }
@@ -437,6 +450,31 @@ impl Workspace {
             Err(error) => {
                 self.message = Some(format!("{}: {error}", path.display()));
             }
+        }
+    }
+
+    /// Keeps the editor of a note being left, so its undo history is there
+    /// when it opens again; the oldest kept is let go past a few dozen.
+    fn keep(&mut self, pane: NotePane) {
+        self.kept.retain(|(path, ..)| *path != pane.path);
+        if self.kept.len() >= KEPT_NOTES {
+            self.kept.remove(0);
+        }
+        self.kept.push((pane.path, pane.editor, pane.scroll));
+    }
+
+    /// Gives a note opening the editor it was left with, its history and
+    /// its cursor, when its file still holds what that editor held: a note
+    /// changed elsewhere since starts afresh.
+    fn restore(&mut self, pane: &mut NotePane) {
+        let found = self.kept.iter().position(|(path, editor, _)| {
+            *path == pane.path && editor.text() == pane.editor.text()
+        });
+        if let Some(n) = found {
+            let (_, editor, scroll) = self.kept.remove(n);
+            pane.editor = editor;
+            pane.scroll = scroll;
+            pane.relayout();
         }
     }
 
@@ -2072,6 +2110,43 @@ mod tests {
         workspace.toggle_reading();
         workspace.act(FileAction::Rename, &one);
         assert_eq!(workspace.caret_area(), None);
+    }
+
+    #[test]
+    fn a_note_left_and_opened_again_keeps_its_undo_history_unless_changed_elsewhere() {
+        use crate::note::Action;
+        use pinax::editor::Command;
+
+        let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
+        let one = root.path().join("One.md");
+        let type_in = |workspace: &mut Workspace, text: &str| {
+            let pane = workspace.note.as_mut().expect("a note");
+            pane.editor.set_has_cursor(true);
+            pane.key(Action::Type(text.to_owned()), Instant::now());
+        };
+        workspace.open(&one);
+        type_in(&mut workspace, "Typed. ");
+        let typed = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .text()
+            .to_owned();
+        workspace.open(&root.path().join("Two.md"));
+        workspace.open(&one);
+        let pane = workspace.note.as_mut().expect("a note");
+        assert_eq!(pane.editor.text(), typed);
+        pane.key(Action::Run(Command::Undo), Instant::now());
+        assert_eq!(pane.editor.text(), "One.md", "the typing is undone");
+
+        // Changed elsewhere while it was left, the note starts afresh.
+        workspace.open(&root.path().join("Two.md"));
+        std::fs::write(&one, "Rewritten elsewhere.\n").expect("written");
+        workspace.open(&one);
+        let pane = workspace.note.as_mut().expect("a note");
+        pane.key(Action::Run(Command::Undo), Instant::now());
+        assert_eq!(pane.editor.text(), "Rewritten elsewhere.");
     }
 
     #[test]
