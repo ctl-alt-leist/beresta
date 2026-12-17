@@ -1,4 +1,7 @@
-//! `+document.toml`: what the document is, as opposed to how it is set.
+//! `+document.toml`: what this document is, as opposed to how documents of
+//! its kind are set. It names the document's title and authors, the profile
+//! it is set through, the file of its references, and, in `[style]`, any way
+//! this one document departs from its profile.
 
 use std::path::Path;
 
@@ -24,18 +27,29 @@ pub struct DocumentInfo {
     /// Keywords.
     #[serde(default)]
     pub keywords: Vec<String>,
-    /// The name of the profile the document builds with by default.
-    #[serde(rename = "type")]
+    /// The name of the profile the document is set through by default.
     pub profile: Option<String>,
+    /// The file of the document's references, from the project root.
+    pub references: Option<String>,
+    /// The document's own departures from its profile, the `[style]` table,
+    /// laid over the profile last.
+    #[serde(skip)]
+    pub style: Option<Table>,
     /// Keys pinax does not read, reported as issues.
     #[serde(flatten)]
     unknown: Table,
 }
 
-/// The file as a whole: the `[document]` table and anything else.
+/// Keys renamed, with what they are now, so a file that still uses one is
+/// told so.
+const RENAMED: [(&str, &str); 1] = [("document.type", "document.profile")];
+
+/// The file as a whole: the `[document]` table, the `[style]` table, and
+/// anything else.
 #[derive(Deserialize)]
 struct DocumentFile {
     document: Option<DocumentInfo>,
+    style: Option<Table>,
     #[serde(flatten)]
     unknown: Table,
 }
@@ -59,14 +73,19 @@ impl DocumentInfo {
                     origin: DOCUMENT_FILE.to_owned(),
                     source: Box::new(source),
                 })?;
-            let document = file.document.unwrap_or_default();
+            let mut document = file.document.unwrap_or_default();
+            document.style = file.style;
             let unknown_tables = file.unknown.keys().map(|key| format!("[{key}]"));
             let unknown_keys = document.unknown.keys().map(|key| format!("document.{key}"));
 
             for key in unknown_tables.chain(unknown_keys) {
+                let renamed = RENAMED
+                    .iter()
+                    .find(|(old, _)| *old == key)
+                    .map(|(_, new)| format!("{key} is now {new}"));
                 issues.push(Issue::new(
                     DOCUMENT_FILE,
-                    format!("{key} is not read by pinax"),
+                    renamed.unwrap_or_else(|| format!("{key} is not read by pinax")),
                 ));
             }
 

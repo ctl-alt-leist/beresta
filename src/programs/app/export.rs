@@ -85,9 +85,10 @@ mod tests {
         let refused = target(&loose, Scope::Note).expect_err("no project");
         assert!(refused.contains("Loose.md"), "{refused}");
         assert!(run(&root.path().join("Missing.md"), None).is_err());
-        let refused = run(&note, Some("article")).expect_err("no such profile");
-        assert!(refused.contains("article"), "{refused}");
-        std::fs::write(project.join(".pinax/profiles/article.toml"), "").expect("written");
-        assert!(run(&note, Some("article")).is_ok());
+        let refused = run(&note, Some("thesis")).expect_err("no such profile");
+        assert!(refused.contains("thesis"), "{refused}");
+        std::fs::write(project.join(".pinax/profiles/thesis.toml"), "").expect("written");
+        assert!(run(&note, Some("thesis")).is_ok());
+        assert!(run(&note, Some("defaults/article")).is_ok(), "pinax's own");
     }
 }

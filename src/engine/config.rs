@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::project::paths::{LEXICON_FILE, PROFILES_DIRECTORY};
+use crate::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY};
 
 /// The variable naming the configuration folder, for a test or a second
 /// setup.
@@ -32,8 +32,8 @@ pub fn profiles() -> Option<PathBuf> {
     folder().map(|folder| folder.join(PROFILES_DIRECTORY))
 }
 
-/// The writer's lexicon, for every project.
+/// The folder of the writer's lexicon, for every project.
 #[must_use]
 pub fn lexicon() -> Option<PathBuf> {
-    folder().map(|folder| folder.join(LEXICON_FILE))
+    folder().map(|folder| folder.join(LEXICON_DIRECTORY))
 }

@@ -63,6 +63,13 @@ pub fn old_words(folder: &Path) -> PathBuf {
     folder.join("words.txt")
 }
 
+/// Where the writer's lexicon was kept before it was a folder:
+/// `lexicon.txt` in the configuration `folder`.
+#[must_use]
+pub fn old_lexicon(folder: &Path) -> PathBuf {
+    folder.join("lexicon.txt")
+}
+
 /// Where the state is kept: as the environment says, or else the system's
 /// place for an app's own files.
 #[must_use]

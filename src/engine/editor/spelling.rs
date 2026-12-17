@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn a_word_the_dictionary_lacks_is_marked_unless_a_vocabulary_holds_it() {
         let speller = Speller::english().expect("the dictionary reads");
-        let text = "The holonomies Hooft recieved, and it doesn\u{2019}t care.\n";
+        let text = "The quindles Quillfeather recieved, and it doesn\u{2019}t care.\n";
         let editor = Editor::new(text);
         let marked = |vocabularies: &[&Vocabulary]| -> Vec<&str> {
             speller
@@ -256,15 +256,18 @@ mod tests {
                 .map(|word| &text[word])
                 .collect()
         };
-        assert_eq!(marked(&[]), ["holonomies", "Hooft", "recieved"]);
+        assert_eq!(marked(&[]), ["quindles", "Quillfeather", "recieved"]);
         assert!(
             speller
                 .suggestions("recieved", &[])
                 .contains(&"received".to_owned())
         );
-        let mine = Vocabulary::from_lines("holonomies\n");
-        let names = Vocabulary::from_lines("Hooft\n");
+        let mine = Vocabulary::from_lines("quindles\n");
+        let names = Vocabulary::from_lines("Quillfeather\n");
         assert_eq!(marked(&[&mine, &names]), ["recieved"]);
-        assert_eq!(speller.suggestions("Hoft", &[&mine, &names])[0], "Hooft");
+        assert_eq!(
+            speller.suggestions("Quilfeather", &[&mine, &names])[0],
+            "Quillfeather"
+        );
     }
 }

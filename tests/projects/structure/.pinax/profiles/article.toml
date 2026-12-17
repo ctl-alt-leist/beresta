@@ -1,7 +1,7 @@
 # Compilation profile: how an article is set. It extends the book profile
 # and overrides a presentation choice, to exercise `extends` and `--as`.
 
-extends = "book.toml"
+extends = "book"
 
 [typography]
 base_size = "11px"

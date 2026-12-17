@@ -7,14 +7,19 @@ use std::path::{Component, Path, PathBuf};
 /// The directory that marks a project's root and holds its profiles.
 pub const PROJECT_DIRECTORY: &str = ".pinax";
 
-/// The directory of profiles, `<name>.toml` each: in `.pinax/` for the
-/// project's, and in the configuration folder for every project's.
+/// The directory of profiles, `<name>.toml` each, in folders of their own
+/// if the writer likes: in `.pinax/` for the project's, and in the
+/// configuration folder for every project's.
 pub const PROFILES_DIRECTORY: &str = "profiles";
 
-/// The lexicon, words taken as spelled rightly, one to a line: in `.pinax/`
-/// for the project's, shared with it and never compiled, and in the
-/// configuration folder for every project's.
-pub const LEXICON_FILE: &str = "lexicon.txt";
+/// The directory of the lexicon, words taken as spelled rightly, every
+/// `.txt` file in it counting: in `.pinax/` for the project's, shared with
+/// it and never compiled, and in the configuration folder for every
+/// project's.
+pub const LEXICON_DIRECTORY: &str = "lexicon";
+
+/// The file of the lexicon a word learned from a right click goes into.
+pub const LEARNED_FILE: &str = "learned.txt";
 
 /// The file, at the project root, that says what the document is.
 pub const DOCUMENT_FILE: &str = "+document.toml";
@@ -131,19 +136,25 @@ impl Membership {
 
 /// The membership a name has on its own, given the names below it.
 fn own_membership(name: &str, below: &[String]) -> Membership {
-    // `.pinax/profiles/` itself counts as a profile, so the history opens it.
-    let is_profile = match below {
-        [directory] => directory == PROFILES_DIRECTORY,
-        [directory, file] => {
-            directory == PROFILES_DIRECTORY
-                && Prefix::of(file) != Prefix::Hidden
-                && Path::new(file)
-                    .extension()
-                    .is_some_and(|extension| extension == "toml")
-        }
+    // The folders count as what they hold, so the history opens them. Inside
+    // `profiles/`, a name with no extension may be a folder of profiles; a
+    // hidden or scratch name below is caught by its own membership.
+    let has_extension = |name: &str, wanted: &str| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension == wanted)
+    };
+    let is_profile = below
+        .first()
+        .is_some_and(|first| first == PROFILES_DIRECTORY)
+        && below.last().is_some_and(|last| {
+            Path::new(last).extension().is_none() || has_extension(last, "toml")
+        });
+    let is_lexicon = match below {
+        [directory] => directory == LEXICON_DIRECTORY,
+        [directory, file] => directory == LEXICON_DIRECTORY && has_extension(file, "txt"),
         _ => false,
     };
-    let is_lexicon = below.len() == 1 && below[0] == LEXICON_FILE;
     let membership = if name == PROJECT_DIRECTORY {
         if is_profile {
             Membership::Profile
@@ -248,10 +259,20 @@ mod tests {
 
     #[test]
     fn the_projects_lexicon_is_shared_and_the_rest_of_its_directory_kept_home() {
-        assert_eq!(membership(".pinax/lexicon.txt"), Membership::Auxiliary);
-        assert!(membership(".pinax/lexicon.txt").is_shared());
-        assert_eq!(membership(".pinax/history/lexicon.txt"), Membership::Local);
-        assert_eq!(membership(".pinax/notes.txt"), Membership::Local);
+        assert_eq!(membership(".pinax/lexicon"), Membership::Auxiliary);
+        assert_eq!(
+            membership(".pinax/lexicon/learned.txt"),
+            Membership::Auxiliary
+        );
+        assert!(membership(".pinax/lexicon/gauge.txt").is_shared());
+        assert_eq!(membership(".pinax/lexicon/notes.md"), Membership::Local);
+        assert_eq!(membership(".pinax/lexicon/.hidden.txt"), Membership::Local);
+        assert_eq!(
+            membership(".pinax/lexicon/deep/words.txt"),
+            Membership::Local
+        );
+        assert_eq!(membership(".pinax/history/learned.txt"), Membership::Local);
+        assert_eq!(membership(".pinax/lexicon.txt"), Membership::Local);
     }
 
     #[test]
@@ -272,8 +293,13 @@ mod tests {
         assert_eq!(membership(".pinax/profiles"), Membership::Profile);
         assert_eq!(membership(".pinax/book.toml"), Membership::Local);
         assert_eq!(
-            membership(".pinax/profiles/old/book.toml"),
-            Membership::Local
+            membership(".pinax/profiles/journals/prl.toml"),
+            Membership::Profile
+        );
+        assert_eq!(membership(".pinax/profiles/journals"), Membership::Profile);
+        assert_eq!(
+            membership(".pinax/profiles/_old/book.toml"),
+            Membership::Scratch
         );
         assert_eq!(membership(".pinax/profiles/notes.txt"), Membership::Local);
         assert_eq!(membership(".pinax/build/note.pdf"), Membership::Local);

@@ -99,6 +99,14 @@ impl Vocabulary {
             .collect()
     }
 
+    /// The words of both, as one vocabulary.
+    #[must_use]
+    pub fn joined(mut self, other: Self) -> Self {
+        self.words.extend(other.words);
+
+        self
+    }
+
     /// How many words it holds.
     #[must_use]
     pub fn len(&self) -> usize {

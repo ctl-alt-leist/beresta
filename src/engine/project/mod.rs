@@ -64,14 +64,15 @@ impl Project {
         let mut issues = Vec::new();
         let document = DocumentInfo::read(&root, &mut issues)?;
         let profile =
-            Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?;
-        let bibliography = match profile.setting("bibliography.references_file") {
-            Some(Value::String(file)) if !file.is_empty() => Some(Bibliography::read(
-                &normalize(&root.join(file)),
-                &mut issues,
-            )?),
-            _ => None,
-        };
+            Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?
+                .with_style(document.style.as_ref(), &mut issues);
+        issues.extend(profile::misplaced(&root));
+        let bibliography = document
+            .references
+            .as_deref()
+            .filter(|file| !file.is_empty())
+            .map(|file| Bibliography::read(&normalize(&root.join(file)), &mut issues))
+            .transpose()?;
         let contents = tree::read_contents(&root, Path::new(""))?;
         let notes = tree::note_places(&contents);
 

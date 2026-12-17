@@ -235,12 +235,23 @@ impl App {
         self.next_sync = None;
         workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         let global = pinax::config::lexicon();
-        // Words learned before the lexicon held them move into it.
+        // Words learned before the lexicon was a folder move into it.
         let olds = [self.state_folder.clone(), pinax::config::folder()];
-        for old in olds.iter().flatten().map(|folder| state::old_words(folder)) {
+        let config_lexicon = pinax::config::folder().map(|folder| state::old_lexicon(&folder));
+        let old_files = olds
+            .iter()
+            .flatten()
+            .map(|folder| state::old_words(folder))
+            .chain(config_lexicon);
+        for old in old_files {
             if let Some(global) = global.as_ref().filter(|_| old.is_file()) {
                 pinax_app::spelling::move_learned(&old, global);
             }
+        }
+        // pinax's profiles are written out where the writer can read them;
+        // one that cannot be written is still read from the app itself.
+        if let Some(profiles) = pinax::config::profiles() {
+            drop(pinax::defaults::write_profiles(&profiles));
         }
         workspace.spelling = Spelling::new(global);
         workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);

@@ -2,11 +2,11 @@
 #
 # Values are REVTeX 4.2 (4.2f) with the aps, 10pt, and twocolumn options,
 # read from aps10pt4-2.rtx, aps4-2.rtx, and revtex4-2.cls; see
-# docs/journal-typography.md. Use it from a second profile, so the notebook's
+# docs/journal-typography.md. Use it from a second profile, so the project's
 # own profile is untouched:
 #
-#     # .pinax/journal.toml
-#     extends = ["book.toml", "pinax:physical-review"]
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "defaults/physical-review"]
 #
 # and compile with `pinax build <project> --as journal`.
 #

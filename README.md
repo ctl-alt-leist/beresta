@@ -9,7 +9,8 @@ cannot disagree. It runs on macOS and Linux, and on the iPad after.
   document is. Any program can edit the files, and pinax sees the change at once.
 - **The source format** is Markdown with math, figures, numbered equations, references, and citations.
   See [docs/4. Source Format.md](docs/4.%20Source%20Format.md).
-- **Profiles** set every visual value in TOML, from the notebook's look to journal presets.
+- **Profiles** set every visual value in TOML, from the notebook's look to a journal's, and are named
+  and shared: a project's own, the writer's, or pinax's.
 - **History and sync** are built in, over a synced folder, an S3 bucket, or WebDAV, with no server
   required.
 

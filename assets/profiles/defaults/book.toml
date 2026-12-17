@@ -1,0 +1,7 @@
+# defaults/book: a book, as pinax sets one by default.
+#
+# The base is already a book: full-page dividers for Parts and chapters,
+# headings by size alone, and citations by key. This profile changes nothing,
+# so that `book` names that look and a profile of your own can extend it:
+#
+#     extends = "defaults/book"

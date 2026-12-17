@@ -1,0 +1,21 @@
+# defaults/article: an article, as pinax sets one by default.
+#
+# An article runs on without dividers: no full-page titles for its parts,
+# sections numbered 1, 1.1, 1.1.1, and works cited by number in the order
+# they are first cited. Extend it from a profile of your own, or a journal's:
+#
+#     extends = "defaults/article"
+
+[typography.headings]
+chapter_size = "1.6rem"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = false
+number_suffix_text = " "
+number_nested = true
+
+[layout.design]
+title_pages = false
+
+[bibliography]
+citation_style = "numbered"

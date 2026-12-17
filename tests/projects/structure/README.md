@@ -6,7 +6,7 @@ content, so nothing here appears in the document.
 
 ```
 .pinax/profiles/book.toml   the default profile
-.pinax/profiles/article.toml  a second profile, extending book.toml
+.pinax/profiles/article.toml  a second profile, extending book
 +document.toml              the document's title, authors, and type
 +references.toml            the bibliography, in the reading library's format
 +figures/                   images

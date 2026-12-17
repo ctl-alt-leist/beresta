@@ -3,11 +3,11 @@
 # docs/journal-typography.md. Values the style leaves to the article class
 # are marked "article". Use it from a second profile:
 #
-#     # .pinax/journal.toml
-#     extends = ["book.toml", "pinax:jhep"]
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "defaults/jhep"]
 #
 # Computer Modern text (KaTeX's own text face) matches KaTeX's math, so this
-# preset is typographically coherent today.
+# profile is typographically coherent today.
 #
 # Values marked "size11.clo" come from LaTeX's standard 11pt class options and
 # were recalled, not read from source; jheppub.sty leaves them to the class.

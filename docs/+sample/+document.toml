@@ -2,7 +2,7 @@
 # project for pinax and the reference for its source format.
 
 [document]
-type = "book"
+profile = "book"
 title = "The Gauge Principle"
 subtitle = "A sample of the pinax source format"
 authors = ["Brian Leist", "Claude"]

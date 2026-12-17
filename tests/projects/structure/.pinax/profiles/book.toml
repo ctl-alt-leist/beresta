@@ -1,8 +1,5 @@
-# Compilation profile: how a book is set. Document information (authors,
-# title, keywords) lives in the visible +document.toml.
+# Compilation profile: how a book is set. What this document is, its title,
+# authors, and references, lives in the visible +document.toml.
 
 [typography]
 base_size = "12px"
-
-[bibliography]
-references_file = "+references.toml"

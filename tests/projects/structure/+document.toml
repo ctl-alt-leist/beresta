@@ -1,9 +1,11 @@
-# Document information: the "what". Kept visible beside the writing, and strictly
-# separate from the compilation profiles in .pinax/. The `type` names the default
-# compilation profile; `pinax build <target> --as <profile>` overrides it.
+# Document information: what this document is. Kept visible beside the writing,
+# and strictly separate from the compilation profiles in .pinax/profiles/, which
+# say how a document of its kind is set. `profile` names the one it is set
+# through; `pinax build <target> --as <profile>` overrides it.
 
 [document]
-type = "book"
+profile = "book"
 title = "A Study of Quantum Field Theory"
 authors = ["Dr. Jane Smith"]
 keywords = ["quantum", "field theory", "physics", "mathematics"]
+references = "+references.toml"

@@ -4,8 +4,8 @@
 
 This project is **pinax**. It replaces two earlier programs, a Python compiler (`~/Repository/doctor/`)
 and a Tauri/TypeScript editor (`~/Repository/doctor-rs/`), and their name is not used here: not in code,
-documents, commands, paths, or presets. The project anchor is `.pinax/`, the command `pinax`, the presets
-`pinax:<name>`, the Python package `import pinax`. Refer to the predecessors as "the earlier compiler" and
+documents, commands, paths, or profiles. The project anchor is `.pinax/`, the command `pinax`, the
+built-in profiles `defaults/<name>`, the Python package `import pinax`. Refer to the predecessors as "the earlier compiler" and
 "the earlier editor". The writer also has an unrelated repository named **plexis**; "plexis" said while
 working here means pinax.
 

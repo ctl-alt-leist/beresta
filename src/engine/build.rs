@@ -241,11 +241,12 @@ mod tests {
             "As shown [@page-1993], and before [@hawking-1975].\n",
         )
         .expect("the note");
-        let profile = |style: &str| {
-            format!(
-                "[bibliography]\nreferences_file = \"works.toml\"\ncitation_style = \"{style}\"\n"
-            )
-        };
+        std::fs::write(
+            root.path().join("+document.toml"),
+            "[document]\nreferences = \"works.toml\"\n",
+        )
+        .expect("the document");
+        let profile = |style: &str| format!("[bibliography]\ncitation_style = \"{style}\"\n");
 
         std::fs::write(
             root.path().join(".pinax/profiles/book.toml"),

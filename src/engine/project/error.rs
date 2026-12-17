@@ -27,26 +27,29 @@ pub enum ProjectError {
         source: Box<toml::de::Error>,
     },
 
-    /// A profile named by `--as` or by `+document.toml` does not exist.
-    #[error("no profile named {name}: {path} does not exist")]
+    /// A profile named by `--as`, by `+document.toml`, or by a profile's
+    /// `extends` is in none of the places profiles are found.
+    #[error("no profile named {name}: looked in {looked_in}")]
     ProfileNotFound {
         /// The profile's name.
         name: String,
-        /// Where it was looked for.
-        path: PathBuf,
+        /// Where it was looked for, nearest first.
+        looked_in: String,
     },
 
-    /// A profile extends a built-in preset that does not exist.
-    #[error("{origin}: no built-in preset named {name}")]
-    PresetNotFound {
-        /// The profile that names the preset.
+    /// A profile is named by a path rather than a name.
+    #[error(
+        "{origin}: {name} is not a profile's name; name one without .toml, as book, journals/prl, or defaults/article"
+    )]
+    InvalidProfileName {
+        /// Who named it.
         origin: String,
-        /// The preset's name, with its prefix.
+        /// What was written.
         name: String,
     },
 
     /// A profile's `extends` is neither a string nor a list of strings.
-    #[error("{0}: extends must be a path, a preset, or a list of them")]
+    #[error("{0}: extends must be a profile's name or a list of them")]
     InvalidExtends(String),
 
     /// Profiles extend one another in a cycle.

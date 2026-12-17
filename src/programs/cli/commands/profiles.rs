@@ -1,5 +1,8 @@
 //! `pinax profiles`: the profile in force, the sources of its settings, the
-//! document's information, the bibliography, and any problems with them.
+//! profiles the project can be set through, the document's information, the
+//! bibliography, and any problems with them. It also writes pinax's default
+//! profiles out to the configuration folder, where the writer can read them
+//! and copy one to change it.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -16,9 +19,11 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     let profile = &project.profile;
     let document = &project.document;
     let profiles = available(root);
-    let presets: Vec<String> = defaults::preset_names()
-        .map(|name| format!("{}{name}", defaults::PRESET_PREFIX))
-        .collect();
+    // The defaults are read from pinax itself; one not written out is only
+    // not there to read.
+    if let Some(folder) = pinax::config::profiles() {
+        drop(defaults::write_profiles(&folder));
+    }
 
     writeln!(output, "project       {}", root.display())?;
     writeln!(output, "profile       {}", profile.name)?;
@@ -31,7 +36,6 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         writeln!(output, "{label:<13} {source}")?;
     }
     writeln!(output, "profiles      {}", profiles.join(", "))?;
-    writeln!(output, "presets       {}", presets.join(", "))?;
     writeln!(output)?;
     writeln!(
         output,

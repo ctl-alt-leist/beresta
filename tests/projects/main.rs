@@ -125,7 +125,7 @@ fn auxiliary_documents_and_companion_files_stay_out_of_the_document() {
 }
 
 #[test]
-fn the_profile_comes_from_the_document_type_and_as_overrides_it() {
+fn the_profile_comes_from_the_document_and_as_overrides_it() {
     let book = Project::open(&structure(), None).unwrap();
     let article = Project::open(&structure(), Some("article")).unwrap();
     let base_size = |project: &Project| {
@@ -155,6 +155,60 @@ fn the_bibliography_is_read_from_the_project_root() {
             .get("hawking-1975")
             .map(|reference| reference.year.as_deref()),
         Some(Some("1975"))
+    );
+}
+
+#[test]
+fn the_document_owns_its_references_its_profile_and_its_own_style() {
+    let place = tempfile::tempdir().unwrap();
+    let root = place.path().join("Paper");
+    let library = place.path().join("library.toml");
+    std::fs::create_dir_all(root.join(".pinax/profiles")).unwrap();
+    std::fs::write(&library, "[[papers]]\nhandle = \"page-1993\"\n").unwrap();
+    std::fs::write(root.join("1. One.md"), "Text.\n").unwrap();
+    let document = |text: &str| {
+        std::fs::write(root.join("+document.toml"), text).unwrap();
+        Project::open(&root, None).unwrap()
+    };
+
+    let project = document(&format!(
+        "[document]\nprofile = \"article\"\nreferences = \"{}\"\n\n\
+         [style.typography]\nbase_size = \"13pt\"\n",
+        library.display()
+    ));
+    assert_eq!(project.profile.name, "article");
+    assert_eq!(
+        project.profile.sources,
+        [
+            ProfileSource::Base,
+            ProfileSource::Default("article".to_owned()),
+            ProfileSource::Document,
+        ]
+    );
+    assert_eq!(
+        project
+            .profile
+            .setting("typography.base_size")
+            .and_then(Value::as_str),
+        Some("13pt")
+    );
+    assert_eq!(project.bibliography.map(|works| works.path), Some(library));
+    assert_eq!(project.issues, []);
+
+    let project = document("[document]\ntype = \"book\"\nreferences = \"\"\n");
+    let messages: Vec<&str> = project
+        .issues
+        .iter()
+        .map(|issue| issue.message.as_str())
+        .collect();
+    assert_eq!(messages, ["document.type is now document.profile"]);
+    assert!(project.bibliography.is_none());
+    std::fs::write(root.join(".pinax/book.toml"), "").unwrap();
+    let project = document("[document]\nreferences = \"../library.toml\"\n");
+    assert_eq!(project.issues.len(), 1, "a profile left loose in .pinax/");
+    assert!(
+        project.bibliography.is_some(),
+        "a path from the project root"
     );
 }
 

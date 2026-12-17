@@ -32,7 +32,7 @@ use pinax::document::render::svg;
 use pinax::editor::Editor;
 use pinax::editor::follow::Destination;
 use pinax::editor::outline::{self, Heading};
-use pinax::project::paths::{LEXICON_FILE, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
+use pinax::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -1120,7 +1120,7 @@ impl Workspace {
             .filter(|root| root.join(PROJECT_DIRECTORY).is_dir());
 
         Sources {
-            project_lexicon: root.map(|root| root.join(PROJECT_DIRECTORY).join(LEXICON_FILE)),
+            project_lexicon: root.map(|root| root.join(PROJECT_DIRECTORY).join(LEXICON_DIRECTORY)),
             references: project
                 .and_then(|among| among.project.bibliography.as_ref())
                 .map(|bibliography| bibliography.path.clone()),
@@ -2185,14 +2185,16 @@ fn is_profile(path: &Path) -> bool {
     let is_toml = path
         .extension()
         .is_some_and(|extension| extension == "toml");
-    let folder = path.parent();
-    let in_anchor = folder
-        .and_then(Path::file_name)
-        .is_some_and(|name| name == PROFILES_DIRECTORY)
-        && folder
-            .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == PROJECT_DIRECTORY);
+    // Profiles may sit in folders of their own inside `.pinax/profiles`.
+    let in_anchor = path.ancestors().skip(1).any(|folder| {
+        folder
+            .file_name()
+            .is_some_and(|name| name == PROFILES_DIRECTORY)
+            && folder
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == PROJECT_DIRECTORY)
+    });
     let is_document = path
         .file_name()
         .is_some_and(|name| name == "+document.toml");
@@ -2655,7 +2657,18 @@ mod tests {
         std::fs::write(root.path().join("Loose/.pinax/profiles/book.toml"), "").expect("written");
         workspace.open(&book.join("1. One.md"));
         let pane = workspace.note.as_ref().expect("a note");
-        assert_eq!(pane.profiles, ["article", "book"]);
+        let defaults = [
+            "defaults/article",
+            "defaults/book",
+            "defaults/jhep",
+            "defaults/physical-review",
+        ];
+        assert_eq!(pane.profiles[..2], ["article", "book"]);
+        assert_eq!(
+            pane.profiles[2..],
+            defaults,
+            "pinax's own after the project's"
+        );
         assert_eq!(
             (pane.profile.as_str(), workspace.shown().profile),
             ("book", Some(1))
@@ -2669,7 +2682,8 @@ mod tests {
         workspace.press((left, status), false);
         let menu = workspace.context_menu.as_ref().expect("the profiles");
         let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.trim()).collect();
-        assert_eq!(texts, ["article", "✓ book"]);
+        assert_eq!(texts[..2], ["article", "✓ book"]);
+        assert_eq!(texts[2..], defaults);
         let point = menu
             .point_of(&Offer::Profile("article".to_owned()))
             .expect("offered");
@@ -2702,23 +2716,24 @@ mod tests {
     }
 
     /// A workspace open on `text` in a project whose references name
-    /// Gerard 't Hooft, with the writer's words kept in the vault's
+    /// Gerard 't Quillfeather, with the writer's words kept in the vault's
     /// `config/`; the vault, and the project's root.
     fn spelled_among_references(text: &str) -> (tempfile::TempDir, Workspace, PathBuf) {
         let (root, mut workspace) = workspace(&["Book/.pinax/profiles/book.toml", "Book/One.md"]);
         let book = root.path().join("Book");
+        std::fs::write(book.join(".pinax/profiles/book.toml"), "").expect("written");
         std::fs::write(
-            book.join(".pinax/profiles/book.toml"),
-            "[bibliography]\nreferences_file = \"works.toml\"\n",
+            book.join("+document.toml"),
+            "[document]\nreferences = \"works.toml\"\n",
         )
         .expect("written");
         std::fs::write(
             book.join("works.toml"),
-            "[[papers]]\nhandle = \"thooft-1974\"\nauthors = \"Gerard 't Hooft\"\ntitle = \"GR\"\n",
+            "[[papers]]\nhandle = \"thooft-1974\"\nauthors = \"Gerard 't Quillfeather\"\ntitle = \"GR\"\n",
         )
         .expect("written");
         std::fs::write(book.join("One.md"), text).expect("written");
-        workspace.spelling = Spelling::new(Some(root.path().join("config/lexicon.txt")));
+        workspace.spelling = Spelling::new(Some(root.path().join("config/lexicon")));
         workspace.open(&book.join("One.md"));
 
         (root, workspace, book)
@@ -2726,7 +2741,7 @@ mod tests {
 
     #[test]
     fn a_misspelled_word_is_marked_and_a_right_click_corrects_learns_or_ignores_it() {
-        let text = "The fiber is recieved, as Hooft says, the holonomies wrnog.\n";
+        let text = "The fiber is recieved, as Quillfeather says, the quindles wrnog.\n";
         let (_root, mut workspace, book) = spelled_among_references(text);
         let marked = |workspace: &mut Workspace| -> Vec<String> {
             let text = workspace
@@ -2742,7 +2757,7 @@ mod tests {
                 .map(|word| text[word].to_owned())
                 .collect()
         };
-        assert_eq!(marked(&mut workspace), ["recieved", "holonomies", "wrnog"]);
+        assert_eq!(marked(&mut workspace), ["recieved", "quindles", "wrnog"]);
 
         let choose = |workspace: &mut Workspace, word: &str, offer: &dyn Fn(&Offer) -> bool| {
             assert!(workspace.press_secondary(point_on(workspace, word)));
@@ -2779,7 +2794,7 @@ mod tests {
                 .collect();
             texts
         };
-        let texts = menu_of(&mut workspace, "holonomies");
+        let texts = menu_of(&mut workspace, "quindles");
         assert!(
             texts.ends_with(&[
                 "Learn for This Project".to_owned(),
@@ -2788,14 +2803,14 @@ mod tests {
             ]),
             "{texts:?}"
         );
-        choose(&mut workspace, "holonomies", &|offer| {
+        choose(&mut workspace, "quindles", &|offer| {
             matches!(offer, Offer::Learn(_, Place::Project))
         });
         assert_eq!(
-            std::fs::read_to_string(book.join(".pinax/lexicon.txt"))
+            std::fs::read_to_string(book.join(".pinax/lexicon/learned.txt"))
                 .ok()
                 .as_deref(),
-            Some("holonomies\n")
+            Some("quindles\n")
         );
         choose(&mut workspace, "wrnog", &|offer| {
             matches!(offer, Offer::Ignore(_))
@@ -2828,9 +2843,10 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("a folder")).expect("it is made");
             std::fs::write(path, text).expect("it is written");
         };
+        write(".pinax/profiles/book.toml", "");
         write(
-            ".pinax/profiles/book.toml",
-            "[bibliography]\nreferences_file = \"library.toml\"\n",
+            "+document.toml",
+            "[document]\nreferences = \"library.toml\"\n",
         );
         write(
             "library.toml",
@@ -3123,6 +3139,9 @@ mod tests {
         let profile = root.path().join(".pinax/profiles/book.toml");
         assert!(workspace.take_in(&[profile]));
         assert!(is_profile(&root.path().join("+document.toml")));
+        assert!(is_profile(
+            &root.path().join(".pinax/profiles/journals/prl.toml")
+        ));
         assert!(!is_profile(&root.path().join("data.toml")));
     }
 
@@ -3406,9 +3425,10 @@ mod tests {
             "[[papers]]\nhandle = \"page-1993\"\n\n[[papers]]\nhandle = \"wald-1984\"\n",
         )
         .expect("written");
+        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
-            "[bibliography]\nreferences_file = \"works.toml\"\n",
+            root.path().join("+document.toml"),
+            "[document]\nreferences = \"works.toml\"\n",
         )
         .expect("written");
         std::fs::write(root.path().join("1. One.md"), "First [@wald-1984].\n").expect("written");

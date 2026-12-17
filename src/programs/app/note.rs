@@ -1485,8 +1485,8 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
-            "[bibliography]\nreferences_file = \"library.toml\"\n",
+            root.path().join("+document.toml"),
+            "[document]\nreferences = \"library.toml\"\n",
         )
         .expect("the profile is written");
         std::fs::write(
@@ -1737,8 +1737,8 @@ mod tests {
         )
         .expect("the bibliography");
         std::fs::write(
-            root.path().join(".pinax/profiles/book.toml"),
-            "[bibliography]\nreferences_file = \"works.toml\"\n",
+            root.path().join("+document.toml"),
+            "[document]\nreferences = \"works.toml\"\n",
         )
         .expect("the profile");
         std::fs::create_dir(root.path().join("+figures")).expect("the figures");
