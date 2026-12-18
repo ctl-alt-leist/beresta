@@ -10,6 +10,7 @@
 - [Editor](7.%20Editor.md): what the editor does.
 - [History and Sync](8.%20History%20and%20Sync.md): history and sync over any storage.
 - [Code Standards](9.%20Code%20Standards.md): conventions for code, tests, and commits.
+- [Development](10.%20Development.md): how a change reaches the Mac and the iPad.
 
 `+sample/` is the defining test project: chapter 9 of Real Gauge Geometry, written in the source format.
 `+figures/` holds these documents' figures.
