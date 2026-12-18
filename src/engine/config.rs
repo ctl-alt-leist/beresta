@@ -13,6 +13,31 @@ use crate::project::paths::{FONTS_DIRECTORY, LEXICON_DIRECTORY, PROFILES_DIRECTO
 /// setup.
 pub const CONFIG_VARIABLE: &str = "PINAX_CONFIG_DIR";
 
+/// The variable naming the state folder, for a test or a second setup.
+pub const STATE_VARIABLE: &str = "PINAX_STATE_DIR";
+
+/// The state folder, pinax's own record of this device, which the writer
+/// does not edit: as `PINAX_STATE_DIR` says, or else the system's place for
+/// an app's own files, `~/Library/Application Support/pinax` on a Mac and
+/// an iPad, `$XDG_STATE_HOME/pinax` or `~/.local/state/pinax` on Linux.
+#[must_use]
+pub fn state_folder() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // iPadOS's home is the app's own folder, laid out as a Mac home is.
+    let system = if cfg!(any(target_os = "macos", target_os = "ios")) {
+        home.map(|home| home.join("Library/Application Support/pinax"))
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|home| home.join(".local/state")))
+            .map(|state| state.join("pinax"))
+    };
+
+    std::env::var_os(STATE_VARIABLE)
+        .map(PathBuf::from)
+        .or(system)
+}
+
 /// The configuration folder: as `PINAX_CONFIG_DIR` says; or else
 /// `$XDG_CONFIG_HOME/pinax`; or else `~/.config/pinax`. On iPadOS, whose
 /// home is the app's own folder, it is the app's `Documents`, which the

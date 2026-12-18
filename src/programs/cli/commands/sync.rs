@@ -10,9 +10,8 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notify::{RecursiveMode, Watcher as _};
-use pinax::history::identity::project_id;
 use pinax::history::merge::{Conflict, ConflictKind};
-use pinax::history::vault::{self, AGENT_LABEL, Outcome, Synced};
+use pinax::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync};
 use pinax::history::{Device, History, HistoryError, SETTINGS_FILE, Settings};
 use pinax::project::find_root;
 use pinax::project::paths::Membership;
@@ -25,8 +24,8 @@ const QUIET: Duration = Duration::from_secs(1);
 /// syncs anyway, in case a change went unannounced.
 const FALLBACK: Duration = Duration::from_secs(600);
 
-/// Syncs the project holding `path`, or with none every project of the
-/// vaults this device syncs, and says what came of it.
+/// Syncs the project holding `path`, or with none every project this
+/// device syncs, and says what came of it.
 ///
 /// # Errors
 ///
@@ -35,13 +34,17 @@ pub fn once(path: Option<&Path>, output: &mut impl Write) -> Result<ExitCode, Hi
     let settings = Settings::load()?;
     let device = Device::this();
     let synced = match path {
-        Some(path) => vec![vault::sync_project(&settings, &device, &find_root(path)?)],
-        None => vault::sync_vaults(&settings, &device),
+        Some(path) => vec![projects::sync_project(
+            &settings,
+            &device,
+            &find_root(path)?,
+        )],
+        None => projects::sync_all(&settings, &device),
     };
     if synced.is_empty() {
         writeln!(
             output,
-            "no vault syncs yet: choose File ▸ Sync ▸ Sync This Vault in the app, or list it in {SETTINGS_FILE}"
+            "no project syncs yet: run pinax sync --start in one, or choose File ▸ Sync ▸ Sync This Project"
         )
         .map_err(write_error)?;
     }
@@ -60,9 +63,38 @@ pub fn once(path: Option<&Path>, output: &mut impl Write) -> Result<ExitCode, Hi
     Ok(status)
 }
 
-/// Syncs every project of the vaults this device syncs, then again as soon
-/// as anything in them, or in the sync folder, changes and falls quiet,
-/// until stopped. A change to the settings starts it over with them.
+/// Has this device sync every project at or under `path`, or stop.
+///
+/// # Errors
+///
+/// The settings or the record cannot be read or written, or the output
+/// written.
+pub fn start_or_stop(
+    path: &Path,
+    is_start: bool,
+    output: &mut impl Write,
+) -> Result<ExitCode, HistoryError> {
+    let settings = Settings::load()?;
+    let roots = if is_start {
+        projects::start(&settings, &Device::this(), path)?
+    } else {
+        projects::stop(&settings, path)?
+    };
+    let verb = if is_start { "syncs" } else { "no longer syncs" };
+    for root in &roots {
+        writeln!(output, "{} {verb}", root.display()).map_err(write_error)?;
+    }
+    if roots.is_empty() {
+        writeln!(output, "no project is at or under {}", path.display()).map_err(write_error)?;
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Syncs every project this device syncs, then again as soon as anything in
+/// them, in the projects folder, or in the sync folder changes and falls
+/// quiet, until stopped. A change to the settings, or to the record of
+/// projects, starts it over with them.
 ///
 /// # Errors
 ///
@@ -81,42 +113,63 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
                 }
             })
             .map_err(|error| watch_error(&error))?;
-        let config = pinax::config::folder().map(|folder| {
-            // Made if missing, so the settings are watched before they exist.
+        // Each is made if missing, so it is watched before anything is in it.
+        let made = |folder: PathBuf| {
             drop(fs::create_dir_all(&folder));
             fs::canonicalize(&folder).unwrap_or(folder)
-        });
-        let folder = settings.folder();
-        if let Some(folder) = &folder {
-            drop(fs::create_dir_all(folder));
-        }
-        for watched in settings.vaults.iter().chain(&folder) {
+        };
+        let config = pinax::config::folder().map(made);
+        let state = settings
+            .record
+            .as_ref()
+            .and_then(|record| record.parent())
+            .map(|state| made(state.to_path_buf()));
+        let located = projects::locate(&settings)?;
+        let outside: Vec<PathBuf> = located
+            .iter()
+            .filter_map(|(_, _, now)| now.clone())
+            .filter(|root| {
+                settings
+                    .projects
+                    .as_ref()
+                    .is_none_or(|folder| !root.starts_with(folder))
+            })
+            .collect();
+        for watched in settings
+            .folder
+            .iter()
+            .chain(&settings.projects)
+            .chain(&outside)
+        {
             watcher
                 .watch(watched, RecursiveMode::Recursive)
                 .map_err(|error| watch_error(&error))?;
         }
-        if let Some(config) = &config {
+        for watched in config.iter().chain(&state) {
             watcher
-                .watch(config, RecursiveMode::NonRecursive)
+                .watch(watched, RecursiveMode::NonRecursive)
                 .map_err(|error| watch_error(&error))?;
         }
         log(
             &format!("watching as {} ({})", device.name, device.id),
             output,
         )?;
-        for one in vault::sync_vaults(&settings, &device) {
+        for one in projects::sync_all(&settings, &device) {
             report(&one, &settings, true, output)?;
         }
-        let mut has_new_settings = false;
-        while !has_new_settings {
+        let mut is_new = false;
+        while !is_new {
             let changed = gather(&receiver);
-            has_new_settings = changed.iter().any(|path| {
-                path.file_name().is_some_and(|name| name == SETTINGS_FILE)
-                    && path.parent() == config.as_deref()
+            // New settings, or a project started, stopped, brought in, or
+            // found moved, mean other folders to watch.
+            is_new = changed.iter().any(|path| {
+                let named = |name: &str| path.file_name().is_some_and(|file| file == name);
+                (named(SETTINGS_FILE) && path.parent() == config.as_deref())
+                    || (named(PROJECTS_FILE) && path.parent() == state.as_deref())
             });
             let synced = if changed.is_empty() {
-                vault::sync_vaults(&settings, &device)
-            } else if has_new_settings {
+                projects::sync_all(&settings, &device)
+            } else if is_new {
                 Vec::new()
             } else {
                 sync_touched(&settings, &device, &changed)
@@ -139,54 +192,53 @@ fn gather(receiver: &mpsc::Receiver<Vec<PathBuf>>) -> Vec<PathBuf> {
     changed
 }
 
-/// Syncs the projects that `changed` touched: in a vault, a project one of
-/// whose shared files changed; in the sync folder, the project whose folder
-/// it is, or every project, when another device has left one this device has
-/// never had.
-fn sync_touched(settings: &Settings, device: &Device, changed: &[PathBuf]) -> Vec<Synced> {
-    let folder = settings.folder();
-    let local: Vec<(Option<String>, PathBuf)> = settings
-        .vaults
-        .iter()
-        .flat_map(|vault| vault::projects(vault))
-        .map(|root| (project_id(&root), root))
-        .collect();
+/// Syncs the projects that `changed` touched: a synced project one of whose
+/// shared files changed, or whose folder in the sync folder another device
+/// wrote to; or every project, when another device has left one this device
+/// has never had, or a synced project is not where it was, since a change
+/// elsewhere in the projects folder may be it, moved.
+fn sync_touched(settings: &Settings, device: &Device, changed: &[PathBuf]) -> Vec<Sync> {
+    let located = projects::locate(settings).unwrap_or_default();
+    let is_lost = located.iter().any(|(_, _, now)| now.is_none());
     let mut roots = BTreeSet::new();
     let mut is_new = false;
     for path in changed {
-        let shared_id = folder
+        let shared_id = settings
+            .folder
             .as_ref()
             .and_then(|folder| path.strip_prefix(folder).ok())
             .and_then(|within| within.components().next())
             .map(|first| first.as_os_str().to_string_lossy().into_owned());
+        let synced_root = located
+            .iter()
+            .filter_map(|(_, _, now)| now.as_ref())
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count());
         if let Some(id) = shared_id {
-            match local
+            match located
                 .iter()
-                .find(|(known, _)| known.as_deref() == Some(id.as_str()))
+                .find(|(known, _, now)| *known == id && now.is_some())
             {
-                Some((_, root)) => {
+                Some((_, root, _)) => {
                     roots.insert(root.clone());
                 }
                 None => is_new = true,
             }
-        } else if let Some(root) = local
-            .iter()
-            .map(|(_, root)| root)
-            .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
-        {
+        } else if let Some(root) = synced_root {
             let relative = path.strip_prefix(root).unwrap_or(path);
             if Membership::of(relative).is_shared() {
                 roots.insert(root.clone());
             }
+        } else {
+            is_new = is_new || is_lost;
         }
     }
     let synced = if is_new {
-        vault::sync_vaults(settings, device)
+        projects::sync_all(settings, device)
     } else {
         roots
             .iter()
-            .map(|root| vault::sync_project(settings, device, root))
+            .map(|root| projects::sync_project(settings, device, root))
             .collect()
     };
 
@@ -196,15 +248,14 @@ fn sync_touched(settings: &Settings, device: &Device, changed: &[PathBuf]) -> Ve
 /// The settings with their folders as the system names them, so the paths
 /// a change is reported at are found within them.
 fn canonical(settings: &Settings) -> Settings {
-    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let folder = settings.folder().map(|folder| {
+    let real = |folder: PathBuf| {
         drop(fs::create_dir_all(&folder));
-        real(&folder)
-    });
+        fs::canonicalize(&folder).unwrap_or(folder)
+    };
 
     Settings {
-        folder,
-        vaults: settings.vaults.iter().map(|vault| real(vault)).collect(),
+        folder: settings.folder().map(real),
+        projects: settings.projects_folder().map(real),
         ..settings.clone()
     }
 }
@@ -212,13 +263,12 @@ fn canonical(settings: &Settings) -> Settings {
 /// Writes what came of one project's sync: in the background, only what
 /// did something, each line timed.
 fn report(
-    one: &Synced,
+    one: &Sync,
     settings: &Settings,
     is_quiet: bool,
     output: &mut impl Write,
 ) -> Result<(), HistoryError> {
-    let name = vault::place_of(settings, &one.root)
-        .map(|(_, place)| place)
+    let name = projects::place_of(settings, &one.root)
         .filter(|place| !place.is_empty())
         .unwrap_or_else(|| one.root.display().to_string());
     let (line, left): (Option<String>, &[Conflict]) = match &one.outcome {
@@ -237,6 +287,13 @@ fn report(
             ((did || !is_quiet).then_some(line), left)
         }
         Outcome::Busy => ((!is_quiet).then(|| format!("{name}: syncing already")), &[]),
+        Outcome::Missing => (
+            Some(format!(
+                "{name}: not at {} nor in the projects folder; open it in pinax to say where it went",
+                one.root.display()
+            )),
+            &[],
+        ),
         Outcome::Failed(why) => (Some(format!("{name}: cannot sync: {why}")), &[]),
     };
     if let Some(line) = line {

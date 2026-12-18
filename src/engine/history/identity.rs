@@ -116,8 +116,7 @@ impl Device {
 }
 
 /// The machine's own identifier: the Mac's hardware UUID, Linux's machine
-/// id, or failing those an id made once and kept in the configuration
-/// folder.
+/// id, or failing those an id made once and kept in the state folder.
 fn machine() -> String {
     let found = if cfg!(target_os = "macos") {
         command("ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"]).and_then(|listing| {
@@ -139,13 +138,13 @@ fn machine() -> String {
 }
 
 /// An identifier made once for a machine that offers none, kept in the
-/// configuration folder.
+/// state folder, which is the machine's own.
 fn kept_machine_id() -> String {
     #[derive(Serialize, Deserialize)]
     struct Kept {
         machine: String,
     }
-    let path = crate::config::folder().map(|folder| folder.join("machine.toml"));
+    let path = crate::config::state_folder().map(|folder| folder.join("machine.toml"));
     let kept = path
         .as_ref()
         .and_then(|path| fs::read_to_string(path).ok())

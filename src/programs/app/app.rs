@@ -310,18 +310,20 @@ impl App {
         self.next_sync = Some(Instant::now() + sync::INTERVAL);
     }
 
-    /// Has the open vault sync, or stop: the vault's projects sync
-    /// through the device's sync folder, iCloud Drive's unless set.
+    /// Has the open vault's projects sync, or stop: they sync through the
+    /// device's sync folder, iCloud Drive's unless set, wherever they are
+    /// later moved.
     fn toggle_vault_sync(&mut self) {
         if let Mode::Workspace(workspace) = &mut self.mode {
             let vault = workspace.vault.root.clone();
             let is_synced = !workspace.syncs.is_vault_synced;
             workspace.message = Some(match sync::set_vault_synced(&vault, is_synced) {
-                Ok(()) if is_synced => {
+                Ok(0) => format!("{} holds no project to sync", name_of(&vault)),
+                Ok(_) if is_synced => {
                     self.next_sync = None;
                     format!("{} syncs", name_of(&vault))
                 }
-                Ok(()) => format!("{} no longer syncs", name_of(&vault)),
+                Ok(_) => format!("{} no longer syncs", name_of(&vault)),
                 Err(error) => format!("Cannot sync: {error}"),
             });
             workspace.syncs = sync::Syncs::of(&vault);

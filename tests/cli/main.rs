@@ -185,46 +185,55 @@ fn build_writes_the_pdf_beside_the_directory_built() {
     assert!(!project.join("1. Start.pdf.partial").exists());
 }
 
-/// Runs `pinax` in `directory` as the device `name`, with the configuration
-/// folder `config`.
+/// Runs `pinax` in `directory` as the device `name`, whose configuration
+/// and state folders are in `device`.
 fn pinax_as(
     directory: &std::path::Path,
     name: &str,
-    config: &std::path::Path,
+    device: &std::path::Path,
     arguments: &[&str],
 ) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pinax"))
         .args(arguments)
         .current_dir(directory)
         .env("PINAX_DEVICE", name)
-        .env("PINAX_CONFIG_DIR", config)
+        .env("PINAX_CONFIG_DIR", device.join("config"))
+        .env("PINAX_STATE_DIR", device.join("state"))
         .output()
         .expect("the pinax command runs")
+}
+
+/// A device `name` in `place`, syncing through `cloud`, its projects in its
+/// `Pinax` folder: its folder, and its projects folder.
+fn device(place: &std::path::Path, name: &str, cloud: &std::path::Path) -> (PathBuf, PathBuf) {
+    let folder = place.join(name);
+    let projects = folder.join("Pinax");
+    std::fs::create_dir_all(&projects).expect("a projects folder");
+    std::fs::create_dir_all(folder.join("config")).expect("a configuration folder");
+    std::fs::write(
+        folder.join("config/sync.toml"),
+        format!(
+            "folder = \"{}\"\nprojects = \"{}\"\n",
+            cloud.display(),
+            projects.display()
+        ),
+    )
+    .expect("the settings are written");
+
+    (folder, projects)
 }
 
 #[test]
 fn history_names_restores_and_syncs_a_project() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let cloud = place.path().join("cloud");
-    let mut devices = Vec::new();
-    for name in ["desk", "pad"] {
-        let vault = place.path().join(name).join("Notebook");
-        let config = place.path().join(name).join("config");
-        std::fs::create_dir_all(&vault).expect("a vault");
-        std::fs::create_dir_all(&config).expect("a configuration folder");
-        std::fs::write(
-            config.join("sync.toml"),
-            format!("folder = {cloud:?}\nvaults = [{vault:?}]\n"),
-        )
-        .expect("the settings are written");
-        devices.push((name, vault, config));
-    }
-    let (desk, pad) = (&devices[0], &devices[1]);
-    let book = desk.1.join("Physics/Book");
+    let (desk, desk_projects) = device(place.path(), "desk", &cloud);
+    let (pad, pad_projects) = device(place.path(), "pad", &cloud);
+    let book = desk_projects.join("Physics/Book");
     std::fs::create_dir_all(book.join(".pinax/profiles")).expect("a project");
     let note = book.join("1. Fibers.md");
     std::fs::write(&note, "Draft.\n").expect("written");
-    let on_desk = |arguments: &[&str]| pinax_as(&book, desk.0, &desk.2, arguments);
+    let on_desk = |arguments: &[&str]| pinax_as(&book, "desk", &desk, arguments);
 
     let named = on_desk(&["history", "--name", "first draft"]);
     assert!(stdout(&named).starts_with("named "), "{}", stdout(&named));
@@ -243,6 +252,18 @@ fn history_names_restores_and_syncs_a_project() {
     assert_eq!(listed.lines().count(), 3, "{listed}");
     assert!(listed.contains("\"first draft\""), "{listed}");
 
+    let unsynced = on_desk(&["sync"]);
+    assert!(
+        stdout(&unsynced).starts_with("no project syncs yet"),
+        "{}",
+        stdout(&unsynced)
+    );
+    let started = on_desk(&["sync", "--start"]);
+    assert!(
+        stdout(&started).ends_with("Book syncs\n"),
+        "{}",
+        stdout(&started)
+    );
     let sent = on_desk(&["sync"]);
     assert!(sent.status.success(), "{}", stdout(&sent));
     assert!(
@@ -250,21 +271,15 @@ fn history_names_restores_and_syncs_a_project() {
         "{}",
         stdout(&sent)
     );
-    let received = pinax_as(&pad.1, pad.0, &pad.2, &["sync"]);
+    let received = pinax_as(&pad_projects, "pad", &pad, &["sync"]);
     assert!(
         stdout(&received).contains("wrote 1 files"),
         "{}",
         stdout(&received)
     );
     assert_eq!(
-        std::fs::read_to_string(pad.1.join("Physics/Book/1. Fibers.md")).expect("read"),
+        std::fs::read_to_string(pad_projects.join("Physics/Book/1. Fibers.md")).expect("read"),
         "Draft.\n"
-    );
-    let unsynced = pinax_as(&pad.1, pad.0, &place.path().join("none"), &["sync"]);
-    assert!(
-        stdout(&unsynced).starts_with("no vault syncs yet"),
-        "{}",
-        stdout(&unsynced)
     );
 }
 
@@ -272,43 +287,37 @@ fn history_names_restores_and_syncs_a_project() {
 fn a_change_saved_on_one_device_reaches_the_other_while_both_watch() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let cloud = place.path().join("cloud");
-    let mut watchers = Vec::new();
-    let mut vaults = Vec::new();
-    for name in ["desk", "pad"] {
-        let vault = place.path().join(name).join("Notebook");
-        let config = place.path().join(name).join("config");
-        std::fs::create_dir_all(&vault).expect("a vault");
-        std::fs::create_dir_all(&config).expect("a configuration folder");
-        std::fs::write(
-            config.join("sync.toml"),
-            format!("folder = {cloud:?}\nvaults = [{vault:?}]\n"),
-        )
-        .expect("the settings are written");
-        if name == "desk" {
-            std::fs::create_dir_all(vault.join("Book/.pinax")).expect("a project");
-            std::fs::write(vault.join("Book/1. One.md"), "First.\n").expect("written");
-        }
-        watchers.push(
+    let (desk, desk_projects) = device(place.path(), "desk", &cloud);
+    let (pad, pad_projects) = device(place.path(), "pad", &cloud);
+    let book = desk_projects.join("Book");
+    std::fs::create_dir_all(book.join(".pinax")).expect("a project");
+    std::fs::write(book.join("1. One.md"), "First.\n").expect("written");
+    let started = pinax_as(&book, "desk", &desk, &["sync", "--start"]);
+    assert!(started.status.success(), "{}", stdout(&started));
+    let watchers: Vec<_> = [("desk", &desk), ("pad", &pad)]
+        .into_iter()
+        .map(|(name, folder)| {
             Command::new(env!("CARGO_BIN_EXE_pinax"))
                 .args(["sync", "--watch"])
                 .env("PINAX_DEVICE", name)
-                .env("PINAX_CONFIG_DIR", &config)
+                .env("PINAX_CONFIG_DIR", folder.join("config"))
+                .env("PINAX_STATE_DIR", folder.join("state"))
                 .stdout(std::process::Stdio::null())
                 .spawn()
-                .expect("the watcher starts"),
-        );
-        vaults.push(vault);
-    }
-    let arrived = |path: &str, text: &str| {
+                .expect("the watcher starts")
+        })
+        .collect();
+    let arrived = |text: &str| {
         (0..100).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            std::fs::read_to_string(vaults[1].join(path)).is_ok_and(|read| read == text)
+            std::fs::read_to_string(pad_projects.join("Book/1. One.md"))
+                .is_ok_and(|read| read == text)
         })
     };
-    let first = arrived("Book/1. One.md", "First.\n");
+    let first = arrived("First.\n");
 
-    std::fs::write(vaults[0].join("Book/1. One.md"), "Second.\n").expect("written");
-    let second = arrived("Book/1. One.md", "Second.\n");
+    std::fs::write(book.join("1. One.md"), "Second.\n").expect("written");
+    let second = arrived("Second.\n");
     for mut watcher in watchers {
         drop(watcher.kill());
         drop(watcher.wait());

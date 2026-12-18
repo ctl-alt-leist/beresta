@@ -9,8 +9,9 @@ export PYO3_PYTHON := $(CURDIR)/.venv/bin/python
 build:
 	cargo build --release
 
-# The tests never read the writer's own configuration folder.
+# The tests never read the writer's own configuration or state folders.
 test: export PINAX_CONFIG_DIR = $(CURDIR)/target/no-config
+test: export PINAX_STATE_DIR = $(CURDIR)/target/no-state
 test:
 	cargo test
 	uv run pytest

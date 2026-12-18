@@ -1,19 +1,19 @@
-//! Sync from the app: the projects of every vault this device syncs are
-//! synced in the background, on a schedule and when asked, and what came of
+//! Sync from the app: every project this device syncs is synced in the
+//! background, on a schedule and when asked, and what came of
 //! it is kept for a quiet word in the status bar. Nothing here interrupts the
 //! writer: a conflict is recorded and counted, never announced.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pinax::history::vault::{self, AGENT_LABEL, Synced};
+use pinax::history::projects::{self, AGENT_LABEL, Sync};
 use pinax::history::{Device, Settings};
 
 /// How long apart the app syncs, while it is open: the background sync,
 /// when it runs, syncs as soon as anything changes.
 pub const INTERVAL: Duration = Duration::from_secs(60);
 
-/// What syncing the vaults came to, as the open vault sees it.
+/// What syncing came to, as the open vault sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     /// How many projects synced.
@@ -23,18 +23,18 @@ pub struct Outcome {
     /// The conflicts left to settle in the open vault, as paths from its
     /// root.
     pub conflicts: Vec<PathBuf>,
-    /// The projects that could not sync, with why.
+    /// The projects that could not sync, or were not found, with why.
     pub failures: Vec<(PathBuf, String)>,
 }
 
 impl Outcome {
     /// What the syncs of `synced` came to, for the vault at `vault`.
     #[must_use]
-    pub fn of(vault: &Path, synced: &[Synced]) -> Self {
+    pub fn of(vault: &Path, synced: &[Sync]) -> Self {
         let mut outcome = Self::default();
-        for Synced { root, outcome: one } in synced {
+        for Sync { root, outcome: one } in synced {
             match one {
-                vault::Outcome::Synced(report, left) => {
+                projects::Outcome::Synced(report, left) => {
                     outcome.synced += 1;
                     let within = |path: &str| {
                         root.join(path)
@@ -49,8 +49,13 @@ impl Outcome {
                         .conflicts
                         .extend(left.iter().filter_map(|conflict| within(&conflict.path)));
                 }
-                vault::Outcome::Busy => {}
-                vault::Outcome::Failed(why) => outcome.failures.push((root.clone(), why.clone())),
+                projects::Outcome::Busy => {}
+                projects::Outcome::Missing => outcome
+                    .failures
+                    .push((root.clone(), "moved; open it to say where".to_owned())),
+                projects::Outcome::Failed(why) => {
+                    outcome.failures.push((root.clone(), why.clone()));
+                }
             }
         }
 
@@ -80,12 +85,12 @@ impl Outcome {
     }
 }
 
-/// Syncs every vault this device syncs, as this device, and says what came
-/// of it for the vault at `vault`.
+/// Syncs every project this device syncs, as this device, and says what
+/// came of it for the vault at `vault`.
 #[must_use]
 pub fn run(vault: &Path) -> Outcome {
     let outcome = match Settings::load() {
-        Ok(settings) => Outcome::of(vault, &vault::sync_vaults(&settings, &Device::this())),
+        Ok(settings) => Outcome::of(vault, &projects::sync_all(&settings, &Device::this())),
         Err(error) => Outcome {
             failures: vec![(vault.to_path_buf(), error.to_string())],
             ..Outcome::default()
@@ -98,38 +103,42 @@ pub fn run(vault: &Path) -> Outcome {
 /// How a vault and this device sync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Syncs {
-    /// Whether the vault's projects sync.
+    /// Whether every project in the vault syncs.
     pub is_vault_synced: bool,
     /// Whether this device syncs in the background.
     pub is_in_background: bool,
 }
 
 impl Syncs {
-    /// How the vault at `vault` and this device sync, as the settings and
-    /// the login agents say.
+    /// How the vault at `vault` and this device sync, as the record of
+    /// synced projects and the login agents say.
     #[must_use]
     pub fn of(vault: &Path) -> Self {
         Self {
             is_vault_synced: Settings::load()
-                .is_ok_and(|settings| settings.vaults.iter().any(|kept| kept == vault)),
+                .is_ok_and(|settings| projects::is_synced(&settings, vault)),
             is_in_background: agent_file().is_some_and(|file| file.is_file()),
         }
     }
 }
 
-/// Has the vault at `vault` sync, or stop syncing.
+/// Has every project in the vault at `vault` sync, or stop syncing;
+/// returns how many.
 ///
 /// # Errors
 ///
-/// The settings cannot be read or saved.
-pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<(), String> {
-    let mut settings = Settings::load().map_err(|error| error.to_string())?;
-    settings.vaults.retain(|kept| kept != vault);
-    if is_synced {
-        settings.vaults.push(vault.to_path_buf());
-    }
+/// The settings or the record of synced projects cannot be read or saved.
+pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> {
+    let settings = Settings::load().map_err(|error| error.to_string())?;
+    let roots = if is_synced {
+        projects::start(&settings, &Device::this(), vault)
+    } else {
+        projects::stop(&settings, vault)
+    };
 
-    settings.save().map_err(|error| error.to_string())
+    roots
+        .map(|roots| roots.len())
+        .map_err(|error| error.to_string())
 }
 
 /// Has this device sync in the background, or stop, through the `pinax`
@@ -174,7 +183,7 @@ mod tests {
 
     #[test]
     fn what_a_sync_came_to_is_told_for_the_open_vault_quietly() {
-        let vault = Path::new("/Notebook");
+        let vault = Path::new("/Writing");
         let report = SyncReport {
             written: vec!["1. One.md".to_owned()],
             ..SyncReport::default()
@@ -186,13 +195,13 @@ mod tests {
             base: None,
         }];
         let synced = [
-            Synced {
+            Sync {
                 root: vault.join("Book"),
-                outcome: vault::Outcome::Synced(report, left),
+                outcome: projects::Outcome::Synced(report, left),
             },
-            Synced {
+            Sync {
                 root: PathBuf::from("/Elsewhere/Other"),
-                outcome: vault::Outcome::Synced(
+                outcome: projects::Outcome::Synced(
                     SyncReport {
                         written: vec!["x.md".to_owned()],
                         ..SyncReport::default()
@@ -200,9 +209,9 @@ mod tests {
                     Vec::new(),
                 ),
             },
-            Synced {
+            Sync {
                 root: vault.join("Busy"),
-                outcome: vault::Outcome::Busy,
+                outcome: projects::Outcome::Busy,
             },
         ];
         let outcome = Outcome::of(vault, &synced);
@@ -216,9 +225,9 @@ mod tests {
         assert_eq!(Outcome::default().word(), None);
         let failed = Outcome::of(
             vault,
-            &[Synced {
+            &[Sync {
                 root: vault.join("Book"),
-                outcome: vault::Outcome::Failed("no".to_owned()),
+                outcome: projects::Outcome::Failed("no".to_owned()),
             }],
         );
         assert_eq!(failed.word().as_deref(), Some("sync: waiting"));

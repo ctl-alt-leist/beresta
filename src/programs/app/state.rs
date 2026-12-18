@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// The environment variable that moves the state elsewhere, for tests and
 /// for running a second copy beside the installed one.
-pub const STATE_VARIABLE: &str = "PINAX_STATE_DIR";
+pub const STATE_VARIABLE: &str = pinax::config::STATE_VARIABLE;
 
 /// What is remembered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,24 +70,10 @@ pub fn old_lexicon(folder: &Path) -> PathBuf {
     folder.join("lexicon.txt")
 }
 
-/// Where the state is kept: as the environment says, or else the system's
-/// place for an app's own files.
+/// Where the state is kept: the engine's state folder.
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    // iPadOS's home is the app's own folder, laid out as a Mac home is.
-    let system = if cfg!(any(target_os = "macos", target_os = "ios")) {
-        home.map(|home| home.join("Library/Application Support/pinax"))
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.map(|home| home.join(".local/state")))
-            .map(|state| state.join("pinax"))
-    };
-
-    std::env::var_os(STATE_VARIABLE)
-        .map(PathBuf::from)
-        .or(system)
+    pinax::config::state_folder()
 }
 
 #[cfg(test)]

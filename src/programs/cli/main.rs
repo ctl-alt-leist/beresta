@@ -86,11 +86,18 @@ enum Command {
         project: PathBuf,
     },
     /// Record each project, take in other devices' changes, and leave this
-    /// device's for them: every project of the vaults this device syncs, or
-    /// the one holding the path given.
+    /// device's for them: every project this device syncs, or the one
+    /// holding the path given.
     Sync {
-        /// A file or directory inside the one project to sync.
+        /// A file or directory inside the one project to sync, or at or
+        /// under the projects to start or stop syncing.
         path: Option<PathBuf>,
+        /// Start syncing the project here, or every project under here.
+        #[arg(long, conflicts_with_all = ["stop", "watch", "status", "resolve", "background"])]
+        start: bool,
+        /// Stop syncing the project here, or every project under here.
+        #[arg(long, conflicts_with_all = ["watch", "status", "resolve", "background"])]
+        stop: bool,
         /// Keep syncing, as soon as anything changes, until stopped.
         #[arg(long, conflicts_with_all = ["path", "status", "resolve", "background"])]
         watch: bool,
@@ -191,17 +198,19 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         }
         Command::Sync {
             path,
+            start,
+            stop,
             watch,
             status,
             resolve,
             background,
         } => {
             let here = PathBuf::from(".");
+            let at = path.as_ref().unwrap_or(&here);
             Ok(match (watch, status, resolve, background) {
+                _ if *start || *stop => commands::sync::start_or_stop(at, *start, &mut output)?,
                 (true, ..) => commands::sync::watch(&mut output)?,
-                (_, true, ..) => {
-                    commands::sync::status(path.as_ref().unwrap_or(&here), &mut output)?
-                }
+                (_, true, ..) => commands::sync::status(at, &mut output)?,
                 (_, _, Some(file), _) => commands::sync::resolve(file, &mut output)?,
                 (.., Some(switch)) => {
                     commands::sync::background(*switch == Switch::On, &mut output)?

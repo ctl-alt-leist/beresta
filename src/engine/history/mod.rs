@@ -6,10 +6,10 @@
 
 pub mod identity;
 pub mod merge;
+pub mod projects;
 pub mod scan;
 pub mod storage;
 pub mod store;
-pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -70,7 +70,8 @@ impl HistoryError {
 pub const SETTINGS_FILE: &str = "sync.toml";
 
 /// How this device records and syncs, as `sync.toml` in the configuration
-/// folder says.
+/// folder says. Which projects sync is not a setting but pinax's own record,
+/// [`projects::Synced`], since a project may be moved anywhere.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -78,19 +79,25 @@ pub struct Settings {
     /// its id; unset, iCloud Drive's `pinax` folder, when iCloud Drive is
     /// here.
     pub folder: Option<PathBuf>,
-    /// The vaults whose projects sync.
-    pub vaults: Vec<PathBuf>,
+    /// The folder a project arrives in from another device, at its place
+    /// there; unset, `~/Pinax`.
+    pub projects: Option<PathBuf>,
     /// How many minutes without a change close a revision; until then
     /// further changes join it.
     pub session_minutes: u64,
+    /// The record of the projects this device syncs, `projects.toml` in the
+    /// state folder: not a setting, but where pinax keeps its own record.
+    #[serde(skip)]
+    pub record: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             folder: None,
-            vaults: Vec::new(),
+            projects: None,
             session_minutes: 10,
+            record: None,
         }
     }
 }
@@ -109,11 +116,9 @@ impl Settings {
 
         Ok(Self {
             folder: settings.folder.map(|folder| from_home(&folder)),
-            vaults: settings
-                .vaults
-                .iter()
-                .map(|vault| from_home(vault))
-                .collect(),
+            projects: settings.projects.map(|projects| from_home(&projects)),
+            record: crate::config::state_folder()
+                .map(|folder| folder.join(projects::PROJECTS_FILE)),
             ..settings
         })
     }
@@ -130,7 +135,7 @@ impl Settings {
             .ok_or_else(|| HistoryError::Settings("no configuration folder".to_owned()))?;
         let written = Self {
             folder: self.folder.as_deref().map(to_home),
-            vaults: self.vaults.iter().map(|vault| to_home(vault)).collect(),
+            projects: self.projects.as_deref().map(to_home),
             ..self.clone()
         };
 
@@ -141,6 +146,14 @@ impl Settings {
     #[must_use]
     pub fn folder(&self) -> Option<PathBuf> {
         self.folder.clone().or_else(icloud_folder)
+    }
+
+    /// The folder projects arrive in: the one set, or `~/Pinax`.
+    #[must_use]
+    pub fn projects_folder(&self) -> Option<PathBuf> {
+        self.projects
+            .clone()
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Pinax")))
     }
 
     /// The folder the project with id `project` syncs through.
@@ -163,7 +176,8 @@ pub fn icloud_folder() -> Option<PathBuf> {
 }
 
 /// `path` with a leading `~` read as the home folder.
-fn from_home(path: &Path) -> PathBuf {
+#[must_use]
+pub fn from_home(path: &Path) -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match (path.strip_prefix("~"), home) {
         (Ok(rest), Some(home)) => home.join(rest),
@@ -172,7 +186,8 @@ fn from_home(path: &Path) -> PathBuf {
 }
 
 /// `path` written from `~` when it is within the home folder.
-fn to_home(path: &Path) -> PathBuf {
+#[must_use]
+pub fn to_home(path: &Path) -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match home.as_deref().map(|home| path.strip_prefix(home)) {
         Some(Ok(rest)) => Path::new("~").join(rest),
@@ -251,15 +266,16 @@ impl History {
     ///
     /// No project holds `start`, or the store cannot be opened.
     pub fn open(start: &Path) -> Result<Self, HistoryError> {
-        Self::open_as(start, Device::this())
+        Self::open_as(start, Device::this(), Settings::load()?)
     }
 
-    /// The history of the project holding `start`, kept by `device`.
+    /// The history of the project holding `start`, kept by `device` with
+    /// `settings`.
     ///
     /// # Errors
     ///
     /// No project holds `start`, or the store cannot be opened.
-    pub fn open_as(start: &Path, device: Device) -> Result<Self, HistoryError> {
+    pub fn open_as(start: &Path, device: Device, settings: Settings) -> Result<Self, HistoryError> {
         let root = find_root(start)?;
         let store = Store::open(&root)?;
         let index = Index::load(&store)?;
@@ -269,7 +285,7 @@ impl History {
             device,
             project: String::new(),
             index,
-            settings: Settings::load()?,
+            settings,
         };
         history.settle_home()?;
 
@@ -304,6 +320,10 @@ impl History {
                 self.move_head(&mut log, head)?;
             }
         }
+        // A project moved while pinax was closed is followed from here. The
+        // record of synced projects is not this history's to keep, so one
+        // that cannot be written is told at the next sync instead.
+        let _ = projects::follow(&self.settings, &project, &here);
         write_toml(
             &directory.join(HOME_FILE),
             &Home {
