@@ -78,7 +78,7 @@ pub fn start_or_stop(
     let roots = if is_start {
         projects::start(&settings, &Device::this(), path)?
     } else {
-        projects::stop(&settings, path)?
+        projects::stop(&settings, &Device::this(), path)?
     };
     let verb = if is_start { "syncs" } else { "no longer syncs" };
     for root in &roots {
@@ -287,6 +287,12 @@ fn report(
             ((did || !is_quiet).then_some(line), left)
         }
         Outcome::Busy => ((!is_quiet).then(|| format!("{name}: syncing already")), &[]),
+        Outcome::Off => (
+            Some(format!(
+                "{name}: does not sync; pinax sync --start in it to begin"
+            )),
+            &[],
+        ),
         Outcome::Missing => (
             Some(format!(
                 "{name}: not at {} nor in the projects folder; open it in pinax to say where it went",

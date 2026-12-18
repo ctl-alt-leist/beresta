@@ -1,5 +1,7 @@
-//! The projects this device syncs, wherever they are. pinax keeps its own
-//! record of them, `projects.toml` in the state folder, each by its id and
+//! The projects this device syncs, wherever they are. Whether a project
+//! syncs is its own choice, `sync = true` in its `.pinax/project.toml`, made
+//! by the writer and carried with it to every device. pinax keeps its own
+//! record of where those projects are on this device, `projects.toml` in the state folder, each by its id and
 //! the folder it was last seen in. A project may be moved anywhere: opening
 //! it in pinax tells the record where it went, and a sync that finds it gone
 //! looks for it in the projects folder. A project another device has left
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::history::identity::{project_id, set_project_id};
+use crate::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
 use crate::history::merge::Conflict;
 use crate::history::storage::{FolderStorage, Storage};
 use crate::history::store::{Log, Revision, write_atomically};
@@ -101,17 +103,18 @@ impl Synced {
     }
 }
 
-/// Tells the record that the project `id` is now at `root`, if this device
-/// syncs it and had it elsewhere: what pinax does whenever it opens a
-/// project, so a project moved while pinax was closed is followed.
+/// Tells the record that the project `id` is at `root`, if the project
+/// syncs and the record had it elsewhere, or not at all: what pinax does
+/// whenever it opens a project, so a project moved while pinax was closed,
+/// or brought to this device some other way, is followed.
 ///
 /// # Errors
 ///
 /// The record cannot be read or written.
 pub fn follow(settings: &Settings, id: &str, root: &Path) -> Result<(), HistoryError> {
     let mut synced = Synced::load(settings)?;
-    let moved = synced.projects.get(id).is_some_and(|folder| folder != root);
-    if moved {
+    let is_new = project_syncs(root) && synced.projects.get(id).is_none_or(|folder| folder != root);
+    if is_new {
         synced.projects.insert(id.to_owned(), root.to_path_buf());
         synced.save(settings)?;
     }
@@ -119,12 +122,12 @@ pub fn follow(settings: &Settings, id: &str, root: &Path) -> Result<(), HistoryE
     Ok(())
 }
 
-/// Has this device sync every project at or under `path`, as `device`;
-/// returns their roots.
+/// Has every project at or under `path` sync, on every device that has it,
+/// as `device`; returns their roots.
 ///
 /// # Errors
 ///
-/// A project's history cannot be opened, or the record written.
+/// A project's history cannot be opened, or its file or the record written.
 pub fn start(
     settings: &Settings,
     device: &Device,
@@ -134,6 +137,7 @@ pub fn start(
     let roots = under(path);
     for root in &roots {
         let history = History::open_as(root, device.clone(), settings.clone())?;
+        set_project_syncs(root, true)?;
         synced
             .projects
             .insert(history.project().to_owned(), history.root().to_path_buf());
@@ -143,30 +147,43 @@ pub fn start(
     Ok(roots)
 }
 
-/// Has this device stop syncing every project at or under `path`; returns
-/// their roots. Their histories, and their folders in the sync folder, are
-/// left as they are.
+/// Has every project at or under `path` stop syncing, as `device`; returns
+/// their roots. The choice is synced once more, so every other device stops
+/// too; each project's history, and its folder in the sync folder, are left
+/// as they are.
 ///
 /// # Errors
 ///
-/// The record cannot be read or written.
-pub fn stop(settings: &Settings, path: &Path) -> Result<Vec<PathBuf>, HistoryError> {
-    let mut synced = Synced::load(settings)?;
+/// A project's file, or the record, cannot be read or written.
+pub fn stop(
+    settings: &Settings,
+    device: &Device,
+    path: &Path,
+) -> Result<Vec<PathBuf>, HistoryError> {
     let roots = under(path);
+    for root in &roots {
+        let was_synced = project_syncs(root);
+        set_project_syncs(root, false)?;
+        if was_synced {
+            // The last word to the others; one that fails is told by the
+            // project's own file at whatever sync reaches it next.
+            drop(locked(root, || synced(settings, device, root)));
+        }
+    }
+    let mut synced = Synced::load(settings)?;
     synced.projects.retain(|_, folder| !roots.contains(folder));
     synced.save(settings)?;
 
     Ok(roots)
 }
 
-/// Whether this device syncs every project at or under `path`, there being
-/// at least one.
+/// Whether every project at or under `path` syncs, there being at least
+/// one.
 #[must_use]
-pub fn is_synced(settings: &Settings, path: &Path) -> bool {
-    let synced = Synced::load(settings).unwrap_or_default();
+pub fn is_synced(path: &Path) -> bool {
     let roots = under(path);
 
-    !roots.is_empty() && roots.iter().all(|root| synced.id_of(root).is_some())
+    !roots.is_empty() && roots.iter().all(|root| project_syncs(root))
 }
 
 /// The projects at or under `path`: the one holding it, when it is inside a
@@ -185,6 +202,9 @@ pub enum Outcome {
     Synced(SyncReport, Vec<Conflict>),
     /// Another sync of it was under way, so it was left to that one.
     Busy,
+    /// The project does not sync: the writer has not chosen it, or has
+    /// stopped it.
+    Off,
     /// It is not where it was last seen, nor anywhere in the projects
     /// folder; opening it in pinax tells the record where it went.
     Missing,
@@ -296,6 +316,17 @@ pub fn locate(
         };
         located.push((id.clone(), folder.clone(), now));
     }
+    // A project stopped, here or on another device, is let go.
+    let stopped: Vec<String> = located
+        .iter()
+        .filter(|(_, _, now)| now.as_ref().is_some_and(|root| !project_syncs(root)))
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    if !stopped.is_empty() {
+        synced.projects.retain(|id, _| !stopped.contains(id));
+        located.retain(|(id, _, _)| !stopped.contains(id));
+        is_changed = true;
+    }
     if is_changed {
         synced.save(settings)?;
     }
@@ -331,32 +362,43 @@ pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
 }
 
 /// Syncs the project at `root`, as `device`, through its folder within the
-/// sync folder, unless another sync of it is under way.
+/// sync folder, if it syncs and no other sync of it is under way.
 #[must_use]
 pub fn sync_project(settings: &Settings, device: &Device, root: &Path) -> Sync {
-    let lock_path = root.join(PROJECT_DIRECTORY).join(LOCK_FILE);
-    let locked = fs::create_dir_all(root.join(PROJECT_DIRECTORY).join("history"))
-        .and_then(|()| File::create(&lock_path))
-        .map_err(|error| HistoryError::io(&lock_path, error))
-        .and_then(|file| match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(HistoryError::io(&lock_path, error)),
-        });
-    let outcome = match locked {
-        // The lock is let go when the file closes, at the end of the sync.
-        Ok(Some(_held)) => match synced(settings, device, root) {
-            Ok((report, left)) => Outcome::Synced(report, left),
+    let outcome = if project_syncs(root) {
+        match locked(root, || synced(settings, device, root)) {
+            Ok(Some((report, left))) => Outcome::Synced(report, left),
+            Ok(None) => Outcome::Busy,
             Err(error) => Outcome::Failed(error.to_string()),
-        },
-        Ok(None) => Outcome::Busy,
-        Err(error) => Outcome::Failed(error.to_string()),
+        }
+    } else {
+        Outcome::Off
     };
 
     Sync {
         root: root.to_path_buf(),
         outcome,
     }
+}
+
+/// Does `work` while holding the project's sync lock; none when another
+/// sync holds it.
+fn locked<T>(
+    root: &Path,
+    work: impl FnOnce() -> Result<T, HistoryError>,
+) -> Result<Option<T>, HistoryError> {
+    let lock_path = root.join(PROJECT_DIRECTORY).join(LOCK_FILE);
+    let file = fs::create_dir_all(root.join(PROJECT_DIRECTORY).join("history"))
+        .and_then(|()| File::create(&lock_path))
+        .map_err(|error| HistoryError::io(&lock_path, error))?;
+    let is_held = match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(HistoryError::io(&lock_path, error)),
+    }?;
+
+    // The lock is let go when the file closes, after the work.
+    is_held.then(work).transpose()
 }
 
 fn synced(
@@ -419,7 +461,7 @@ pub fn join(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>, Histor
             if is_free {
                 fs::create_dir_all(root.join(PROJECT_DIRECTORY))
                     .map_err(|source| HistoryError::io(&root, source))?;
-                set_project_id(&root, &id)?;
+                set_project_id(&root, &id, true)?;
                 synced.projects.insert(id, root.clone());
                 joined.push(root);
             }

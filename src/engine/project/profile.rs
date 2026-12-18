@@ -24,7 +24,7 @@ use crate::defaults::{self, BASE_TABLE, DEFAULTS_FOLDER};
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
 use crate::project::paths::{
-    DOCUMENT_FILE, LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY,
+    DOCUMENT_FILE, LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY, PROJECT_FILE,
 };
 
 /// Where a project's lexicon was kept before it was a folder.
@@ -395,9 +395,10 @@ pub fn misplaced(root: &Path) -> Vec<Issue> {
                 .into_owned();
             let home = if name == OLD_LEXICON_FILE {
                 Some(LEXICON_DIRECTORY)
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "toml")
+            } else if name != PROJECT_FILE
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "toml")
             {
                 Some(PROFILES_DIRECTORY)
             } else {
@@ -974,6 +975,8 @@ mod tests {
         std::fs::write(root.path().join(".pinax/article.toml"), "").unwrap();
         std::fs::write(root.path().join(".pinax/lexicon.txt"), "").unwrap();
         std::fs::write(root.path().join(".pinax/notes.md"), "").unwrap();
+        // The project's own file, its id and whether it syncs, is no profile.
+        std::fs::write(root.path().join(".pinax/project.toml"), "").unwrap();
         let issues = misplaced(root.path());
         let origins: Vec<&str> = issues.iter().map(|issue| issue.origin.as_str()).collect();
 

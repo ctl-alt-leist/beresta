@@ -10,11 +10,14 @@ dist/
 wheels/
 *.egg-info
 
-# Build scratch inside projects (the sample, scratch projects)
+# Build scratch and each device's own history inside projects (the documents, the
+# sample, scratch projects)
 .pinax/build/
+.pinax/history/
 
 # macOS
 .DS_Store
 
-# PDFs built beside the sample
+# PDFs built beside the sample, and the documents built as a book
+/docs.pdf
 /docs/+sample/**/*.pdf

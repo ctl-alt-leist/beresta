@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pinax::history::identity::{project_id, set_project_id};
+use pinax::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
 use pinax::history::merge::ConflictKind;
 use pinax::history::projects::{
     Outcome, Synced, is_synced, join, place_of, start, stop, sync_all, sync_project,
@@ -32,7 +32,7 @@ impl Device {
     fn new(place: &Path, name: &str, project: &str) -> Self {
         let root = place.join(name);
         fs::create_dir_all(root.join(".pinax")).expect("the project is made");
-        set_project_id(&root, project).expect("the project is named");
+        set_project_id(&root, project, true).expect("the project is named");
 
         Self {
             root,
@@ -290,6 +290,8 @@ fn a_copied_project_becomes_a_project_of_its_own() {
         "book-0000",
         "the original keeps its id"
     );
+    assert!(!project_syncs(&copy), "a copy syncs only once chosen");
+    assert!(project_syncs(&world.desk.root));
 
     // A project moved, its old folder gone, keeps its id.
     let moved = world.desk.root.with_file_name("desk moved");
@@ -412,17 +414,24 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
     );
 
     // Stopped on the pad and gone from there, it is not brought back.
-    assert!(is_synced(&on_pad, &arrived));
+    assert!(is_synced(&arrived));
     fs::create_dir_all(base.join("Empty")).expect("a folder");
-    assert!(
-        !is_synced(&on_pad, &base.join("Empty")),
-        "a folder with no project"
-    );
+    assert!(!is_synced(&base.join("Empty")), "a folder with no project");
     assert_eq!(
-        stop(&on_pad, &arrived).expect("stopped"),
+        stop(&on_pad, &pad, &arrived).expect("stopped"),
         std::slice::from_ref(&arrived)
     );
-    assert!(!is_synced(&on_pad, &arrived));
+    assert!(!is_synced(&arrived));
+    // Stopped once, it stops everywhere: the desk takes the choice at its
+    // next sync, and lets the project go at the one after.
+    let taken = sync_all(&on_desk, &desk);
+    assert!(matches!(taken[0].outcome, Outcome::Synced(..)), "{taken:?}");
+    assert!(!project_syncs(&book), "the choice reached the desk");
+    assert!(sync_all(&on_desk, &desk).is_empty(), "let go");
+    assert!(matches!(
+        sync_project(&on_desk, &desk, &book).outcome,
+        Outcome::Off
+    ));
     fs::remove_dir_all(&arrived).expect("removed");
     assert_eq!(join(&on_pad, &pad).expect("joined"), Vec::<PathBuf>::new());
     // A place reaching outside the projects folder is refused.
@@ -495,6 +504,20 @@ fn a_synced_project_moved_anywhere_is_followed() {
         join(&on_desk, &desk).expect("joined"),
         Vec::<PathBuf>::new()
     );
+
+    // A project brought here some other way, cloned with git, say, is
+    // followed when opened if it syncs, and not if it does not.
+    for (name, is_synced) in [("Cloned", true), ("Kept", false)] {
+        let root = base.join(name);
+        fs::create_dir_all(root.join(".pinax")).expect("a project");
+        set_project_id(&root, &format!("{}-0000", name.to_lowercase()), is_synced).expect("named");
+        History::open_as(&root, desk.clone(), on_desk.clone()).expect("opened");
+        assert_eq!(
+            Synced::load(&on_desk).expect("read").id_of(&root).is_some(),
+            is_synced,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -526,6 +549,12 @@ fn a_project_already_syncing_is_left_to_that_sync() {
     );
     let book = base.join("Projects/Book");
     fs::create_dir_all(book.join(".pinax/history")).expect("a project");
+    let synced = sync_project(&on_desk, &named("desk"), &book);
+    assert!(
+        matches!(synced.outcome, Outcome::Off),
+        "a project syncs only once chosen: {synced:?}"
+    );
+    set_project_syncs(&book, true).expect("chosen");
     let lock = fs::File::create(book.join(".pinax/history/lock")).expect("made");
     lock.lock().expect("locked");
 

@@ -199,10 +199,25 @@ fn command(program: &str, arguments: &[&str]) -> Option<String> {
 // Projects
 // ============================================================================
 
-/// What `.pinax/project.toml` holds.
-#[derive(Serialize, Deserialize)]
+/// What `.pinax/project.toml` holds: the project's id, and whether it syncs,
+/// which it does only when the writer has said so.
+#[derive(Default, Serialize, Deserialize)]
 struct ProjectFile {
     id: String,
+    #[serde(default)]
+    sync: bool,
+}
+
+fn read_project_file(root: &Path) -> Option<ProjectFile> {
+    fs::read_to_string(project_file(root))
+        .ok()
+        .and_then(|text| toml::from_str::<ProjectFile>(&text).ok())
+}
+
+fn write_project_file(root: &Path, file: &ProjectFile) -> Result<(), HistoryError> {
+    let text = toml::to_string(file).map_err(|error| HistoryError::Settings(error.to_string()))?;
+
+    write_atomically(&project_file(root), text.as_bytes())
 }
 
 fn project_file(root: &Path) -> PathBuf {
@@ -212,10 +227,28 @@ fn project_file(root: &Path) -> PathBuf {
 /// The id of the project at `root`, if it has been given one.
 #[must_use]
 pub fn project_id(root: &Path) -> Option<String> {
-    fs::read_to_string(project_file(root))
-        .ok()
-        .and_then(|text| toml::from_str::<ProjectFile>(&text).ok())
-        .map(|file| file.id)
+    read_project_file(root).map(|file| file.id)
+}
+
+/// Whether the project at `root` syncs, as its `.pinax/project.toml` says;
+/// a project syncs only once the writer has chosen it.
+#[must_use]
+pub fn project_syncs(root: &Path) -> bool {
+    read_project_file(root).is_some_and(|file| file.sync)
+}
+
+/// Has the project at `root` sync, or not, keeping its id.
+///
+/// # Errors
+///
+/// The project's file cannot be written.
+pub fn set_project_syncs(root: &Path, is_synced: bool) -> Result<(), HistoryError> {
+    let file = ProjectFile {
+        sync: is_synced,
+        ..read_project_file(root).unwrap_or_default()
+    };
+
+    write_project_file(root, &file)
 }
 
 /// The id of the project at `root`, given it now if it has none.
@@ -226,19 +259,22 @@ pub fn project_id(root: &Path) -> Option<String> {
 pub fn project_id_or_new(root: &Path) -> Result<String, HistoryError> {
     match project_id(root) {
         Some(id) => Ok(id),
-        None => set_project_id(root, &Id::fresh().to_string()),
+        None => set_project_id(root, &Id::fresh().to_string(), false),
     }
 }
 
-/// Gives the project at `root` the id `id`, and returns it.
+/// Gives the project at `root` the id `id`, and returns it; whether it
+/// syncs is `is_synced`.
 ///
 /// # Errors
 ///
 /// The project's file cannot be written.
-pub fn set_project_id(root: &Path, id: &str) -> Result<String, HistoryError> {
-    let file = ProjectFile { id: id.to_owned() };
-    let text = toml::to_string(&file).map_err(|error| HistoryError::Settings(error.to_string()))?;
-    write_atomically(&project_file(root), text.as_bytes())?;
+pub fn set_project_id(root: &Path, id: &str, is_synced: bool) -> Result<String, HistoryError> {
+    let file = ProjectFile {
+        id: id.to_owned(),
+        sync: is_synced,
+    };
+    write_project_file(root, &file)?;
 
     Ok(file.id)
 }
@@ -274,6 +310,17 @@ mod tests {
         assert_eq!(project_id(root.path()), None);
         let id = project_id_or_new(root.path()).expect("given");
         assert_eq!(project_id_or_new(root.path()).expect("kept"), id);
+        assert_eq!(project_id(root.path()), Some(id.clone()));
+
+        assert!(
+            !project_syncs(root.path()),
+            "a project syncs only when chosen"
+        );
+        set_project_syncs(root.path(), true).expect("set");
+        assert!(project_syncs(root.path()));
+        assert_eq!(project_id(root.path()), Some(id.clone()));
+        set_project_syncs(root.path(), false).expect("set");
+        assert!(!project_syncs(root.path()));
         assert_eq!(project_id(root.path()), Some(id));
     }
 }

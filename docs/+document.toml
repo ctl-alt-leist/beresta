@@ -1,0 +1,9 @@
+# These documents as a pinax project: the plan, the design, and how pinax is built. They are kept
+# to plain Markdown, so GitHub shows them as pinax does.
+
+[document]
+profile = "book"
+title = "pinax"
+subtitle = "The plan, the design, and how it is built"
+authors = ["Brian Leist"]
+date = "auto"

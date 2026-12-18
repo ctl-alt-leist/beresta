@@ -311,7 +311,8 @@ impl History {
             home.folder != here && project_id(&home.folder).as_deref() == Some(project.as_str())
         });
         if is_copy {
-            project = set_project_id(&self.root, &Id::fresh().to_string())?;
+            // A copy is a project of its own, and syncs only once chosen.
+            project = set_project_id(&self.root, &Id::fresh().to_string(), false)?;
         }
         if let Some(keeper) = keeper.filter(|keeper| *keeper != self.device.id) {
             let mut log = self.store.log(&self.device.id)?;

@@ -49,7 +49,7 @@ impl Outcome {
                         .conflicts
                         .extend(left.iter().filter_map(|conflict| within(&conflict.path)));
                 }
-                projects::Outcome::Busy => {}
+                projects::Outcome::Busy | projects::Outcome::Off => {}
                 projects::Outcome::Missing => outcome
                     .failures
                     .push((root.clone(), "moved; open it to say where".to_owned())),
@@ -110,13 +110,12 @@ pub struct Syncs {
 }
 
 impl Syncs {
-    /// How the vault at `vault` and this device sync, as the record of
-    /// synced projects and the login agents say.
+    /// How the vault at `vault` and this device sync, as the vault's
+    /// projects and the login agents say.
     #[must_use]
     pub fn of(vault: &Path) -> Self {
         Self {
-            is_vault_synced: Settings::load()
-                .is_ok_and(|settings| projects::is_synced(&settings, vault)),
+            is_vault_synced: projects::is_synced(vault),
             is_in_background: agent_file().is_some_and(|file| file.is_file()),
         }
     }
@@ -133,7 +132,7 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
     let roots = if is_synced {
         projects::start(&settings, &Device::this(), vault)
     } else {
-        projects::stop(&settings, vault)
+        projects::stop(&settings, &Device::this(), vault)
     };
 
     roots
