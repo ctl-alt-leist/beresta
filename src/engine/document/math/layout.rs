@@ -570,14 +570,14 @@ impl Setting<'_, '_, '_> {
             font: self.typesetter.settings.math_font,
             size,
             color: self.typesetter.settings.color,
-            text,
-            glyphs: vec![Glyph {
+            text: text.into(),
+            glyphs: Arc::new([Glyph {
                 id: id.0,
                 advance: advance / size,
                 x_offset: 0.0,
                 y_offset: 0.0,
                 text_range: 0..length,
-            }],
+            }]),
         }
     }
 
@@ -1869,7 +1869,9 @@ mod tests {
         set.items
             .iter()
             .find_map(|item| match item {
-                MathItem::Run { x, y, run } if run.text == character.to_string() => Some((*x, *y)),
+                MathItem::Run { x, y, run } if *run.text == *character.to_string() => {
+                    Some((*x, *y))
+                }
                 _ => None,
             })
             .expect("the character was set")
@@ -2004,7 +2006,7 @@ mod tests {
                 set.items
                     .iter()
                     .find_map(|item| match item {
-                        MathItem::Run { y, run, .. } if run.text == character.to_string() => {
+                        MathItem::Run { y, run, .. } if *run.text == *character.to_string() => {
                             Some((*y, run.size))
                         }
                         _ => None,

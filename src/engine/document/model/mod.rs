@@ -13,7 +13,7 @@ use crate::document::format::settings::Settings;
 use crate::document::format::syntax::Span;
 
 pub use document::{CitationStyle, Document, DocumentNote};
-pub use lower::read_note;
+pub use lower::{read_note, read_parsed_note};
 
 /// A note's model: its blocks, in order.
 #[derive(Clone, Debug, PartialEq)]

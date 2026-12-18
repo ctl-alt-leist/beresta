@@ -259,14 +259,13 @@ impl Editor {
         let range = self.selection.main();
         if self.selection.ranges().len() == 1 && range.is_empty() {
             let head = range.head;
-            let changes: Vec<Change> =
-                crate::document::format::wrap::rewraps_at(&self.text, head, width)
-                    .into_iter()
-                    .filter(|rewrap| !(rewrap.range.start <= head && head <= rewrap.range.end))
-                    .map(|rewrap| {
-                        Change::replace(rewrap.range.start, rewrap.range.end, &rewrap.text)
-                    })
-                    .collect();
+            let changes: Vec<Change> = crate::document::format::wrap::rewraps_in_parsed(
+                &self.text, &self.tree, head, width,
+            )
+            .into_iter()
+            .filter(|rewrap| !(rewrap.range.start <= head && head <= rewrap.range.end))
+            .map(|rewrap| Change::replace(rewrap.range.start, rewrap.range.end, &rewrap.text))
+            .collect();
             if !changes.is_empty() {
                 let kind = self.history.last_kind().unwrap_or(EditKind::Other);
                 self.dispatch(Transaction {

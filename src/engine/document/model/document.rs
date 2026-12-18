@@ -4,9 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::document::format::syntax::Span;
+use crate::document::format::parse;
+use crate::document::format::syntax::{Span, SyntaxNode};
 use crate::document::model::numbering::{Counts, NoteNumbers, NumberingSettings, number_note};
-use crate::document::model::{Block, Inline, InlineKind, Note, read_note, reference_key};
+use crate::document::model::{
+    Block, Inline, InlineKind, Note, read_note, read_parsed_note, reference_key,
+};
 use crate::issues::Issue;
 use crate::project::{NotePlace, Project, ProjectError};
 
@@ -154,9 +157,16 @@ impl Document {
     /// others' models kept as they were, and the references gathered again.
     /// The citation issues are left as they were found.
     pub fn take_source(&mut self, index: usize, source: &str) {
+        self.take_parsed_source(index, source, &parse(source));
+    }
+
+    /// Reads the note in place `index` from `source` as
+    /// [`Document::take_source`] does, `tree` its parse, as an editor holds
+    /// one already.
+    pub fn take_parsed_source(&mut self, index: usize, source: &str, tree: &SyntaxNode) {
         if let Some(document_note) = self.notes.get_mut(index) {
             source.clone_into(&mut document_note.source);
-            document_note.note = read_note(source);
+            document_note.note = read_parsed_note(source, tree);
         }
         let mut counts = index
             .checked_sub(1)

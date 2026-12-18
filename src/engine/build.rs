@@ -215,7 +215,9 @@ mod tests {
             .iter()
             .flat_map(|page| &page.items)
             .filter_map(|item| match item {
-                crate::document::layout::pages::Item::Text { run, .. } => Some(run.text.clone()),
+                crate::document::layout::pages::Item::Text { run, .. } => {
+                    Some(run.text.to_string())
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()

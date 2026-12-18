@@ -94,8 +94,8 @@ impl Builder<'_> {
 
     /// Whether a selection range touches the lines the text is on.
     fn touches_lines(&self, from: usize, to: usize) -> bool {
-        let first = text::line_at(self.text(), from).from;
-        let last = text::line_at(self.text(), to).to;
+        let first = text::line_ends(self.text(), from).0;
+        let last = text::line_ends(self.text(), to).1;
 
         self.touches(first, last)
     }
@@ -121,8 +121,8 @@ impl Builder<'_> {
     /// Hides from `from` to `to` and the spaces after it on its line, as
     /// after `#` or `>`.
     fn hide_with_trailing_space(&mut self, from: usize, to: usize) {
-        let line = text::line_at(self.text(), to);
-        let spaces = self.text()[to..line.to]
+        let line_end = text::line_ends(self.text(), to).1;
+        let spaces = self.text()[to..line_end]
             .bytes()
             .take_while(|byte| *byte == b' ')
             .count();
@@ -348,7 +348,7 @@ impl Editor {
 }
 
 /// `ranges` in order of their starts, those that overlap or touch joined.
-fn joined(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(crate) fn joined(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.sort_by_key(|range| range.start);
     let mut joined: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {

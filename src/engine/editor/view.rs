@@ -9,11 +9,14 @@
 //! *stops*: the places a cursor can stand on it, each an x and a source
 //! position, which every query reads.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::ops::Range;
 
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
 use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
-use crate::document::layout::fonts::FontBook;
+use crate::document::layout::fonts::{FontBook, Quick};
 use crate::document::layout::pages::Item;
 use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style, SyntaxColors};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
@@ -61,6 +64,33 @@ pub struct ViewLine {
     /// of its letters, not of the whole line with its spacing and whatever
     /// tall math it holds.
     pub caret: (f32, f32),
+}
+
+impl ViewLine {
+    /// The line moved `down`, the source positions on it by `along`.
+    fn moved(&self, down: f32, along: isize) -> Self {
+        let at = |offset: usize| offset.saturating_add_signed(along);
+        Self {
+            top: self.top + down,
+            stops: self
+                .stops
+                .iter()
+                .map(|stop| Stop {
+                    offset: at(stop.offset),
+                    ..*stop
+                })
+                .collect(),
+            constructs: self
+                .constructs
+                .iter()
+                .map(|construct| Construct {
+                    offset: at(construct.offset),
+                    ..*construct
+                })
+                .collect(),
+            ..*self
+        }
+    }
 }
 
 /// A construct drawn in place of its source, across a line.
@@ -178,6 +208,8 @@ impl NoteView {
             setting: None,
             footnotes: BTreeMap::new(),
             first_indent: 0.0,
+            kept: &mut KeptBlocks::default(),
+            asked: RefCell::new(Vec::new()),
         };
         let look = builder.source_look(style.code.block_size);
         let syntax = &style.syntax;
@@ -341,26 +373,46 @@ impl NoteView {
     /// width, height)`.
     #[must_use]
     pub fn selection(&self, from: usize, to: usize) -> Vec<(f32, f32, f32, f32)> {
-        self.lines
-            .iter()
-            .filter_map(|line| {
-                let inside: Vec<f32> = line
-                    .stops
-                    .iter()
-                    .filter(|stop| stop.offset >= from && stop.offset <= to)
-                    .map(|stop| stop.x)
-                    .collect();
-                let left = inside.iter().copied().reduce(f32::min)?;
-                let right = inside.iter().copied().reduce(f32::max)?;
-                (right > left || inside.len() > 1).then_some((
-                    left,
-                    line.top,
-                    right - left,
-                    line.height,
-                ))
-            })
-            .collect()
+        selection_on(&self.lines, from, to)
     }
+
+    /// The parts of [`NoteView::selection`] on the lines that reach between
+    /// the heights `shown`, as a window shows them.
+    #[must_use]
+    pub fn selection_within(
+        &self,
+        from: usize,
+        to: usize,
+        shown: &Range<f32>,
+    ) -> Vec<(f32, f32, f32, f32)> {
+        // The lines run down the column in order, so those in view are found
+        // by halving.
+        let first = self
+            .lines
+            .partition_point(|line| line.top + line.height < shown.start);
+        let count = self.lines[first..].partition_point(|line| line.top <= shown.end);
+
+        selection_on(&self.lines[first..first + count], from, to)
+    }
+}
+
+/// The rectangle, left, top, width, and height, that a selection from
+/// `from` to `to` covers on each of `lines` it reaches.
+fn selection_on(lines: &[ViewLine], from: usize, to: usize) -> Vec<(f32, f32, f32, f32)> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let (left, right, count) = line
+                .stops
+                .iter()
+                .filter(|stop| stop.offset >= from && stop.offset <= to)
+                .fold(
+                    (f32::INFINITY, f32::NEG_INFINITY, 0),
+                    |(left, right, count), stop| (left.min(stop.x), right.max(stop.x), count + 1),
+                );
+            (right > left || count > 1).then_some((left, line.top, right - left, line.height))
+        })
+        .collect()
 }
 
 /// Where each text piece's glyphs come from in the source.
@@ -442,6 +494,65 @@ pub fn measure(style: &Style) -> f32 {
     (body - (count - 1.0) * page.column_gap) / count
 }
 
+/// A question a block's layout asked of the document it is set among, its
+/// offsets measured from the block's start once the layout is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Query {
+    /// The number of the heading starting here.
+    Heading(usize),
+    /// What the citation from here to there prints.
+    Citation(usize, usize),
+    /// The number the footnote of this label prints.
+    Footnote(String),
+    /// What the document numbers in a block it prints whole, from here to
+    /// there, and where the note stands for its images.
+    Printed(usize, usize),
+}
+
+impl Query {
+    /// The query with its offsets moved by `amount`.
+    fn moved(&self, amount: isize) -> Self {
+        let at = |offset: usize| offset.saturating_add_signed(amount);
+        match self {
+            Self::Heading(start) => Self::Heading(at(*start)),
+            Self::Citation(from, to) => Self::Citation(at(*from), at(*to)),
+            Self::Footnote(label) => Self::Footnote(label.clone()),
+            Self::Printed(from, to) => Self::Printed(at(*from), at(*to)),
+        }
+    }
+}
+
+/// A block as it was laid out, its top at zero and its source positions
+/// counted from its start, with what it asked of the document.
+struct KeptBlock {
+    items: Vec<Item>,
+    lines: Vec<ViewLine>,
+    height: f32,
+    asked: Vec<(Query, Option<String>)>,
+    /// The layout it was last used in.
+    used: u64,
+}
+
+/// The blocks of a note as they were laid out, so a keystroke sets again
+/// only the block it changed and moves the rest into place. A block is
+/// kept under its source, how the preview shows it, and its indent, and is
+/// used again only while the document answers what it asked as before.
+#[derive(Default)]
+pub struct KeptBlocks {
+    /// The style, width, and setting the blocks were laid out in; a change
+    /// to any lets them all go.
+    laid_out_in: Option<(Style, u32, bool)>,
+    blocks: HashMap<String, KeptBlock, Quick>,
+    layouts: u64,
+}
+
+impl KeptBlocks {
+    /// Lets every kept block go, as when a file the note shows changes.
+    pub fn clear(&mut self) {
+        self.blocks.clear();
+    }
+}
+
 struct Builder<'a> {
     text: &'a str,
     preview: Preview,
@@ -459,9 +570,52 @@ struct Builder<'a> {
     /// How far the next line set is indented, the first line of a paragraph
     /// that follows a paragraph, as the page indents it.
     first_indent: f32,
+    /// Blocks laid out before.
+    kept: &'a mut KeptBlocks,
+    /// What the block being set has asked of the document.
+    asked: RefCell<Vec<(Query, Option<String>)>>,
 }
 
 impl Builder<'_> {
+    /// What the document answers `query`, offsets as in the note.
+    fn answer(&self, query: &Query) -> Option<String> {
+        let entry = self
+            .setting
+            .and_then(|setting| setting.document.notes.get(setting.index));
+        match query {
+            Query::Heading(start) => entry
+                .and_then(|entry| entry.numbers.headings.get(start))
+                .map(|number| number.trim_end().to_owned()),
+            Query::Citation(from, to) => self.setting.and_then(|setting| {
+                setting
+                    .document
+                    .citation_at(setting.index, *from)
+                    .filter(|_| from < to)
+                    .map(|keys| setting.document.citation_text(&keys))
+            }),
+            Query::Footnote(label) => self.footnotes.get(label).map(ToString::to_string),
+            Query::Printed(from, to) => entry.map(|entry| {
+                let mut said = format!("{}|", entry.place.relative.display());
+                for (at, label) in entry.numbers.equations.range(from..to) {
+                    let _ = write!(said, "e{}:{label}|", at - from);
+                }
+                for (at, label) in entry.numbers.figures.range(from..to) {
+                    let _ = write!(said, "f{}:{label:?}|", at - from);
+                }
+                let _ = write!(said, "{:?}", entry.numbers.references);
+                said
+            }),
+        }
+    }
+
+    /// What the document answers `query`, kept with the block being set.
+    fn ask(&self, query: Query) -> Option<String> {
+        let answer = self.answer(&query);
+        self.asked.borrow_mut().push((query, answer.clone()));
+
+        answer
+    }
+
     fn body_look(&self) -> TextLook {
         TextLook {
             font: self.style.text.font.clone(),
@@ -542,12 +696,7 @@ impl Builder<'_> {
     /// What the citation at `span` prints, when the note is set among its
     /// document.
     fn citation(&self, span: Span) -> Option<String> {
-        self.setting.and_then(|setting| {
-            setting
-                .document
-                .citation_at(setting.index, span.start)
-                .map(|keys| setting.document.citation_text(&keys))
-        })
+        self.ask(Query::Citation(span.start, span.end))
     }
 
     /// The number a footnote's mark or definition prints, raised and small
@@ -556,9 +705,8 @@ impl Builder<'_> {
     fn footnote_mark(&self, node: &SyntaxNode, look: &TextLook) -> (String, TextLook) {
         let label = footnote_label(text::slice(self.text, node.span.start, node.span.end));
         let number = self
-            .footnotes
-            .get(label)
-            .map_or_else(|| label.to_owned(), ToString::to_string);
+            .ask(Query::Footnote(label.to_owned()))
+            .unwrap_or_else(|| label.to_owned());
         let mark = TextLook {
             size: 0.7 * look.size,
             rise: 0.35 * look.size,
@@ -600,14 +748,7 @@ impl Builder<'_> {
     /// The number the document prints a heading with, if its level is
     /// numbered, from the note's place in the document.
     fn heading_number(&self, start: usize) -> Option<String> {
-        self.setting.and_then(|setting| {
-            setting
-                .document
-                .notes
-                .get(setting.index)
-                .and_then(|entry| entry.numbers.headings.get(&start))
-                .map(|number| number.trim_end().to_owned())
-        })
+        self.ask(Query::Heading(start))
     }
 
     /// A heading's text, its number drawn after its marks: the number is the
@@ -775,15 +916,15 @@ impl Builder<'_> {
         for placed in &line.runs {
             let run = &placed.run;
             let current = pieces.texts.get(reached.text);
-            let matches = current
-                .is_some_and(|(piece, _)| piece[reached.consumed..].starts_with(run.text.as_str()));
+            let matches =
+                current.is_some_and(|(piece, _)| piece[reached.consumed..].starts_with(&*run.text));
             if let (Some((piece, origin)), true) = (current, matches) {
                 let x = left + placed.x;
                 match origin {
                     Origin::Verbatim(start) => {
                         let base = start + reached.consumed;
                         let mut pen = x;
-                        for glyph in &run.glyphs {
+                        for glyph in run.glyphs.iter() {
                             stops.push(Stop {
                                 x: pen,
                                 offset: base + glyph.text_range.start,
@@ -980,6 +1121,8 @@ impl Builder<'_> {
             Some((setting, entry, block))
         });
         if let Some((setting, entry, block)) = found {
+            self.ask(Query::Printed(span.start, span.end));
+            ask_citations(self, node);
             let path = setting.project.root.join(&entry.place.relative);
             let directory = path.parent().unwrap_or(&setting.project.root);
             let mut flow = Flow::new(
@@ -1292,6 +1435,32 @@ impl Builder<'_> {
 
     /// Sets the note's blocks in source order, with the blank lines between
     /// them, collapsed or not as the preview says.
+    /// What a block's layout is kept under: its source, its first line's
+    /// indent, and how the preview shows what is in it, with positions
+    /// counted from its start. The marks the preview hides follow from
+    /// these, but for a quote's, which the editor never draws.
+    fn block_key(&self, span: Span, indent: f32) -> String {
+        let (from, to) = (span.start, span.end);
+        let mut key = format!("{}|{}|", indent.to_bits(), &self.text[from..to]);
+        let shown = &self.preview.shown;
+        let first = shown.partition_point(|shown| shown.span.start < from);
+        for shown in shown[first..]
+            .iter()
+            .take_while(|shown| shown.span.start < to)
+        {
+            let _ = write!(
+                key,
+                "{:?}{:?}{}-{};",
+                shown.kind,
+                shown.look,
+                shown.span.start - from,
+                shown.span.end.saturating_sub(from)
+            );
+        }
+
+        key
+    }
+
     fn note(&mut self, tree: &SyntaxNode) {
         let mut blocks = tree.children.iter().peekable();
         let blank_lines: Vec<text::Line> = text::lines(self.text)
@@ -1332,7 +1501,55 @@ impl Builder<'_> {
         if is_paragraph && indents {
             self.first_indent = self.style.text.paragraph_indent;
         }
-        self.block(block, 0.0, width);
+        let key = self.block_key(block.span, self.first_indent);
+        let start = block.span.start;
+        let reusable = self.kept.blocks.remove(&key).filter(|kept| {
+            kept.asked
+                .iter()
+                .all(|(query, answer)| self.answer(&query.moved(start.cast_signed())) == *answer)
+        });
+        // Every block is set with its top at zero and moved down into place,
+        // whether set now or kept, so a kept block lands exactly where one
+        // set afresh would.
+        let top = self.y;
+        let kept = reusable.unwrap_or_else(|| {
+            let (first_item, first_line) = (self.items.len(), self.lines.len());
+            self.asked.borrow_mut().clear();
+            self.y = 0.0;
+            self.block(block, 0.0, width);
+            let back = -start.cast_signed();
+            KeptBlock {
+                items: self.items.drain(first_item..).collect(),
+                lines: self
+                    .lines
+                    .drain(first_line..)
+                    .map(|line| line.moved(0.0, back))
+                    .collect(),
+                height: self.y,
+                asked: self
+                    .asked
+                    .take()
+                    .into_iter()
+                    .map(|(query, answer)| (query.moved(back), answer))
+                    .collect(),
+                used: 0,
+            }
+        });
+        self.items
+            .extend(kept.items.iter().map(|item| item.clone().moved(0.0, top)));
+        self.lines.extend(
+            kept.lines
+                .iter()
+                .map(|line| line.moved(top, start.cast_signed())),
+        );
+        self.y = top + kept.height;
+        self.kept.blocks.insert(
+            key,
+            KeptBlock {
+                used: self.kept.layouts,
+                ..kept
+            },
+        );
         self.first_indent = 0.0;
         let next = match block.kind {
             SyntaxKind::AtxHeading(_) | SyntaxKind::SetextHeading(_) => {
@@ -1342,6 +1559,17 @@ impl Builder<'_> {
         };
 
         next
+    }
+}
+
+/// Asks what each citation within `node` prints, as a block printed whole
+/// prints them.
+fn ask_citations(builder: &Builder, node: &SyntaxNode) {
+    for child in &node.children {
+        if child.kind == SyntaxKind::Citation {
+            builder.citation(child.span);
+        }
+        ask_citations(builder, child);
     }
 }
 
@@ -1414,6 +1642,8 @@ impl Editor {
             setting: None,
             footnotes: BTreeMap::new(),
             first_indent: 0.0,
+            kept: &mut KeptBlocks::default(),
+            asked: RefCell::new(Vec::new()),
         };
         builder.plain_lines(language);
 
@@ -1435,6 +1665,30 @@ impl Editor {
         setting: Option<&Setting>,
         width: f32,
     ) -> NoteView {
+        self.lay_out_kept(style, book, setting, width, &mut KeptBlocks::default())
+    }
+
+    /// The note laid out as [`Editor::lay_out_in`] lays it out, each block
+    /// unchanged since the layout `kept` holds moved into place rather than
+    /// set again.
+    pub fn lay_out_kept(
+        &self,
+        style: &Style,
+        book: &mut FontBook,
+        setting: Option<&Setting>,
+        width: f32,
+        kept: &mut KeptBlocks,
+    ) -> NoteView {
+        let laid_out_in = (style, width.to_bits(), setting.is_some());
+        let is_same = kept
+            .laid_out_in
+            .as_ref()
+            .is_some_and(|(was, bits, among)| (was, *bits, *among) == laid_out_in);
+        if !is_same {
+            kept.blocks.clear();
+            kept.laid_out_in = Some((style.clone(), laid_out_in.1, laid_out_in.2));
+        }
+        kept.layouts += 1;
         let fonts = MathFonts::of(style, book);
         let mut builder = Builder {
             text: self.text(),
@@ -1455,8 +1709,17 @@ impl Editor {
             setting,
             footnotes: footnote_numbers(self.text(), self.tree(), setting),
             first_indent: 0.0,
+            kept,
+            asked: RefCell::new(Vec::new()),
         };
         builder.note(self.tree());
+        // A block shown a moment ago, as one the cursor has just left, is
+        // kept a layout longer; any older is let go.
+        let layouts = builder.kept.layouts;
+        builder
+            .kept
+            .blocks
+            .retain(|_, block| block.used + 1 >= layouts);
 
         NoteView {
             items: builder.items,
@@ -1561,7 +1824,7 @@ mod tests {
         let set = NoteView::code(&lines, &style, &mut book, 300.0);
         let color_of = |text: &str| {
             set.items.iter().find_map(|item| match item {
-                Item::Text { run, .. } if run.text == text => Some(run.color),
+                Item::Text { run, .. } if &*run.text == text => Some(run.color),
                 _ => None,
             })
         };
@@ -1786,6 +2049,22 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_within_a_window_is_the_part_of_it_on_the_lines_the_window_shows() {
+        let text = "A line of words to select across.\n\n".repeat(40);
+        let view = view(&text, 0);
+        let whole = view.selection(5, text.len() - 5);
+        let shown = 200.0..400.0;
+        let within = view.selection_within(5, text.len() - 5, &shown);
+        let reaching: Vec<_> = whole
+            .iter()
+            .copied()
+            .filter(|(_, top, _, height)| top + height >= shown.start && *top <= shown.end)
+            .collect();
+        assert!(!within.is_empty() && within.len() < whole.len() / 2);
+        assert_eq!(within, reaching);
+    }
+
+    #[test]
     fn vertical_motion_goes_by_the_lines_a_paragraph_wraps_into() {
         let text = "word ".repeat(120);
         let text = text.trim_end();
@@ -1859,11 +2138,154 @@ mod tests {
         )
     }
 
+    /// Edits `text` among the project at `root` here and there, moving the
+    /// cursor, typing, and taking back, and finds each layout from kept
+    /// blocks the same as one set afresh.
+    fn kept_layouts_match_fresh_ones(root: &std::path::Path, name: &str, step: usize) {
+        let project = Project::open(root, None).expect("the project opens");
+        let mut document = Document::read(&project).expect("it reads");
+        let index = document
+            .notes
+            .iter()
+            .position(|note| note.place.relative.to_string_lossy().ends_with(name))
+            .expect("the note is in the document");
+        let style = Style::from_profile(&project.profile).0;
+        let width = measure(&style);
+        let mut book = FontBook::new();
+        let mut kept = KeptBlocks::default();
+        let mut editor = Editor::new(&document.notes[index].source.clone());
+        editor.set_has_cursor(true);
+        let mut compare = |editor: &Editor, document: &Document, what: &str| {
+            let setting = Setting {
+                project: &project,
+                document,
+                index,
+            };
+            let fresh = editor.lay_out_in(&style, &mut book, Some(&setting), width);
+            let reused = editor.lay_out_kept(&style, &mut book, Some(&setting), width, &mut kept);
+            if fresh != reused {
+                let first_item = fresh
+                    .items
+                    .iter()
+                    .zip(&reused.items)
+                    .position(|(a, b)| a != b);
+                let first_line = fresh
+                    .lines
+                    .iter()
+                    .zip(&reused.lines)
+                    .position(|(a, b)| a != b);
+                eprintln!(
+                    "items {} {} first {first_item:?}; lines {} {} first {first_line:?}; height {} {}",
+                    fresh.items.len(),
+                    reused.items.len(),
+                    fresh.lines.len(),
+                    reused.lines.len(),
+                    fresh.height,
+                    reused.height
+                );
+                if let Some(n) = first_line {
+                    eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.lines[n], reused.lines[n]);
+                }
+                if let Some(n) = first_item {
+                    eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.items[n], reused.items[n]);
+                }
+            }
+            assert!(fresh == reused, "{name}: {what}");
+        };
+        let length = editor.text().len();
+        let mut position = 0;
+        while position < length {
+            while !editor.text().is_char_boundary(position) {
+                position += 1;
+            }
+            editor.select(position, position);
+            compare(&editor, &document, &format!("the cursor at {position}"));
+            editor.replace(position, position, "x");
+            document.take_source(index, editor.text());
+            compare(&editor, &document, &format!("x typed at {position}"));
+            editor.replace(position, position + 1, "");
+            document.take_source(index, editor.text());
+            compare(&editor, &document, &format!("x taken back at {position}"));
+            position += step;
+        }
+        // A new paragraph and a heading change what follows them: the
+        // indent of the next paragraph, the numbers of later headings.
+        for (part, typed) in [
+            (3, "\n\n## A New Heading\n\n"),
+            (2, "\n\nA new paragraph.\n\n"),
+        ] {
+            let at = (length / part..length)
+                .find(|at| editor.text().is_char_boundary(*at))
+                .unwrap_or(length);
+            let at = editor.text()[at..]
+                .find("\n\n")
+                .map_or(length, |found| at + found);
+            editor.replace(at, at, typed);
+            document.take_source(index, editor.text());
+            compare(&editor, &document, &format!("{typed:?} at {at}"));
+            editor.select(0, 0);
+            compare(&editor, &document, "the cursor at the start");
+        }
+        // A paragraph after a display comes to follow a paragraph, and is
+        // indented, its text unchanged.
+        if let Some(found) = editor.text().find("$$\n\n") {
+            let at = found + 2;
+            editor.replace(at, at, "\n\nA paragraph between.");
+            document.take_source(index, editor.text());
+            compare(&editor, &document, "a paragraph after a display");
+        }
+        // The column narrows, and every block is set again.
+        let setting = Setting {
+            project: &project,
+            document: &document,
+            index,
+        };
+        let narrow = 0.5 * width;
+        let fresh = editor.lay_out_in(&style, &mut book, Some(&setting), narrow);
+        let reused = editor.lay_out_kept(&style, &mut book, Some(&setting), narrow, &mut kept);
+        assert!(fresh == reused, "{name}: a narrower column");
+    }
+
+    #[test]
+    fn a_layout_of_kept_blocks_is_the_layout_set_afresh() {
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample");
+        for name in ["3. Fixing the Gauge.md", "8. Charge and Spin.md"] {
+            kept_layouts_match_fresh_ones(&sample, name, 89);
+        }
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let library = "[[papers]]\nhandle = \"page-1993\"\ntitle = \"Information\"\nauthors = \"Don N. Page\"\nyear = 1993\n\n[[papers]]\nhandle = \"wilson-1974\"\ntitle = \"Confinement\"\nauthors = \"Kenneth Wilson\"\nyear = 1974\n";
+        let files = [
+            (
+                ".pinax/profiles/article.toml",
+                "[typography]\nparagraph_indent = \"1.5em\"\n[equations]\nnumbered = true\n[bibliography]\ncitation_style = \"numbered\"\n",
+            ),
+            (
+                "+document.toml",
+                "[document]\nreferences = \"+library.toml\"\n",
+            ),
+            ("+library.toml", library),
+            (
+                "1. First.md",
+                "# First\n\nA word [@wilson-1974] here.\n\n## Before\n\nText.\n",
+            ),
+            (
+                "2. Note.md",
+                "# The Note\n\nA paragraph citing [@page-1993] and [@wilson-1974], with a note[^a].\n\nA second paragraph, indented, with $x^2$ and **bold *and italic*** text.\n\n## A Section\n\n$$\nE = m c^2\n$$\n\nAfter the display.\n\n> A quote\n> of two lines.\n\n- one\n- two [@page-1993]\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```\ncode\n```\n\n### Deeper\n\nThe end[^b].\n\n[^a]: The first note.\n\n[^b]: The second.\n",
+            ),
+        ];
+        for (name, contents) in files {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder is made");
+            std::fs::write(path, contents).expect("the file is written");
+        }
+        kept_layouts_match_fresh_ones(root.path(), "2. Note.md", 3);
+    }
+
     fn texts(view: &NoteView) -> String {
         view.items
             .iter()
             .filter_map(|item| match item {
-                Item::Text { run, .. } => Some(run.text.as_str()),
+                Item::Text { run, .. } => Some(&*run.text),
                 _ => None,
             })
             .collect()
@@ -1977,7 +2399,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text { origin, run } if run.text == "II." => Some(origin.0 + run.width()),
+                Item::Text { origin, run } if &*run.text == "II." => Some(origin.0 + run.width()),
                 _ => None,
             })
             .expect("the number is drawn");
@@ -2011,7 +2433,7 @@ mod tests {
             view.items
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Text { origin, run } => Some((origin.1, run.size, run.text.clone())),
+                    Item::Text { origin, run } => Some((origin.1, run.size, run.text.to_string())),
                     _ => None,
                 })
                 .collect()

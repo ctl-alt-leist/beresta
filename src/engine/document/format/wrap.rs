@@ -43,7 +43,20 @@ pub fn rewraps(source: &str, width: usize) -> Vec<Rewrap> {
 /// holds it, to `width` characters.
 #[must_use]
 pub fn rewraps_at(source: &str, offset: usize, width: usize) -> Vec<Rewrap> {
-    let paragraphs = paragraphs(source);
+    rewraps_in_parsed(source, &parse(source), offset, width)
+}
+
+/// The changes [`rewraps_at`] finds, `tree` the parse of `source`, as an
+/// editor holds one already.
+#[must_use]
+pub fn rewraps_in_parsed(
+    source: &str,
+    tree: &SyntaxNode,
+    offset: usize,
+    width: usize,
+) -> Vec<Rewrap> {
+    let mut paragraphs = Vec::new();
+    collect_paragraphs(source, tree, 0, &mut paragraphs);
 
     paragraphs
         .into_iter()

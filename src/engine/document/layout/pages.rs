@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::document::layout::fonts::FontId;
 use crate::document::layout::style::RuleStyle;
@@ -32,10 +33,11 @@ pub struct GlyphRun {
     pub size: f32,
     /// The color.
     pub color: Color,
-    /// The text the glyphs show, which a reader of the PDF copies.
-    pub text: String,
+    /// The text the glyphs show, which a reader of the PDF copies; shared,
+    /// as the editor draws a run kept from one layout to the next.
+    pub text: Arc<str>,
     /// The glyphs.
-    pub glyphs: Vec<Glyph>,
+    pub glyphs: Arc<[Glyph]>,
 }
 
 impl GlyphRun {
@@ -188,8 +190,8 @@ mod tests {
                 font,
                 size: 10.0,
                 color: Color::BLACK,
-                text: String::new(),
-                glyphs: Vec::new(),
+                text: "".into(),
+                glyphs: Arc::new([]),
             },
         };
         assert!(text.reaches(0.0, 81.0) && text.reaches(119.0, 200.0));

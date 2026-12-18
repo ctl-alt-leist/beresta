@@ -15,7 +15,12 @@ use crate::document::model::{
 /// The model of a note's source.
 #[must_use]
 pub fn read_note(source: &str) -> Note {
-    let tree = parse(source);
+    read_parsed_note(source, &parse(source))
+}
+
+/// The model of a note's source, `tree` its parse.
+#[must_use]
+pub fn read_parsed_note(source: &str, tree: &SyntaxNode) -> Note {
     let lowering = Lowering { source };
 
     Note {

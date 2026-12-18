@@ -148,7 +148,7 @@ fn the_equations_are_numbered_as_the_reference_numbers_them() {
         .iter()
         .flat_map(|page| &page.items)
         .filter_map(|item| match item {
-            Item::Text { run, .. } if is_equation_number(&run.text) => Some(run.text.clone()),
+            Item::Text { run, .. } if is_equation_number(&run.text) => Some(run.text.to_string()),
             _ => None,
         })
         .collect();

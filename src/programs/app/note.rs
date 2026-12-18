@@ -20,7 +20,7 @@ use pinax::editor::asides::{self, Aside, Sources};
 use pinax::editor::completion::Names;
 use pinax::editor::follow::{self, Destination};
 use pinax::editor::highlight::{self, Language};
-use pinax::editor::view::{NoteView, Setting, measure};
+use pinax::editor::view::{KeptBlocks, NoteView, Setting, measure};
 use pinax::editor::{Command, Editor, Unit, text};
 use pinax::project::images::reachable_images;
 
@@ -226,6 +226,9 @@ pub struct NotePane {
     pub citations: Option<CitationStyle>,
     /// Its fonts.
     pub book: FontBook,
+    /// Its blocks as they were last laid out, and the works it cites, so a
+    /// keystroke sets again only the block it changed.
+    pub kept: (KeptBlocks, KeptBlocks),
     /// It laid out.
     pub view: NoteView,
     /// The width it is laid out at, in points: the printed column's, or
@@ -368,6 +371,7 @@ impl NotePane {
             among,
             citations: None,
             book,
+            kept: (KeptBlocks::default(), KeptBlocks::default()),
             view: NoteView::default(),
             width,
             scroll: 0.0,
@@ -769,7 +773,9 @@ impl NotePane {
                 .get(among.index)
                 .is_some_and(|note| note.source != text);
             if is_stale {
-                among.document.take_source(among.index, text);
+                among
+                    .document
+                    .take_parsed_source(among.index, text, self.editor.tree());
             }
             among.document.citation_style = self
                 .citations
@@ -780,9 +786,13 @@ impl NotePane {
             document: &among.document,
             index: among.index,
         });
-        self.view =
-            self.editor
-                .lay_out_in(&self.style, &mut self.book, setting.as_ref(), self.width);
+        self.view = self.editor.lay_out_kept(
+            &self.style,
+            &mut self.book,
+            setting.as_ref(),
+            self.width,
+            &mut self.kept.0,
+        );
         let heading = self
             .among
             .as_ref()
@@ -802,7 +812,13 @@ impl NotePane {
             &heading,
         );
         self.references = listed.map(|source| {
-            Editor::new(&source).lay_out_in(&self.style, &mut self.book, None, self.width)
+            Editor::new(&source).lay_out_kept(
+                &self.style,
+                &mut self.book,
+                None,
+                self.width,
+                &mut self.kept.1,
+            )
         });
     }
 
@@ -1235,7 +1251,7 @@ impl NotePane {
         let range = self.editor.selection().main();
         let mut items: Vec<Item> = marks
             .iter()
-            .flat_map(|mark| self.view.selection(mark.start, mark.end))
+            .flat_map(|mark| self.view.selection_within(mark.start, mark.end, &shown))
             .map(|(x, top, width, height)| Item::Fill {
                 origin: (x, top),
                 size: (width, height),
@@ -1244,7 +1260,7 @@ impl NotePane {
             .collect();
         items.extend(
             self.view
-                .selection(range.from(), range.to())
+                .selection_within(range.from(), range.to(), &shown)
                 .into_iter()
                 .filter(|_| !range.is_empty())
                 .map(|(x, top, width, height)| Item::Fill {
@@ -1257,7 +1273,7 @@ impl NotePane {
         items.extend(
             misspelled
                 .iter()
-                .flat_map(|word| self.view.selection(word.start, word.end))
+                .flat_map(|word| self.view.selection_within(word.start, word.end, &shown))
                 .flat_map(|(x, top, width, height)| {
                     #[allow(
                         clippy::cast_possible_truncation,
@@ -1462,7 +1478,7 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Text { run, .. } => Some(run.text.clone()),
+                Item::Text { run, .. } => Some(run.text.to_string()),
                 _ => None,
             })
             .collect();
@@ -1717,7 +1733,7 @@ mod tests {
                 .items
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Text { run, .. } => Some(run.text.clone()),
+                    Item::Text { run, .. } => Some(run.text.to_string()),
                     _ => None,
                 })
                 .collect()
@@ -2057,7 +2073,7 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Text { run, .. } => Some(run.text.clone()),
+                Item::Text { run, .. } => Some(run.text.to_string()),
                 _ => None,
             })
             .collect();

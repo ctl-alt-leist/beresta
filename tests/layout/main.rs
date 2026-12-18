@@ -34,7 +34,9 @@ fn runs(pages: &[Page]) -> Vec<(f32, f32, String, Color)> {
         .iter()
         .flat_map(|page| &page.items)
         .filter_map(|item| match item {
-            Item::Text { origin, run } => Some((origin.0, origin.1, run.text.clone(), run.color)),
+            Item::Text { origin, run } => {
+                Some((origin.0, origin.1, run.text.to_string(), run.color))
+            }
             _ => None,
         })
         .collect()
@@ -195,7 +197,7 @@ fn ligatures_are_set_unless_turned_off() {
             .iter()
             .flat_map(|page| &page.items)
             .find_map(|item| match item {
-                Item::Text { run, .. } if run.text == "fit" => Some(run.glyphs.len()),
+                Item::Text { run, .. } if &*run.text == "fit" => Some(run.glyphs.len()),
                 _ => None,
             })
             .expect("the word is set")
@@ -270,7 +272,7 @@ fn a_footnote_is_set_at_the_foot_of_the_page_that_cites_it() {
             .position(|page| {
                 page.items
                     .iter()
-                    .any(|item| matches!(item, Item::Text { run, .. } if run.text == text))
+                    .any(|item| matches!(item, Item::Text { run, .. } if &*run.text == text))
             })
             .unwrap_or_else(|| panic!("no page shows {text}"))
     };
@@ -279,7 +281,7 @@ fn a_footnote_is_set_at_the_foot_of_the_page_that_cites_it() {
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Text { origin, run } if ["word", "after"].contains(&run.text.as_str()) => {
+                Item::Text { origin, run } if ["word", "after"].contains(&&*run.text) => {
                     Some(origin.1)
                 }
                 _ => None,
@@ -304,7 +306,7 @@ fn heads_of(pages: &[Page]) -> Vec<String> {
             page.items
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Text { origin, run } if origin.1 < 50.0 => Some(run.text.clone()),
+                    Item::Text { origin, run } if origin.1 < 50.0 => Some(run.text.to_string()),
                     _ => None,
                 })
                 .collect::<Vec<_>>()

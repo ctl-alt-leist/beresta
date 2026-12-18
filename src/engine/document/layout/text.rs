@@ -209,8 +209,8 @@ impl Setter<'_> {
             font,
             size: look.size,
             color: look.color,
-            text,
-            glyphs,
+            text: text.into(),
+            glyphs: glyphs.into(),
         }
     }
 

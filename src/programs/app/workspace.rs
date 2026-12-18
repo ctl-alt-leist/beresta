@@ -1910,6 +1910,8 @@ impl Workspace {
             self.reread_vault();
         }
         let note_changed = self.note.as_mut().is_some_and(|pane| {
+            // A figure the note draws may be one of the files changed.
+            pane.kept.0.clear();
             let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
             if profile_changed {
                 pane.restyle();
@@ -2616,7 +2618,7 @@ mod tests {
                 .status_bar()
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Text { run, .. } => Some(run.text.clone()),
+                    Item::Text { run, .. } => Some(run.text.to_string()),
                     _ => None,
                 })
                 .collect()
@@ -3131,6 +3133,32 @@ mod tests {
     }
 
     #[test]
+    fn a_figure_changed_on_disk_is_drawn_anew_at_the_next_keystroke() {
+        let (root, mut workspace) = workspace(&[".pinax/profiles/article.toml"]);
+        let svg = |height: u32| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="{height}"></svg>"#
+            )
+        };
+        let figure = root.path().join("+figures/shape.svg");
+        std::fs::create_dir_all(figure.parent().expect("a folder")).expect("made");
+        std::fs::write(&figure, svg(100)).expect("written");
+        let note = root.path().join("Note.md");
+        std::fs::write(&note, "Text.\n\n![](shape.svg)\n\nMore text.\n").expect("written");
+        workspace.open(&note);
+        let height = |workspace: &mut Workspace| {
+            let pane = workspace.note.as_mut().expect("a note");
+            pane.relayout();
+            pane.view.height
+        };
+        let short = height(&mut workspace);
+        std::fs::write(&figure, svg(400)).expect("written");
+        workspace.take_in(std::slice::from_ref(&figure));
+        let tall = height(&mut workspace);
+        assert!(tall > short + 100.0, "{short} then {tall}");
+    }
+
+    #[test]
     fn the_open_note_takes_in_an_edit_and_a_profile_restyles_it() {
         let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md"]);
         let one = root.path().join("One.md");
@@ -3444,7 +3472,7 @@ mod tests {
                 .items
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Text { run, .. } => Some(run.text.clone()),
+                    Item::Text { run, .. } => Some(run.text.to_string()),
                     _ => None,
                 })
                 .collect()

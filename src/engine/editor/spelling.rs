@@ -7,6 +7,8 @@
 //! digit, an underscore, or a backslash, a word with a capital past its
 //! first letter (an acronym, a name in code), and a single letter.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use spellbook::Dictionary;
@@ -15,6 +17,7 @@ use super::vocabulary::Vocabulary;
 
 use crate::document::format::parse;
 use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
+use crate::document::layout::fonts::Quick;
 
 /// The American English dictionary pinax carries, from SCOWL by way of
 /// Hunspell; its license is beside it.
@@ -28,6 +31,9 @@ const SUGGESTIONS: usize = 5;
 /// vocabularies.
 pub struct Speller {
     dictionary: Dictionary,
+    /// What the dictionary has said of each word asked, as a note's words
+    /// are asked again at each keystroke and most come again and again.
+    known: RefCell<HashMap<String, bool, Quick>>,
 }
 
 impl Speller {
@@ -47,14 +53,23 @@ impl Speller {
                     // A line the dictionary cannot read is passed over.
                     drop(dictionary.add(line));
                 }
-                Self { dictionary }
+                Self {
+                    dictionary,
+                    known: RefCell::default(),
+                }
             })
     }
 
     /// Whether `word` is spelled rightly.
     #[must_use]
     pub fn knows(&self, word: &str) -> bool {
-        self.dictionary.check(&plain(word))
+        let said = self.known.borrow().get(word).copied();
+
+        said.unwrap_or_else(|| {
+            let knows = self.dictionary.check(&plain(word));
+            self.known.borrow_mut().insert(word.to_owned(), knows);
+            knows
+        })
     }
 
     /// The words `word` may have been meant to be, likeliest first: the
@@ -112,15 +127,18 @@ fn plain(word: &str) -> String {
 pub fn words(text: &str, tree: &SyntaxNode) -> Vec<Range<usize>> {
     let mut passed = Vec::new();
     passed_over(text, tree, 0, &mut passed);
-    passed.sort_by_key(|range| range.start);
+    // Joined and in order, so each word finds the one span it may fall in
+    // by halving.
+    let passed = crate::editor::preview::joined(passed);
 
     runs(text)
         .into_iter()
         .filter(|word| is_checked(text, word))
         .filter(|word| {
-            !passed
-                .iter()
-                .any(|range| range.start < word.end && word.start < range.end)
+            let after = passed.partition_point(|range| range.end <= word.start);
+            passed
+                .get(after)
+                .is_none_or(|range| word.end <= range.start)
         })
         .collect()
 }
@@ -253,6 +271,15 @@ mod tests {
                 "fine"
             ]
         );
+    }
+
+    #[test]
+    fn a_word_asked_again_is_answered_as_it_was() {
+        let speller = Speller::english().expect("the dictionary reads");
+        for _ in 0..2 {
+            assert!(speller.knows("received") && speller.knows("Received"));
+            assert!(!speller.knows("recieved"));
+        }
     }
 
     #[test]

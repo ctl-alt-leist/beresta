@@ -31,14 +31,23 @@ impl Line {
 /// The line holding `position`.
 #[must_use]
 pub fn line_at(text: &str, position: usize) -> Line {
+    let (from, to) = line_ends(text, position);
+    let number = 1 + text[..from].matches('\n').count();
+
+    Line { number, from, to }
+}
+
+/// Where the line holding `position` starts and ends, found without
+/// counting the lines before it.
+#[must_use]
+pub fn line_ends(text: &str, position: usize) -> (usize, usize) {
     let position = position.min(text.len());
     let from = text[..position].rfind('\n').map_or(0, |end| end + 1);
     let to = text[position..]
         .find('\n')
         .map_or(text.len(), |end| position + end);
-    let number = 1 + text[..from].matches('\n').count();
 
-    Line { number, from, to }
+    (from, to)
 }
 
 /// Line `number`, counted from 1, if the text has it.
