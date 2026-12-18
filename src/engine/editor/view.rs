@@ -434,6 +434,9 @@ struct Pieces {
     list: Vec<Piece>,
     texts: Vec<(String, Origin)>,
     maths: Vec<Span>,
+    /// The spaces after the last thing drawn, in their look, which the page
+    /// does not set but a cursor typing on steps through.
+    trailing: Option<(Range<usize>, TextLook)>,
 }
 
 impl Pieces {
@@ -441,6 +444,22 @@ impl Pieces {
         if !text.is_empty() {
             self.list.push(Piece::Text(text.to_owned(), look.clone()));
             self.texts.push((text.to_owned(), origin));
+            self.trailing = None;
+        }
+    }
+
+    /// A piece that is no text, math or a break.
+    fn other(&mut self, piece: Piece) {
+        self.list.push(piece);
+        self.trailing = None;
+    }
+
+    /// A space written from `at`, `width` bytes, after what is drawn.
+    fn written_space(&mut self, at: usize, width: usize, look: &TextLook) {
+        self.space();
+        match &mut self.trailing {
+            Some((range, _)) if range.end == at => range.end += width,
+            _ => self.trailing = Some((at..at + width, look.clone())),
         }
     }
 
@@ -673,7 +692,7 @@ impl Builder<'_> {
             } else if character.is_whitespace() || (line_start && self.in_quote && character == '>')
             {
                 if !line_start {
-                    out.space();
+                    out.written_space(position, width, look);
                 }
                 position += width;
             } else {
@@ -820,7 +839,7 @@ impl Builder<'_> {
                     self.style.math.inline_size * look.size / self.style.text.size,
                     false,
                 );
-                out.list.push(Piece::Math(set, look.clone()));
+                out.other(Piece::Math(set, look.clone()));
                 out.maths.push(span);
             }
             SyntaxKind::Citation
@@ -841,7 +860,7 @@ impl Builder<'_> {
                 out.text(&mark.0, &mark.1, Origin::Atom(span));
             }
             SyntaxKind::Strikethrough | SyntaxKind::Escape => self.inline(node, look, out),
-            SyntaxKind::HardBreak => out.list.push(Piece::Break),
+            SyntaxKind::HardBreak => out.other(Piece::Break),
             _ => {
                 let source = self.source_look(look.size);
                 self.source_text(span.start, span.end, &source, out);
@@ -898,6 +917,34 @@ impl Builder<'_> {
                 caret,
             });
             self.y += height;
+        }
+        self.trailing_stops(pieces);
+    }
+
+    /// Stops for the spaces that end `pieces`, just set, after the stop
+    /// before them on the last line: the page sets no space at a paragraph's
+    /// end, yet a cursor typing one moves on.
+    fn trailing_stops(&mut self, pieces: &Pieces) {
+        if let Some((range, look)) = &pieces.trailing {
+            let space = self.setter.space_width(look);
+            let text = self.text;
+            if let Some(line) = self.lines.last_mut() {
+                let before = line
+                    .stops
+                    .iter()
+                    .find(|stop| stop.offset == range.start)
+                    .map(|stop| stop.x);
+                if let Some(x) = before {
+                    let ends = text[range.clone()]
+                        .char_indices()
+                        .map(|(at, character)| range.start + at + character.len_utf8());
+                    let mut pen = x;
+                    for offset in ends {
+                        pen += space;
+                        line.stops.push(Stop { x: pen, offset });
+                    }
+                }
+            }
         }
     }
 
@@ -1474,17 +1521,26 @@ impl Builder<'_> {
             .collect();
         let width = self.width;
         let mut indents = false;
-        for line in blank_lines {
+        for (n, line) in blank_lines.iter().enumerate() {
             while let Some(block) = blocks.next_if(|block| block.span.start < line.from) {
                 indents = self.top_block(block, width, indents);
             }
+            // What is typed on a blank line just below another begins a
+            // paragraph, so the cursor waits where its first letter will stand.
+            let after_blank =
+                n > 0 && text::line_ends(self.text, line.from - 1).0 == blank_lines[n - 1].from;
+            let left = if after_blank && indents {
+                self.style.text.paragraph_indent
+            } else {
+                0.0
+            };
             let collapsed = self.preview.collapsed.contains(&line.from);
             let height = if collapsed {
                 self.style.text.paragraph_spacing
             } else {
                 self.style.text.size * self.style.text.line_height
             };
-            self.empty_line(0.0, height, line.from);
+            self.empty_line(left, height, line.from);
         }
         // An empty note is one blank line, so it too has a line for the
         // cursor.
@@ -2029,6 +2085,54 @@ mod tests {
         flush.text.paragraph_indent = 0.0;
         let plain = editor_at(text, 0).lay_out(&flush, &mut FontBook::new());
         assert!(x(&plain, text.find("Second").expect("the word")).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_blank_line_where_a_paragraph_would_begin_holds_the_cursor_at_its_indent() {
+        let mut indented = style();
+        indented.text.paragraph_indent = 20.0;
+        let caret_x = |text: &str| {
+            editor_at(text, text.len())
+                .lay_out(&indented, &mut FontBook::new())
+                .caret(text.len())
+                .expect("a caret")
+                .x
+        };
+        // One return continues the paragraph; the second begins the next.
+        assert!(caret_x("First one.\n").abs() < 1e-3);
+        assert!(caret_x("First one.\n\nSecond.\n").abs() < 1e-3);
+        assert!((caret_x("First one.\n\n") - 20.0).abs() < 1e-3);
+        assert!((caret_x("First one.\n\n\n") - 20.0).abs() < 1e-3);
+        // After a list or with fenced code between, no paragraph is indented.
+        assert!(caret_x("- an item\n\n").abs() < 1e-3);
+        assert!(caret_x("First one.\n\n```\ncode\n```\n\n").abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_space_typed_at_the_end_of_a_paragraph_moves_the_cursor_on() {
+        let word = view("Hello", 5).caret(5).expect("a caret").x;
+        let one = view("Hello ", 6).caret(6).expect("a caret").x;
+        let two = view("Hello  ", 7).caret(7).expect("a caret").x;
+        assert!(one > word);
+        assert!(
+            (two - one - (one - word)).abs() < 1e-3,
+            "each space as wide"
+        );
+        // Spaces within the paragraph are not its end: the word after them
+        // holds the cursor, once.
+        let within = view("Hello world", 6);
+        assert_eq!(
+            offsets(&within)
+                .iter()
+                .filter(|offset| **offset == 6)
+                .count(),
+            1
+        );
+        let math = view("a $x$", 0);
+        assert_eq!(
+            offsets(&math).iter().filter(|offset| **offset == 2).count(),
+            1
+        );
     }
 
     #[test]

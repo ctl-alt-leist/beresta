@@ -215,7 +215,7 @@ impl Setter<'_> {
     }
 
     /// The width of a space in `look`.
-    fn space_width(&mut self, look: &TextLook) -> f32 {
+    pub fn space_width(&mut self, look: &TextLook) -> f32 {
         self.shape(" ", look).iter().map(GlyphRun::width).sum()
     }
 
