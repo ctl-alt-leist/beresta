@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 938" width="960" height="938" font-family="Charter, 'Iowan Old Style', Georgia, 'Times New Roman', serif">
+<defs><marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4a7ab5"/></marker><marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b5574b"/></marker><marker id="ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8c959f"/></marker></defs>
+<rect x="70" y="20" width="430" height="61" rx="6" fill="none" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="45" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">project folder</text>
+<text x="84" y="66" font-size="13" fill="#6e7781" text-anchor="start">the editor, Helix, scripts, and Finder all write here</text>
+<rect x="70" y="171" width="430" height="112" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="196" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">scan/</text>
+<text x="84" y="217" font-size="13" fill="#6e7781" text-anchor="start">walk the folder; the path rule says what is shared (content,</text>
+<text x="84" y="234" font-size="13" fill="#6e7781" text-anchor="start">+ paths, profiles; never _ or hidden); size and time against</text>
+<text x="84" y="251" font-size="13" fill="#6e7781" text-anchor="start">the index pick what to read; changed files are hashed into</text>
+<text x="84" y="268" font-size="13" fill="#6e7781" text-anchor="start">blobs</text>
+<rect x="70" y="317" width="430" height="95" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="342" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">History::record</text>
+<text x="84" y="363" font-size="13" fill="#6e7781" text-anchor="start">a snapshot of every path's blob; a revision naming it and its</text>
+<text x="84" y="380" font-size="13" fill="#6e7781" text-anchor="start">parent, appended to this device's log, or joined to the open</text>
+<text x="84" y="397" font-size="13" fill="#6e7781" text-anchor="start">revision while it is recent, unnamed, and unsent</text>
+<rect x="70" y="446" width="430" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="471" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">.pinax/history/</text>
+<text x="84" y="492" font-size="13" fill="#6e7781" text-anchor="start">objects/, logs/, index, sent, conflicts, home.toml, lock</text>
+<rect x="70" y="541" width="430" height="112" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="566" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">History::take</text>
+<text x="84" y="587" font-size="13" fill="#6e7781" text-anchor="start">for each other device's head: already ours, nothing; ahead of</text>
+<text x="84" y="604" font-size="13" fill="#6e7781" text-anchor="start">ours, take its state; apart from ours, merge from the common</text>
+<text x="84" y="621" font-size="13" fill="#6e7781" text-anchor="start">ancestor, path by path, text by line, with overlaps kept as</text>
+<text x="84" y="638" font-size="13" fill="#6e7781" text-anchor="start">conflicts</text>
+<rect x="70" y="687" width="430" height="95" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="712" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">History::apply</text>
+<text x="84" y="733" font-size="13" fill="#6e7781" text-anchor="start">write what changed into the folder, each file atomically; a</text>
+<text x="84" y="750" font-size="13" fill="#6e7781" text-anchor="start">file changed since the scan is merged with what arrives,</text>
+<text x="84" y="767" font-size="13" fill="#6e7781" text-anchor="start">never replaced</text>
+<rect x="70" y="816" width="430" height="78" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="84" y="841" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">send</text>
+<text x="84" y="862" font-size="13" fill="#6e7781" text-anchor="start">revisions not yet sent, parents first, with the blobs their</text>
+<text x="84" y="879" font-size="13" fill="#6e7781" text-anchor="start">parents lacked; then the log</text>
+<path d="M 285 285 L 285 314" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
+<path d="M 285 414 L 285 443" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
+<path d="M 285 655 L 285 684" fill="none" stroke="#b5574b" stroke-width="1.6" marker-end="url(#red)"/>
+<path d="M 285 784 L 285 813" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
+<path d="M 285 83 L 285 168" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
+<rect x="40" y="121" width="490" height="797" rx="10" fill="none" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="56" y="145" font-size="13" fill="#6e7781" text-anchor="start" font-style="italic">the pinax engine: history/</text>
+<rect x="690" y="446" width="240" height="448" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
+<text x="704" y="471" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">storage</text>
+<text x="704" y="496" font-size="12.5" fill="#6e7781" text-anchor="start">objects/ab/cdef…</text>
+<text x="704" y="513" font-size="12.5" fill="#6e7781" text-anchor="start">logs/&lt;device&gt;</text>
+<text x="704" y="540" font-size="12.5" fill="#6e7781" text-anchor="start" font-style="italic">a synced folder today;</text>
+<text x="704" y="557" font-size="12.5" fill="#6e7781" text-anchor="start" font-style="italic">later S3 and WebDAV</text>
+<path d="M 688 524 L 325 524 L 325 538" fill="none" stroke="#b5574b" stroke-width="1.6" marker-end="url(#red)"/>
+<text x="552" y="480" font-size="12.5" fill="#b5574b" text-anchor="start" font-style="italic">other devices' logs,</text>
+<text x="552" y="497" font-size="12.5" fill="#b5574b" text-anchor="start" font-style="italic">then the objects</text>
+<text x="552" y="514" font-size="12.5" fill="#b5574b" text-anchor="start" font-style="italic">they need</text>
+<path d="M 502 855 L 687 855" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
+<text x="552" y="825" font-size="12.5" fill="#4a7ab5" text-anchor="start" font-style="italic">this device's</text>
+<text x="552" y="842" font-size="12.5" fill="#4a7ab5" text-anchor="start" font-style="italic">revisions</text>
+<path d="M 68 734 L 25 734 L 25 50 L 67 50" fill="none" stroke="#b5574b" stroke-width="1.6" marker-end="url(#red)"/>
+</svg>

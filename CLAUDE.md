@@ -12,7 +12,10 @@ working here means pinax.
 ## Orientation
 
 - `docs/1. Plan.md`: decisions, constraints, the order of work, and the current milestone. Read it first.
-- `docs/2. Architecture.md`: the engine and the repository. `docs/README.md` indexes the rest.
+- `docs/2. Architecture.md`: the engine and the repository. The rest of `docs/` is numbered in
+  reading order, and `docs/` is itself a pinax project (the `book` profile). It must read as plain
+  Markdown on GitHub too: no pinax-only constructs, figures as `![…](+figures/name.svg)`, and no
+  hand-numbered sections, which the profile numbers.
 - The earlier editor (`~/Repository/doctor-rs/`, branch `sync-design`) is the last and best statement of
   the behavior. Its TypeScript in `src/` is the specification to port into Rust, and its tests in
   `tests/e2e/` list the behaviors. Where the earlier compiler and the earlier editor disagree, the editor
