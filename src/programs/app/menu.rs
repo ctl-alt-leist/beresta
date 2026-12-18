@@ -89,8 +89,10 @@ pub enum Deed {
     Export(Scope),
     /// Syncs the vault's projects now.
     SyncNow,
-    /// Asks for a folder for the open note's project to sync through.
-    SyncThrough,
+    /// Has the vault's projects sync, or stop.
+    SyncVault,
+    /// Has this device sync in the background, or stop.
+    SyncInBackground,
     /// Saves and quits.
     Quit,
 }
@@ -136,8 +138,10 @@ pub enum Choice {
     Export(Scope),
     /// Syncs the vault's projects now.
     SyncNow,
-    /// Asks for a folder for the open note's project to sync through.
-    SyncThrough,
+    /// Has the vault's projects sync, or stop.
+    SyncVault,
+    /// Has this device sync in the background, or stop.
+    SyncInBackground,
     /// Saves the note.
     Save,
     /// Undoes.
@@ -222,7 +226,8 @@ impl Choice {
             Self::File(action) => Deed::File(action),
             Self::Export(scope) => Deed::Export(scope),
             Self::SyncNow => Deed::SyncNow,
-            Self::SyncThrough => Deed::SyncThrough,
+            Self::SyncVault => Deed::SyncVault,
+            Self::SyncInBackground => Deed::SyncInBackground,
             Self::Save => press("s", COMMAND),
             Self::Undo => press("z", COMMAND),
             Self::Redo => press("z", COMMAND | shift),
@@ -296,6 +301,8 @@ impl Choice {
             Self::Citations(style) => Some(shown.citations == style),
             Self::Spelling => Some(shown.is_spelling),
             Self::Profile(n) => Some(shown.profile == Some(n)),
+            Self::SyncVault => Some(shown.syncs.is_vault_synced),
+            Self::SyncInBackground => Some(shown.syncs.is_in_background),
             _ => None,
         }
     }
@@ -365,7 +372,9 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                     "Sync",
                     vec![
                         Item("Sync Now", Choice::SyncNow),
-                        Item("Sync Project Through Folder…", Choice::SyncThrough),
+                        Separator,
+                        Mark("Sync This Vault", Choice::SyncVault),
+                        Mark("Sync in the Background", Choice::SyncInBackground),
                     ],
                 ),
                 Separator,
@@ -903,6 +912,10 @@ mod tests {
             citations: CitationStyle::Numbered,
             is_spelling: false,
             profile: Some(1),
+            syncs: pinax_app::sync::Syncs {
+                is_vault_synced: true,
+                is_in_background: false,
+            },
         };
         let marks: Vec<&str> = marked
             .iter()
@@ -910,6 +923,8 @@ mod tests {
             .map(|(text, _, _)| *text)
             .collect();
         assert_eq!(marks, ["Outline", "Reader", "By Number"]);
+        assert_eq!(Choice::SyncVault.is_marked(shown), Some(true));
+        assert_eq!(Choice::SyncInBackground.is_marked(shown), Some(false));
         assert_eq!(Choice::Profile(1).is_marked(shown), Some(true));
         assert_eq!(Choice::Profile(0).is_marked(shown), Some(false));
         let unmarked: Vec<_> = menus

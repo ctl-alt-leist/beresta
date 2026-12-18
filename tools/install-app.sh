@@ -9,6 +9,9 @@
 # On Linux it installs the program to ~/.local/bin with a desktop entry and
 # the icon, so it appears among the applications.
 #
+# The pinax command goes in beside the app, so the background sync, which
+# runs it, has the same build as the app.
+#
 # Usage: tools/install-app.sh [--no-build]
 set -e
 cd "$(dirname "$0")/.."
@@ -16,13 +19,14 @@ cd "$(dirname "$0")/.."
 NAME="pinax"
 EXECUTABLE="pinax-app"
 BUILT="target/release/$EXECUTABLE"
+COMMAND="target/release/pinax"
 ICON_DIR="src/programs/app/icon"
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 
 if [ "$1" != "--no-build" ]; then
-    cargo build --release -p pinax-app
+    cargo build --release -p pinax-app -p pinax-cli
 fi
-if [ ! -x "$BUILT" ]; then
+if [ ! -x "$BUILT" ] || [ ! -x "$COMMAND" ]; then
     echo "install: no build at $BUILT; build first" >&2
     exit 1
 fi
@@ -34,6 +38,7 @@ install_macos() {
     rm -rf "$BUNDLE"
     mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
     cp "$BUILT" "$BUNDLE/Contents/MacOS/$EXECUTABLE"
+    cp "$COMMAND" "$BUNDLE/Contents/MacOS/pinax"
     cp "$ICON_DIR/icon.icns" "$BUNDLE/Contents/Resources/$NAME.icns"
     cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,6 +96,11 @@ PLIST
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET"
     echo "installed $TARGET ($(git rev-parse --short HEAD)$(git diff --quiet || echo '+changes'))"
 
+    # The background sync, if it runs, starts again on the new build.
+    if [ -f "$HOME/Library/LaunchAgents/org.pinax.sync.plist" ]; then
+        launchctl kickstart -k "gui/$(id -u)/org.pinax.sync" > /dev/null 2>&1 || true
+    fi
+
     if [ "$WAS_RUNNING" = 1 ]; then
         open "$TARGET"
     fi
@@ -100,6 +110,7 @@ install_linux() {
     DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
     mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/$NAME"
     install -m 755 "$BUILT" "$HOME/.local/bin/$EXECUTABLE"
+    install -m 755 "$COMMAND" "$HOME/.local/bin/pinax"
     cp "$ICON_DIR/icon.png" "$DATA/$NAME/icon.png"
     cat > "$DATA/applications/$NAME.desktop" <<DESKTOP
 [Desktop Entry]

@@ -1,0 +1,280 @@
+//! Who the history belongs to: a project, named once and the same on every
+//! device it syncs to, however its folder is named or moved; and a device,
+//! named by the machine it is, so a copied folder or a migrated disk never
+//! makes two machines one.
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use crate::history::HistoryError;
+use crate::history::store::write_atomically;
+use crate::project::paths::{PROJECT_DIRECTORY, PROJECT_FILE};
+
+/// The variable naming this device, for a test or a second setup on one
+/// machine: its id is made from the name, and it is shown by it.
+pub const DEVICE_VARIABLE: &str = "PINAX_DEVICE";
+
+/// The letters of an id: digits and lowercase letters, without the `i`,
+/// `l`, `o`, and `u` that read as other characters.
+const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// An id, eight letters in two groups, `7k2m-9xqd`: short enough to read
+/// aloud, and with forty bits, enough that a writer's projects and devices
+/// never share one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Id(String);
+
+impl Id {
+    /// The id made from `seed`, the same each time.
+    #[must_use]
+    pub fn of(seed: &[u8]) -> Self {
+        let hash = blake3::hash(seed);
+        let bits = hash
+            .as_bytes()
+            .iter()
+            .take(5)
+            .fold(0_u64, |bits, byte| (bits << 8) | u64::from(*byte));
+        let letters: String = (0..8)
+            .rev()
+            .map(|place| {
+                char::from(ALPHABET[usize::try_from((bits >> (5 * place)) & 31).unwrap_or(0)])
+            })
+            .collect();
+
+        Self(format!("{}-{}", &letters[..4], &letters[4..]))
+    }
+
+    /// A new id, unlike any made before.
+    #[must_use]
+    pub fn fresh() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let seed = format!(
+            "{:?} {} {} {:p}",
+            SystemTime::now(),
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed),
+            &MADE,
+        );
+
+        Self::of(seed.as_bytes())
+    }
+
+    /// The id as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+// ============================================================================
+// Devices
+// ============================================================================
+
+/// A device, as the history knows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Its id, which names its log.
+    pub id: String,
+    /// The name it is shown by.
+    pub name: String,
+}
+
+impl Device {
+    /// This device: named by `PINAX_DEVICE` when it is set, and otherwise by
+    /// the machine, its id made from the machine's own identifier, which a
+    /// copied folder or a disk moved to a new machine does not carry.
+    #[must_use]
+    pub fn this() -> Self {
+        static THIS: OnceLock<Device> = OnceLock::new();
+        let device = match std::env::var(DEVICE_VARIABLE) {
+            Ok(name) if !name.is_empty() => Self {
+                id: Id::of(format!("pinax device {name}").as_bytes()).to_string(),
+                name,
+            },
+            _ => THIS
+                .get_or_init(|| Self {
+                    id: Id::of(format!("pinax device {}", machine()).as_bytes()).to_string(),
+                    name: machine_name(),
+                })
+                .clone(),
+        };
+
+        device
+    }
+}
+
+/// The machine's own identifier: the Mac's hardware UUID, Linux's machine
+/// id, or failing those an id made once and kept in the configuration
+/// folder.
+fn machine() -> String {
+    let found = if cfg!(target_os = "macos") {
+        command("ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"]).and_then(|listing| {
+            listing
+                .lines()
+                .find(|line| line.contains("IOPlatformUUID"))
+                .and_then(|line| line.rsplit('"').nth(1))
+                .map(str::to_owned)
+        })
+    } else {
+        fs::read_to_string("/etc/machine-id")
+            .ok()
+            .map(|id| id.trim().to_owned())
+    };
+
+    found
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(kept_machine_id)
+}
+
+/// An identifier made once for a machine that offers none, kept in the
+/// configuration folder.
+fn kept_machine_id() -> String {
+    #[derive(Serialize, Deserialize)]
+    struct Kept {
+        machine: String,
+    }
+    let path = crate::config::folder().map(|folder| folder.join("machine.toml"));
+    let kept = path
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<Kept>(&text).ok());
+
+    kept.map_or_else(
+        || {
+            let machine = Id::fresh().to_string();
+            if let (Some(path), Ok(text)) = (
+                &path,
+                toml::to_string(&Kept {
+                    machine: machine.clone(),
+                }),
+            ) {
+                // Unkept, the id is made again next time: a new device, not a
+                // wrong one.
+                let _ = write_atomically(path, text.as_bytes());
+            }
+            machine
+        },
+        |kept| kept.machine,
+    )
+}
+
+/// The name the machine is shown by: the Mac's computer name, or else its
+/// host name.
+fn machine_name() -> String {
+    let computer = if cfg!(target_os = "macos") {
+        command("scutil", &["--get", "ComputerName"])
+    } else {
+        None
+    };
+
+    computer
+        .or_else(|| command("hostname", &["-s"]))
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty() && !name.contains('\n'))
+        .unwrap_or_else(|| "this device".to_owned())
+}
+
+/// What a command prints, when it runs and succeeds.
+fn command(program: &str, arguments: &[&str]) -> Option<String> {
+    std::process::Command::new(program)
+        .args(arguments)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+}
+
+// ============================================================================
+// Projects
+// ============================================================================
+
+/// What `.pinax/project.toml` holds.
+#[derive(Serialize, Deserialize)]
+struct ProjectFile {
+    id: String,
+}
+
+fn project_file(root: &Path) -> PathBuf {
+    root.join(PROJECT_DIRECTORY).join(PROJECT_FILE)
+}
+
+/// The id of the project at `root`, if it has been given one.
+#[must_use]
+pub fn project_id(root: &Path) -> Option<String> {
+    fs::read_to_string(project_file(root))
+        .ok()
+        .and_then(|text| toml::from_str::<ProjectFile>(&text).ok())
+        .map(|file| file.id)
+}
+
+/// The id of the project at `root`, given it now if it has none.
+///
+/// # Errors
+///
+/// The project's file cannot be written.
+pub fn project_id_or_new(root: &Path) -> Result<String, HistoryError> {
+    match project_id(root) {
+        Some(id) => Ok(id),
+        None => set_project_id(root, &Id::fresh().to_string()),
+    }
+}
+
+/// Gives the project at `root` the id `id`, and returns it.
+///
+/// # Errors
+///
+/// The project's file cannot be written.
+pub fn set_project_id(root: &Path, id: &str) -> Result<String, HistoryError> {
+    let file = ProjectFile { id: id.to_owned() };
+    let text = toml::to_string(&file).map_err(|error| HistoryError::Settings(error.to_string()))?;
+    write_atomically(&project_file(root), text.as_bytes())?;
+
+    Ok(file.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_is_eight_plain_letters_in_two_groups_the_same_for_the_same_seed() {
+        let id = Id::of(b"a seed");
+        assert_eq!(id, Id::of(b"a seed"));
+        assert_ne!(id, Id::of(b"another seed"));
+        let text = id.to_string();
+        assert_eq!(text.len(), 9);
+        assert_eq!(&text[4..5], "-");
+        assert!(
+            text.chars()
+                .filter(|letter| *letter != '-')
+                .all(|letter| { ALPHABET.contains(&u8::try_from(letter).unwrap_or(0)) })
+        );
+        // All forty bits count: ids made from many seeds are all different.
+        let made: std::collections::HashSet<Id> =
+            (0..2000).map(|n: u32| Id::of(&n.to_le_bytes())).collect();
+        assert_eq!(made.len(), 2000);
+        assert_ne!(Id::fresh(), Id::fresh());
+    }
+
+    #[test]
+    fn a_project_is_given_an_id_once() {
+        let root = tempfile::tempdir().expect("a folder");
+        fs::create_dir_all(root.path().join(".pinax")).expect("a project");
+        assert_eq!(project_id(root.path()), None);
+        let id = project_id_or_new(root.path()).expect("given");
+        assert_eq!(project_id_or_new(root.path()).expect("kept"), id);
+        assert_eq!(project_id(root.path()), Some(id));
+    }
+}

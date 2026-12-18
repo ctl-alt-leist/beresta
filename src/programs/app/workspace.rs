@@ -199,6 +199,8 @@ pub struct Shown {
     /// The place of the profile in force in the open note's project's
     /// list, if it is there.
     pub profile: Option<usize>,
+    /// How the vault and this device sync.
+    pub syncs: crate::sync::Syncs,
 }
 
 /// What the pages on the desk are.
@@ -331,6 +333,8 @@ pub struct Workspace {
     /// The quiet word of the last sync, for the status bar: that it synced,
     /// is waiting, or left conflicts; none when nothing in the vault syncs.
     pub sync_word: Option<String>,
+    /// How the vault and this device sync, as last read.
+    pub syncs: crate::sync::Syncs,
     /// The profile notes are set, paged, and exported through, once chosen
     /// here; until then, and in a project without it, the project's own.
     pub profile: Option<String>,
@@ -374,6 +378,7 @@ impl Workspace {
             citations: None,
             profile: None,
             sync_word: None,
+            syncs: crate::sync::Syncs::of(root),
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
@@ -834,6 +839,7 @@ impl Workspace {
                 .note
                 .as_ref()
                 .and_then(|pane| pane.profiles.iter().position(|name| *name == pane.profile)),
+            syncs: self.syncs,
         }
     }
 

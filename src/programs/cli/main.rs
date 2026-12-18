@@ -85,26 +85,32 @@ enum Command {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
-    /// Record the project, take in other devices' changes, and leave this
-    /// device's for them.
+    /// Record each project, take in other devices' changes, and leave this
+    /// device's for them: every project of the vaults this device syncs, or
+    /// the one holding the path given.
     Sync {
-        /// A file or directory inside the project.
-        #[arg(default_value = ".")]
-        path: PathBuf,
-        /// Sync through this folder from now on (iCloud Drive, Dropbox,
-        /// Syncthing, or a shared disk).
-        #[arg(long, value_name = "FOLDER")]
-        to: Option<PathBuf>,
-        /// List the conflicts left to settle.
-        #[arg(long, conflicts_with_all = ["resolve", "every"])]
+        /// A file or directory inside the one project to sync.
+        path: Option<PathBuf>,
+        /// Keep syncing, as soon as anything changes, until stopped.
+        #[arg(long, conflicts_with_all = ["path", "status", "resolve", "background"])]
+        watch: bool,
+        /// List the conflicts left to settle in the project.
+        #[arg(long, conflicts_with_all = ["resolve", "background"])]
         status: bool,
         /// Mark the conflict at this file as settled.
-        #[arg(long, value_name = "FILE", conflicts_with = "every")]
+        #[arg(long, value_name = "FILE", conflicts_with = "background")]
         resolve: Option<PathBuf>,
-        /// Keep syncing, this many seconds apart.
-        #[arg(long, value_name = "SECONDS")]
-        every: Option<u64>,
+        /// Sync in the background from login on, or stop.
+        #[arg(long, value_name = "SWITCH")]
+        background: Option<Switch>,
     },
+}
+
+/// On or off.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 /// The project a command works on.
@@ -185,23 +191,23 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         }
         Command::Sync {
             path,
-            to,
+            watch,
             status,
             resolve,
-            every,
+            background,
         } => {
-            let mut history = History::open(path)?;
-            let request = commands::history::SyncRequest {
-                to: to.as_deref(),
-                status: *status,
-                resolve: resolve.as_deref(),
-                every: *every,
-            };
-            Ok(commands::history::sync(
-                &mut history,
-                &request,
-                &mut output,
-            )?)
+            let here = PathBuf::from(".");
+            Ok(match (watch, status, resolve, background) {
+                (true, ..) => commands::sync::watch(&mut output)?,
+                (_, true, ..) => {
+                    commands::sync::status(path.as_ref().unwrap_or(&here), &mut output)?
+                }
+                (_, _, Some(file), _) => commands::sync::resolve(file, &mut output)?,
+                (.., Some(switch)) => {
+                    commands::sync::background(*switch == Switch::On, &mut output)?
+                }
+                _ => commands::sync::once(path.as_deref(), &mut output)?,
+            })
         }
     }?;
     output.flush()?;

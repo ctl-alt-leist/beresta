@@ -185,10 +185,19 @@ fn build_writes_the_pdf_beside_the_directory_built() {
     assert!(!project.join("1. Start.pdf.partial").exists());
 }
 
-fn pinax_in(directory: &std::path::Path, arguments: &[&str]) -> Output {
+/// Runs `pinax` in `directory` as the device `name`, with the configuration
+/// folder `config`.
+fn pinax_as(
+    directory: &std::path::Path,
+    name: &str,
+    config: &std::path::Path,
+    arguments: &[&str],
+) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pinax"))
         .args(arguments)
         .current_dir(directory)
+        .env("PINAX_DEVICE", name)
+        .env("PINAX_CONFIG_DIR", config)
         .output()
         .expect("the pinax command runs")
 }
@@ -196,20 +205,32 @@ fn pinax_in(directory: &std::path::Path, arguments: &[&str]) -> Output {
 #[test]
 fn history_names_restores_and_syncs_a_project() {
     let place = tempfile::tempdir().expect("a temporary directory");
-    let desk = place.path().join("desk");
-    let pad = place.path().join("pad");
     let cloud = place.path().join("cloud");
-    for root in [&desk, &pad] {
-        std::fs::create_dir_all(root.join(".pinax/profiles")).expect("a project");
+    let mut devices = Vec::new();
+    for name in ["desk", "pad"] {
+        let vault = place.path().join(name).join("Notebook");
+        let config = place.path().join(name).join("config");
+        std::fs::create_dir_all(&vault).expect("a vault");
+        std::fs::create_dir_all(&config).expect("a configuration folder");
+        std::fs::write(
+            config.join("sync.toml"),
+            format!("folder = {cloud:?}\nvaults = [{vault:?}]\n"),
+        )
+        .expect("the settings are written");
+        devices.push((name, vault, config));
     }
-    let note = desk.join("1. Fibers.md");
+    let (desk, pad) = (&devices[0], &devices[1]);
+    let book = desk.1.join("Physics/Book");
+    std::fs::create_dir_all(book.join(".pinax/profiles")).expect("a project");
+    let note = book.join("1. Fibers.md");
     std::fs::write(&note, "Draft.\n").expect("written");
+    let on_desk = |arguments: &[&str]| pinax_as(&book, desk.0, &desk.2, arguments);
 
-    let named = pinax_in(&desk, &["history", "--name", "first draft"]);
+    let named = on_desk(&["history", "--name", "first draft"]);
     assert!(stdout(&named).starts_with("named "), "{}", stdout(&named));
 
     std::fs::write(&note, "Rewritten.\n").expect("written");
-    let restored = pinax_in(&desk, &["restore", "first draft", "1. Fibers.md"]);
+    let restored = on_desk(&["restore", "first draft", "1. Fibers.md"]);
     assert_eq!(
         stdout(&restored).lines().nth(1),
         Some("  1. Fibers.md"),
@@ -218,21 +239,80 @@ fn history_names_restores_and_syncs_a_project() {
     );
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "Draft.\n");
 
-    let listed = stdout(&pinax_in(&desk, &["history", "--file", "1. Fibers.md"]));
+    let listed = stdout(&on_desk(&["history", "--file", "1. Fibers.md"]));
     assert_eq!(listed.lines().count(), 3, "{listed}");
     assert!(listed.contains("\"first draft\""), "{listed}");
 
-    let cloud_text = cloud.to_string_lossy().into_owned();
-    let sent = pinax_in(&desk, &["sync", "--to", &cloud_text]);
+    let sent = on_desk(&["sync"]);
     assert!(sent.status.success(), "{}", stdout(&sent));
-    let received = pinax_in(&pad, &["sync", "--to", &cloud_text]);
+    assert!(
+        stdout(&sent).starts_with("Physics/Book: sent "),
+        "{}",
+        stdout(&sent)
+    );
+    let received = pinax_as(&pad.1, pad.0, &pad.2, &["sync"]);
     assert!(
         stdout(&received).contains("wrote 1 files"),
         "{}",
         stdout(&received)
     );
     assert_eq!(
-        std::fs::read_to_string(pad.join("1. Fibers.md")).expect("read"),
+        std::fs::read_to_string(pad.1.join("Physics/Book/1. Fibers.md")).expect("read"),
         "Draft.\n"
     );
+    let unsynced = pinax_as(&pad.1, pad.0, &place.path().join("none"), &["sync"]);
+    assert!(
+        stdout(&unsynced).starts_with("no vault syncs yet"),
+        "{}",
+        stdout(&unsynced)
+    );
+}
+
+#[test]
+fn a_change_saved_on_one_device_reaches_the_other_while_both_watch() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let cloud = place.path().join("cloud");
+    let mut watchers = Vec::new();
+    let mut vaults = Vec::new();
+    for name in ["desk", "pad"] {
+        let vault = place.path().join(name).join("Notebook");
+        let config = place.path().join(name).join("config");
+        std::fs::create_dir_all(&vault).expect("a vault");
+        std::fs::create_dir_all(&config).expect("a configuration folder");
+        std::fs::write(
+            config.join("sync.toml"),
+            format!("folder = {cloud:?}\nvaults = [{vault:?}]\n"),
+        )
+        .expect("the settings are written");
+        if name == "desk" {
+            std::fs::create_dir_all(vault.join("Book/.pinax")).expect("a project");
+            std::fs::write(vault.join("Book/1. One.md"), "First.\n").expect("written");
+        }
+        watchers.push(
+            Command::new(env!("CARGO_BIN_EXE_pinax"))
+                .args(["sync", "--watch"])
+                .env("PINAX_DEVICE", name)
+                .env("PINAX_CONFIG_DIR", &config)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("the watcher starts"),
+        );
+        vaults.push(vault);
+    }
+    let arrived = |path: &str, text: &str| {
+        (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::fs::read_to_string(vaults[1].join(path)).is_ok_and(|read| read == text)
+        })
+    };
+    let first = arrived("Book/1. One.md", "First.\n");
+
+    std::fs::write(vaults[0].join("Book/1. One.md"), "Second.\n").expect("written");
+    let second = arrived("Book/1. One.md", "Second.\n");
+    for mut watcher in watchers {
+        drop(watcher.kill());
+        drop(watcher.wait());
+    }
+    assert!(first, "the project reached the other device");
+    assert!(second, "the change reached the other device");
 }

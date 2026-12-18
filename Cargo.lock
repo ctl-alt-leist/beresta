@@ -2661,6 +2661,7 @@ name = "pinax-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "notify",
  "pinax",
  "tempfile",
  "thiserror 2.0.21",

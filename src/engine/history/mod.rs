@@ -4,10 +4,12 @@
 //! [`History`] is the whole of it as a program uses it: record what the folder
 //! holds, name a revision, list and restore, and sync with other devices.
 
+pub mod identity;
 pub mod merge;
 pub mod scan;
 pub mod storage;
 pub mod store;
+pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -17,6 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::project::{ProjectError, find_root};
+pub use identity::Device;
+use identity::{Id, project_id, project_id_or_new, set_project_id};
 use merge::{Conflict, ConflictKind, ancestors, common_ancestor, merge_snapshots, merge_text};
 use scan::{Index, scan};
 use storage::Storage;
@@ -61,21 +65,21 @@ impl HistoryError {
     }
 }
 
-/// This device, as the history knows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Device {
-    /// Its identity, made once and never changed; it names its log.
-    pub id: String,
-    /// The name it is shown by.
-    pub name: String,
-}
+/// The file in the configuration folder that says how this device records
+/// and syncs.
+pub const SETTINGS_FILE: &str = "sync.toml";
 
-/// The device's settings for this project's history.
+/// How this device records and syncs, as `sync.toml` in the configuration
+/// folder says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The folder the project syncs through, if it syncs.
-    pub storage: Option<PathBuf>,
+    /// The folder every project syncs through, each in a folder named by
+    /// its id; unset, iCloud Drive's `pinax` folder, when iCloud Drive is
+    /// here.
+    pub folder: Option<PathBuf>,
+    /// The vaults whose projects sync.
+    pub vaults: Vec<PathBuf>,
     /// How many minutes without a change close a revision; until then
     /// further changes join it.
     pub session_minutes: u64,
@@ -84,9 +88,95 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            storage: None,
+            folder: None,
+            vaults: Vec::new(),
             session_minutes: 10,
         }
+    }
+}
+
+impl Settings {
+    /// The settings in the configuration folder, or the defaults when it
+    /// has none; a path written from `~` is read from the home folder.
+    ///
+    /// # Errors
+    ///
+    /// The file is there and cannot be read.
+    pub fn load() -> Result<Self, HistoryError> {
+        let path = crate::config::folder().map(|folder| folder.join(SETTINGS_FILE));
+        let read: Option<Self> = path.map(|path| read_toml(&path)).transpose()?.flatten();
+        let settings = read.unwrap_or_default();
+
+        Ok(Self {
+            folder: settings.folder.map(|folder| from_home(&folder)),
+            vaults: settings
+                .vaults
+                .iter()
+                .map(|vault| from_home(vault))
+                .collect(),
+            ..settings
+        })
+    }
+
+    /// Saves the settings to the configuration folder, a path within the
+    /// home folder written from `~`.
+    ///
+    /// # Errors
+    ///
+    /// There is no configuration folder, or it cannot be written.
+    pub fn save(&self) -> Result<(), HistoryError> {
+        let path = crate::config::folder()
+            .map(|folder| folder.join(SETTINGS_FILE))
+            .ok_or_else(|| HistoryError::Settings("no configuration folder".to_owned()))?;
+        let written = Self {
+            folder: self.folder.as_deref().map(to_home),
+            vaults: self.vaults.iter().map(|vault| to_home(vault)).collect(),
+            ..self.clone()
+        };
+
+        write_toml(&path, &written)
+    }
+
+    /// The folder projects sync through: the one set, or iCloud Drive's.
+    #[must_use]
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.folder.clone().or_else(icloud_folder)
+    }
+
+    /// The folder the project with id `project` syncs through.
+    #[must_use]
+    pub fn storage_of(&self, project: &str) -> Option<PathBuf> {
+        self.folder().map(|folder| folder.join(project))
+    }
+}
+
+/// The `pinax` folder of iCloud Drive, when this device has iCloud Drive.
+#[must_use]
+pub fn icloud_folder() -> Option<PathBuf> {
+    let drive = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join("Library/Mobile Documents/com~apple~CloudDocs"));
+
+    drive
+        .filter(|drive| cfg!(target_os = "macos") && drive.is_dir())
+        .map(|drive| drive.join("pinax"))
+}
+
+/// `path` with a leading `~` read as the home folder.
+fn from_home(path: &Path) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match (path.strip_prefix("~"), home) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// `path` written from `~` when it is within the home folder.
+fn to_home(path: &Path) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().map(|home| path.strip_prefix(home)) {
+        Some(Ok(rest)) => Path::new("~").join(rest),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -127,22 +217,21 @@ pub struct SyncReport {
     pub conflicts: Vec<Conflict>,
 }
 
-const DEVICE_FILE: &str = "device.toml";
-const SETTINGS_FILE: &str = "settings.toml";
+const HOME_FILE: &str = "home.toml";
+/// The project's id file, as the history names its path.
+const PROJECT_PATH: &str = ".pinax/project.toml";
 const SENT_FILE: &str = "sent";
 const CONFLICTS_FILE: &str = "conflicts";
+/// What an earlier store kept of its device and its settings, read once and
+/// removed.
+const FORMER_FILES: [&str; 2] = ["device.toml", "settings.toml"];
 
-/// The folder the project at `root` syncs through, read without beginning
-/// a history for a project that has none; none when it does not sync.
-#[must_use]
-pub fn sync_folder(root: &Path) -> Option<PathBuf> {
-    let settings = root
-        .join(crate::project::paths::PROJECT_DIRECTORY)
-        .join(store::HISTORY_DIRECTORY)
-        .join(SETTINGS_FILE);
-    let read: Option<Settings> = read_toml(&settings).ok().flatten();
-
-    read.and_then(|settings| settings.storage)
+/// Which device keeps a store, and in which folder: a store found kept by
+/// another device, or in another folder, was carried there.
+#[derive(Serialize, Deserialize)]
+struct Home {
+    device: String,
+    folder: PathBuf,
 }
 
 /// A project's history on this device.
@@ -150,6 +239,7 @@ pub struct History {
     root: PathBuf,
     store: Store,
     device: Device,
+    project: String,
     index: Index,
     settings: Settings,
 }
@@ -161,19 +251,73 @@ impl History {
     ///
     /// No project holds `start`, or the store cannot be opened.
     pub fn open(start: &Path) -> Result<Self, HistoryError> {
+        Self::open_as(start, Device::this())
+    }
+
+    /// The history of the project holding `start`, kept by `device`.
+    ///
+    /// # Errors
+    ///
+    /// No project holds `start`, or the store cannot be opened.
+    pub fn open_as(start: &Path, device: Device) -> Result<Self, HistoryError> {
         let root = find_root(start)?;
         let store = Store::open(&root)?;
-        let device = load_or_make_device(&store)?;
         let index = Index::load(&store)?;
-        let settings = read_toml(&store.directory().join(SETTINGS_FILE))?.unwrap_or_default();
-
-        Ok(Self {
+        let mut history = Self {
             root,
             store,
             device,
+            project: String::new(),
             index,
-            settings,
-        })
+            settings: Settings::load()?,
+        };
+        history.settle_home()?;
+
+        Ok(history)
+    }
+
+    /// Settles the project's id and this device's place in the store, for a
+    /// store carried here from elsewhere. A copy of a project, whose folder
+    /// still holds the original, becomes a project of its own with a new
+    /// id; a store kept by another device, on a disk moved to this machine,
+    /// is carried on from where that device left it.
+    fn settle_home(&mut self) -> Result<(), HistoryError> {
+        let directory = self.store.directory().to_path_buf();
+        let home: Option<Home> = read_toml(&directory.join(HOME_FILE))?;
+        let former: Option<Device> = read_toml(&directory.join(FORMER_FILES[0])).ok().flatten();
+        let keeper = home
+            .as_ref()
+            .map(|home| home.device.clone())
+            .or(former.map(|device| device.id));
+        let here = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let mut project = project_id_or_new(&self.root)?;
+        let is_copy = home.is_some_and(|home| {
+            home.folder != here && project_id(&home.folder).as_deref() == Some(project.as_str())
+        });
+        if is_copy {
+            project = set_project_id(&self.root, &Id::fresh().to_string())?;
+        }
+        if let Some(keeper) = keeper.filter(|keeper| *keeper != self.device.id) {
+            let mut log = self.store.log(&self.device.id)?;
+            let kept = self.store.log(&keeper)?.head();
+            if let (None, Some(head)) = (log.head(), kept) {
+                self.move_head(&mut log, head)?;
+            }
+        }
+        write_toml(
+            &directory.join(HOME_FILE),
+            &Home {
+                device: self.device.id.clone(),
+                folder: here,
+            },
+        )?;
+        for former in FORMER_FILES {
+            // Read above where it mattered; one left behind is harmless.
+            let _ = fs::remove_file(directory.join(former));
+        }
+        self.project = project;
+
+        Ok(())
     }
 
     /// The project's root.
@@ -188,6 +332,12 @@ impl History {
         &self.device
     }
 
+    /// The project's id, the same on every device it syncs to.
+    #[must_use]
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
     /// The store.
     #[must_use]
     pub fn store(&self) -> &Store {
@@ -198,17 +348,6 @@ impl History {
     #[must_use]
     pub fn settings(&self) -> &Settings {
         &self.settings
-    }
-
-    /// Changes the settings and saves them.
-    ///
-    /// # Errors
-    ///
-    /// They cannot be saved.
-    pub fn set_settings(&mut self, settings: Settings) -> Result<(), HistoryError> {
-        self.settings = settings;
-
-        write_toml(&self.store.directory().join(SETTINGS_FILE), &self.settings)
     }
 
     /// The revision this device's head points to.
@@ -238,11 +377,12 @@ impl History {
         let mut log = self.store.log(&self.device.id)?;
         let head = log.head();
         let last = head.map(|head| self.store.revision(head)).transpose()?;
-        // An empty project with no history has nothing to record, so a new
-        // device takes the others' history rather than merging with nothing.
+        // An empty project with no history, its id all it holds, has nothing
+        // to record, so a new device takes the others' history rather than
+        // merging with nothing.
         let is_unchanged = match &last {
             Some(last) => last.snapshot == snapshot,
-            None => scanned.files.is_empty(),
+            None => scanned.files.keys().all(|path| *path == PROJECT_PATH),
         };
         let recorded = if is_unchanged {
             None
@@ -463,15 +603,33 @@ impl History {
 
     /// Records the folder, takes in what other devices have left in
     /// `storage`, merging where both changed the project, writes the result
-    /// into the folder, and leaves this device's revisions for the others.
+    /// into the folder, and leaves this device's revisions for the others,
+    /// with the project's `place` in its vault when it has one, so a device
+    /// that has never had the project knows where to put it.
     ///
     /// # Errors
     ///
     /// The folder, the store, or the storage cannot be read or written.
-    pub fn sync(&mut self, storage: &dyn Storage) -> Result<SyncReport, HistoryError> {
+    pub fn sync(
+        &mut self,
+        storage: &dyn Storage,
+        place: Option<&str>,
+    ) -> Result<SyncReport, HistoryError> {
         let mut report = SyncReport::default();
         self.record()?;
         let mut sent = self.sent()?;
+        // Storage without this device's log has lost what was sent to it,
+        // or is new, as for a copy given its own id: all of it goes again.
+        if storage.get(&format!("logs/{}", self.device.id))?.is_none() {
+            sent.clear();
+        }
+        if let Some(place) = place {
+            let mut log = self.store.log(&self.device.id)?;
+            if log.place() != Some(place) {
+                log.entries.push(LogEntry::Place(place.to_owned()));
+                self.store.set_log(&self.device.id, &log)?;
+            }
+        }
         let heads = self.receive(storage, &mut sent)?;
         for (device, head) in heads {
             if self.take(head, &mut report.written, &mut report.conflicts)? {
@@ -514,7 +672,7 @@ impl History {
                     .iter()
                     .filter_map(|entry| match entry {
                         LogEntry::Head(revision) | LogEntry::Name(revision, _) => Some(*revision),
-                        LogEntry::Device(_) => None,
+                        LogEntry::Device(_) | LogEntry::Place(_) => None,
                     })
                     .collect();
                 for revision in named {
@@ -735,7 +893,13 @@ impl History {
             storage.put(&revision_name.key(), &self.store.get(*revision_name)?)?;
             sent.insert(*revision_name);
         }
-        storage.put(&format!("logs/{}", self.device.id), &log.encode())?;
+        // Written only when it changed, so a sync that changed nothing leaves
+        // storage untouched, and wakes no one watching it.
+        let key = format!("logs/{}", self.device.id);
+        let encoded = log.encode();
+        if storage.get(&key)?.as_deref() != Some(encoded.as_slice()) {
+            storage.put(&key, &encoded)?;
+        }
 
         Ok(order.len())
     }
@@ -843,40 +1007,6 @@ fn decode_conflict(line: &str) -> Result<Conflict, HistoryError> {
     })
 }
 
-fn load_or_make_device(store: &Store) -> Result<Device, HistoryError> {
-    let path = store.directory().join(DEVICE_FILE);
-    let device = if let Some(device) = read_toml(&path)? {
-        device
-    } else {
-        let seed = format!(
-            "{}{:?}{}",
-            std::process::id(),
-            SystemTime::now(),
-            host_name()
-        );
-        let device = Device {
-            id: ObjectName::of(seed.as_bytes()).to_string()[..16].to_owned(),
-            name: host_name(),
-        };
-        write_toml(&path, &device)?;
-        device
-    };
-
-    Ok(device)
-}
-
-/// The machine's name, to show its revisions by.
-fn host_name() -> String {
-    std::process::Command::new("hostname")
-        .arg("-s")
-        .output()
-        .ok()
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty() && !name.contains('\n'))
-        .unwrap_or_else(|| "this device".to_owned())
-}
-
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -924,4 +1054,40 @@ pub fn texts(store: &Store, snapshot: &Snapshot) -> Result<BTreeMap<String, Stri
             Ok((path.clone(), String::from_utf8_lossy(&bytes).into_owned()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_in_the_settings_is_written_from_home_and_read_back_whole() {
+        let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+        let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/pinax");
+        assert_eq!(
+            to_home(&drive),
+            Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/pinax")
+        );
+        assert_eq!(from_home(&to_home(&drive)), drive);
+        assert_eq!(
+            to_home(Path::new("/Volumes/Shared")),
+            Path::new("/Volumes/Shared")
+        );
+        assert_eq!(
+            from_home(Path::new("/Volumes/Shared")),
+            Path::new("/Volumes/Shared")
+        );
+    }
+
+    #[test]
+    fn a_project_syncs_through_a_folder_named_by_its_id() {
+        let settings = Settings {
+            folder: Some(PathBuf::from("/Shared")),
+            ..Settings::default()
+        };
+        assert_eq!(
+            settings.storage_of("7k2m-9xqd"),
+            Some(PathBuf::from("/Shared/7k2m-9xqd"))
+        );
+    }
 }

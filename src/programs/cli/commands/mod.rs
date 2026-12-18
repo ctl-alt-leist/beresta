@@ -7,6 +7,7 @@ pub mod files;
 pub mod format;
 pub mod history;
 pub mod profiles;
+pub mod sync;
 pub mod toc;
 
 use std::path::Path;

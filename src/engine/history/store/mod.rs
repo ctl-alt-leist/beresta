@@ -146,7 +146,12 @@ impl Revision {
         text.into_bytes()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, HistoryError> {
+    /// A revision read from its bytes.
+    ///
+    /// # Errors
+    ///
+    /// The bytes are not a revision.
+    pub fn decode(bytes: &[u8]) -> Result<Self, HistoryError> {
         let corrupt = |what: &str| HistoryError::Corrupt(format!("a revision: {what}"));
         let text = std::str::from_utf8(bytes).map_err(|_| corrupt("not text"))?;
         let mut lines = text.lines();
@@ -187,6 +192,9 @@ pub enum LogEntry {
     Head(ObjectName),
     /// The writer named a revision.
     Name(ObjectName, String),
+    /// Where the project sits in the device's vault, from the vault's
+    /// folder.
+    Place(String),
 }
 
 impl LogEntry {
@@ -195,6 +203,7 @@ impl LogEntry {
             Self::Device(name) => format!("device {name}\n"),
             Self::Head(revision) => format!("head {revision}\n"),
             Self::Name(revision, name) => format!("name {revision} {name}\n"),
+            Self::Place(place) => format!("place {place}\n"),
         }
     }
 
@@ -208,6 +217,7 @@ impl LogEntry {
                 let (revision, name) = value.split_once(' ').ok_or_else(corrupt)?;
                 Ok(Self::Name(revision.parse()?, name.to_owned()))
             }
+            "place" => Ok(Self::Place(value.to_owned())),
             _ => Err(corrupt()),
         }
     }
@@ -235,6 +245,15 @@ impl Log {
     pub fn device_name(&self) -> Option<&str> {
         self.entries.iter().rev().find_map(|entry| match entry {
             LogEntry::Device(name) => Some(name.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Where the project sits in the device's vault, if its log says.
+    #[must_use]
+    pub fn place(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            LogEntry::Place(place) => Some(place.as_str()),
             _ => None,
         })
     }

@@ -1,72 +1,62 @@
-//! Sync from the app: every project of the vault that syncs through a folder
-//! is synced in the background, on a schedule and when asked, and what came
-//! of it is kept for a quiet word in the status bar. Nothing here interrupts
-//! the writer: a conflict is recorded and counted, never announced.
+//! Sync from the app: the projects of every vault this device syncs are
+//! synced in the background, on a schedule and when asked, and what came of
+//! it is kept for a quiet word in the status bar. Nothing here interrupts the
+//! writer: a conflict is recorded and counted, never announced.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pinax::history::storage::FolderStorage;
-use pinax::history::{History, HistoryError, SyncReport};
-use pinax::project::paths::PROJECT_DIRECTORY;
+use pinax::history::vault::{self, AGENT_LABEL, Synced};
+use pinax::history::{Device, Settings};
 
-/// How long apart the app syncs, while it is open.
+/// How long apart the app syncs, while it is open: the background sync,
+/// when it runs, syncs as soon as anything changes.
 pub const INTERVAL: Duration = Duration::from_secs(60);
 
-/// The projects under `vault`, the vault itself among them when it is one:
-/// each directory holding `.pinax/`, not looking inside a project for
-/// another, nor into scratch or hidden directories.
-#[must_use]
-pub fn projects(vault: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut pending = vec![vault.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        if directory.join(PROJECT_DIRECTORY).is_dir() {
-            found.push(directory);
-        } else if let Ok(items) = std::fs::read_dir(&directory) {
-            pending.extend(
-                items
-                    .filter_map(Result::ok)
-                    .map(|item| item.path())
-                    .filter(|path| path.is_dir() && is_searched(path)),
-            );
-        }
-    }
-    found.sort();
-
-    found
-}
-
-/// Whether a directory is looked in for projects: not scratch, not hidden.
-fn is_searched(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| !name.starts_with('_') && !name.starts_with('.'))
-}
-
-/// The projects under `vault` that sync through a folder.
-#[must_use]
-pub fn syncing(vault: &Path) -> Vec<PathBuf> {
-    projects(vault)
-        .into_iter()
-        .filter(|root| pinax::history::sync_folder(root).is_some())
-        .collect()
-}
-
-/// What syncing a vault's projects came to.
+/// What syncing the vaults came to, as the open vault sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     /// How many projects synced.
     pub synced: usize,
-    /// The paths written in the folder, from the vault's root.
+    /// The paths written in the open vault, from its root.
     pub written: Vec<PathBuf>,
-    /// The conflicts left to settle, as paths from the vault's root.
+    /// The conflicts left to settle in the open vault, as paths from its
+    /// root.
     pub conflicts: Vec<PathBuf>,
     /// The projects that could not sync, with why.
     pub failures: Vec<(PathBuf, String)>,
 }
 
 impl Outcome {
+    /// What the syncs of `synced` came to, for the vault at `vault`.
+    #[must_use]
+    pub fn of(vault: &Path, synced: &[Synced]) -> Self {
+        let mut outcome = Self::default();
+        for Synced { root, outcome: one } in synced {
+            match one {
+                vault::Outcome::Synced(report, left) => {
+                    outcome.synced += 1;
+                    let within = |path: &str| {
+                        root.join(path)
+                            .strip_prefix(vault)
+                            .ok()
+                            .map(Path::to_path_buf)
+                    };
+                    outcome
+                        .written
+                        .extend(report.written.iter().filter_map(|path| within(path)));
+                    outcome
+                        .conflicts
+                        .extend(left.iter().filter_map(|conflict| within(&conflict.path)));
+                }
+                vault::Outcome::Busy => {}
+                vault::Outcome::Failed(why) => outcome.failures.push((root.clone(), why.clone())),
+            }
+        }
+
+        outcome
+    }
+
     /// The quiet word the status bar shows for it: none when nothing
     /// synced; the conflicts, when any are left; else that it synced.
     #[must_use]
@@ -90,165 +80,147 @@ impl Outcome {
     }
 }
 
-/// Syncs each of `projects` through its folder, one after another; a
-/// project that fails is set aside, and the rest still sync.
+/// Syncs every vault this device syncs, as this device, and says what came
+/// of it for the vault at `vault`.
 #[must_use]
-pub fn run(vault: &Path, projects: &[PathBuf]) -> Outcome {
-    let mut outcome = Outcome::default();
-    for root in projects {
-        match sync_one(root) {
-            Ok((report, left)) => {
-                outcome.synced += 1;
-                outcome
-                    .written
-                    .extend(report.written.iter().map(|path| within(vault, root, path)));
-                outcome
-                    .conflicts
-                    .extend(left.iter().map(|path| within(vault, root, path)));
-            }
-            Err(error) => outcome.failures.push((root.clone(), error.to_string())),
-        }
-    }
+pub fn run(vault: &Path) -> Outcome {
+    let outcome = match Settings::load() {
+        Ok(settings) => Outcome::of(vault, &vault::sync_vaults(&settings, &Device::this())),
+        Err(error) => Outcome {
+            failures: vec![(vault.to_path_buf(), error.to_string())],
+            ..Outcome::default()
+        },
+    };
 
     outcome
 }
 
-/// Syncs the project at `root`: what the sync did, and every conflict left
-/// to settle, those of earlier syncs included.
-fn sync_one(root: &Path) -> Result<(SyncReport, Vec<String>), HistoryError> {
-    let mut history = History::open(root)?;
-    let folder = history.settings().storage.clone();
-    let report = match folder {
-        Some(folder) => history.sync(&FolderStorage::new(&folder))?,
-        None => SyncReport::default(),
-    };
-    let left = history
-        .conflicts()?
-        .into_iter()
-        .map(|conflict| conflict.path)
-        .collect();
-
-    Ok((report, left))
+/// How a vault and this device sync.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Syncs {
+    /// Whether the vault's projects sync.
+    pub is_vault_synced: bool,
+    /// Whether this device syncs in the background.
+    pub is_in_background: bool,
 }
 
-/// `path`, a path from the project at `root`, as a path from the vault.
-fn within(vault: &Path, root: &Path, path: &str) -> PathBuf {
-    let absolute = root.join(path);
-
-    absolute
-        .strip_prefix(vault)
-        .map_or_else(|_| absolute.clone(), Path::to_path_buf)
+impl Syncs {
+    /// How the vault at `vault` and this device sync, as the settings and
+    /// the login agents say.
+    #[must_use]
+    pub fn of(vault: &Path) -> Self {
+        Self {
+            is_vault_synced: Settings::load()
+                .is_ok_and(|settings| settings.vaults.iter().any(|kept| kept == vault)),
+            is_in_background: agent_file().is_some_and(|file| file.is_file()),
+        }
+    }
 }
 
-/// Has the project holding `note` sync through `folder` from now on.
+/// Has the vault at `vault` sync, or stop syncing.
 ///
 /// # Errors
 ///
-/// When the note is in no project, or the history cannot be written.
-pub fn sync_through(note: &Path, folder: &Path) -> Result<PathBuf, String> {
-    let mut history = History::open(note).map_err(|error| error.to_string())?;
-    let mut settings = history.settings().clone();
-    settings.storage = Some(folder.to_path_buf());
-    history
-        .set_settings(settings)
-        .map_err(|error| error.to_string())?;
+/// The settings cannot be read or saved.
+pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<(), String> {
+    let mut settings = Settings::load().map_err(|error| error.to_string())?;
+    settings.vaults.retain(|kept| kept != vault);
+    if is_synced {
+        settings.vaults.push(vault.to_path_buf());
+    }
 
-    Ok(history.root().to_path_buf())
+    settings.save().map_err(|error| error.to_string())
+}
+
+/// Has this device sync in the background, or stop, through the `pinax`
+/// command beside the app, which keeps the login agent.
+///
+/// # Errors
+///
+/// The command is not beside the app, or fails, saying why.
+pub fn set_in_background(is_on: bool) -> Result<(), String> {
+    let command = std::env::current_exe()
+        .map_err(|error| error.to_string())?
+        .with_file_name("pinax");
+    let output = std::process::Command::new(&command)
+        .args(["sync", "--background", if is_on { "on" } else { "off" }])
+        .output()
+        .map_err(|error| format!("{}: {error}", command.display()))?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// The login agent's file, which is there while this device syncs in the
+/// background.
+#[must_use]
+pub fn agent_file() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).map(|home| {
+        home.join("Library/LaunchAgents")
+            .join(format!("{AGENT_LABEL}.plist"))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A project at `root`, with this device named `name`.
-    fn project(root: &Path, name: &str) {
-        let history = root.join(".pinax/history");
-        std::fs::create_dir_all(&history).expect("made");
-        std::fs::write(
-            history.join("device.toml"),
-            format!("id = \"{name}-id\"\nname = \"{name}\"\n"),
-        )
-        .expect("named");
-    }
+    use pinax::history::{
+        SyncReport,
+        merge::{Conflict, ConflictKind},
+    };
 
     #[test]
-    fn the_projects_of_a_vault_are_found_and_only_those_that_sync_are_synced() {
-        let place = tempfile::tempdir().expect("a folder");
-        let vault = place.path().join("Vault");
-        for path in ["Book/Part", "Topics/Waves", "_old/Draft", ".hidden/Thing"] {
-            std::fs::create_dir_all(vault.join(path)).expect("made");
-        }
-        for path in [
-            "Book/.pinax",
-            "Book/Part/.pinax",
-            "Topics/Waves/.pinax",
-            "_old/Draft/.pinax",
-            ".hidden/Thing/.pinax",
-        ] {
-            std::fs::create_dir_all(vault.join(path)).expect("made");
-        }
-        assert_eq!(
-            projects(&vault),
-            [vault.join("Book"), vault.join("Topics/Waves")]
+    fn what_a_sync_came_to_is_told_for_the_open_vault_quietly() {
+        let vault = Path::new("/Notebook");
+        let report = SyncReport {
+            written: vec!["1. One.md".to_owned()],
+            ..SyncReport::default()
+        };
+        let left = vec![Conflict {
+            path: "2. Two.md".to_owned(),
+            kind: ConflictKind::Text,
+            incoming: None,
+            base: None,
+        }];
+        let synced = [
+            Synced {
+                root: vault.join("Book"),
+                outcome: vault::Outcome::Synced(report, left),
+            },
+            Synced {
+                root: PathBuf::from("/Elsewhere/Other"),
+                outcome: vault::Outcome::Synced(
+                    SyncReport {
+                        written: vec!["x.md".to_owned()],
+                        ..SyncReport::default()
+                    },
+                    Vec::new(),
+                ),
+            },
+            Synced {
+                root: vault.join("Busy"),
+                outcome: vault::Outcome::Busy,
+            },
+        ];
+        let outcome = Outcome::of(vault, &synced);
+        assert_eq!(outcome.synced, 2);
+        assert_eq!(outcome.written, [PathBuf::from("Book/1. One.md")]);
+        assert_eq!(outcome.conflicts, [PathBuf::from("Book/2. Two.md")]);
+        assert_eq!(outcome.word().as_deref(), Some("sync: 1 conflict"));
+
+        let quiet = Outcome::of(vault, &synced[1..]);
+        assert_eq!(quiet.word().as_deref(), Some("synced"));
+        assert_eq!(Outcome::default().word(), None);
+        let failed = Outcome::of(
+            vault,
+            &[Synced {
+                root: vault.join("Book"),
+                outcome: vault::Outcome::Failed("no".to_owned()),
+            }],
         );
-        assert_eq!(syncing(&vault), Vec::<PathBuf>::new());
-        assert!(!vault.join("Book/.pinax/history").exists(), "nothing begun");
-
-        let shared = place.path().join("Shared");
-        let note = vault.join("Topics/Waves/1. Waves.md");
-        std::fs::write(&note, "# Waves\n\nA wave.\n").expect("written");
-        assert_eq!(sync_through(&note, &shared), Ok(vault.join("Topics/Waves")));
-        assert_eq!(syncing(&vault), [vault.join("Topics/Waves")]);
-    }
-
-    #[test]
-    fn two_devices_sync_through_a_folder_and_a_conflict_is_counted_quietly() {
-        let place = tempfile::tempdir().expect("a folder");
-        let shared = place.path().join("Shared");
-        let desk = place.path().join("Desk");
-        let pad = place.path().join("Pad");
-        project(&desk.join("Book"), "desk");
-        project(&pad.join("Book"), "pad");
-        let note = "1. One.md";
-        std::fs::write(desk.join("Book").join(note), "# One\n\nFirst.\n").expect("written");
-        sync_through(&desk.join("Book").join(note), &shared).expect("set");
-        sync_through(&pad.join("Book/.pinax"), &shared).expect("set");
-
-        let sent = run(&desk, &syncing(&desk));
-        assert_eq!((sent.synced, sent.word().as_deref()), (1, Some("synced")));
-        let taken = run(&pad, &syncing(&pad));
-        assert_eq!(taken.written, [PathBuf::from("Book/1. One.md")]);
-        assert_eq!(
-            std::fs::read_to_string(pad.join("Book").join(note))
-                .ok()
-                .as_deref(),
-            Some("# One\n\nFirst.\n")
-        );
-
-        std::fs::write(desk.join("Book").join(note), "# One\n\nFrom the desk.\n").expect("written");
-        std::fs::write(pad.join("Book").join(note), "# One\n\nFrom the pad.\n").expect("written");
-        drop(run(&desk, &syncing(&desk)));
-        let met = run(&pad, &syncing(&pad));
-        assert_eq!(met.conflicts, [PathBuf::from("Book/1. One.md")]);
-        assert_eq!(met.word().as_deref(), Some("sync: 1 conflict"));
-        assert_eq!(
-            std::fs::read_to_string(pad.join("Book").join(note))
-                .ok()
-                .as_deref(),
-            Some("# One\n\nFrom the pad.\n"),
-            "this device's text is kept"
-        );
-        let again = run(&pad, &syncing(&pad));
-        assert_eq!(again.conflicts.len(), 1, "it stays until settled");
-    }
-
-    #[test]
-    fn a_project_that_cannot_sync_waits_and_says_so_quietly() {
-        let nothing = Outcome::default();
-        assert_eq!(nothing.word(), None);
-        let place = tempfile::tempdir().expect("a folder");
-        let missing = run(place.path(), &[place.path().join("Gone")]);
-        assert_eq!(missing.failures.len(), 1);
-        assert_eq!(missing.word().as_deref(), Some("sync: waiting"));
+        assert_eq!(failed.word().as_deref(), Some("sync: waiting"));
     }
 }

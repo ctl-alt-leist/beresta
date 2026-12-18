@@ -24,6 +24,10 @@ pub const LEXICON_DIRECTORY: &str = "lexicon";
 /// folder for every project's on this device.
 pub const FONTS_DIRECTORY: &str = "fonts";
 
+/// The file in `.pinax/` that names the project, the same on every device it
+/// syncs to, so it is known however its folder is named or moved.
+pub const PROJECT_FILE: &str = "project.toml";
+
 /// The endings of a font file, matched without regard to case.
 pub const FONT_EXTENSIONS: [&str; 4] = ["otf", "ttf", "otc", "ttc"];
 
@@ -170,7 +174,9 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         _ => false,
     };
     let membership = if name == PROJECT_DIRECTORY {
-        if is_profile {
+        if below == [PROJECT_FILE] {
+            Membership::Auxiliary
+        } else if is_profile {
             Membership::Profile
         } else if is_lexicon || is_fonts {
             Membership::Auxiliary
@@ -305,6 +311,8 @@ mod tests {
         );
         assert_eq!(membership(".pinax/history/learned.txt"), Membership::Local);
         assert_eq!(membership(".pinax/lexicon.txt"), Membership::Local);
+        assert!(membership(".pinax/project.toml").is_shared());
+        assert_eq!(membership(".pinax/history/project.toml"), Membership::Local);
     }
 
     #[test]

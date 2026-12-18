@@ -4,28 +4,38 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pinax::history::identity::{project_id, set_project_id};
 use pinax::history::merge::ConflictKind;
-use pinax::history::storage::FolderStorage;
-use pinax::history::{Change, History};
+use pinax::history::storage::{FolderStorage, Storage};
+use pinax::history::vault::{Outcome, join, sync_project, sync_vaults};
+use pinax::history::{Change, History, Settings};
 
 /// A device: its own copy of the project.
 struct Device {
     root: PathBuf,
+    device: pinax::history::Device,
+}
+
+/// A device known as `name`.
+fn named(name: &str) -> pinax::history::Device {
+    pinax::history::Device {
+        id: format!("{name}-id"),
+        name: name.to_owned(),
+    }
 }
 
 impl Device {
-    /// A device with an empty project, known as `name`.
-    fn new(place: &Path, name: &str) -> Self {
+    /// A device with an empty project, the one with id `project`, known as
+    /// `name`.
+    fn new(place: &Path, name: &str, project: &str) -> Self {
         let root = place.join(name);
-        let history = root.join(".pinax/history");
-        fs::create_dir_all(&history).expect("the project is made");
-        fs::write(
-            history.join("device.toml"),
-            format!("id = \"{name}-id\"\nname = \"{name}\"\n"),
-        )
-        .expect("the device is named");
+        fs::create_dir_all(root.join(".pinax")).expect("the project is made");
+        set_project_id(&root, project).expect("the project is named");
 
-        Self { root }
+        Self {
+            root,
+            device: named(name),
+        }
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -39,16 +49,16 @@ impl Device {
     }
 
     fn history(&self) -> History {
-        History::open(&self.root).expect("the history opens")
+        History::open_as(&self.root, self.device.clone()).expect("the history opens")
     }
 
     fn sync(&self, storage: &FolderStorage) -> pinax::history::SyncReport {
-        self.history().sync(storage).expect("the sync runs")
+        self.history().sync(storage, None).expect("the sync runs")
     }
 }
 
 struct World {
-    _place: tempfile::TempDir,
+    place: tempfile::TempDir,
     desk: Device,
     pad: Device,
     storage: FolderStorage,
@@ -56,12 +66,12 @@ struct World {
 
 fn world() -> World {
     let place = tempfile::tempdir().expect("a temporary directory");
-    let desk = Device::new(place.path(), "desk");
-    let pad = Device::new(place.path(), "pad");
+    let desk = Device::new(place.path(), "desk", "book-0000");
+    let pad = Device::new(place.path(), "pad", "book-0000");
     let storage = FolderStorage::new(&place.path().join("cloud"));
 
     World {
-        _place: place,
+        place,
         desk,
         pad,
         storage,
@@ -258,20 +268,190 @@ fn a_deletion_reaches_the_other_device_and_empties_its_directory() {
 }
 
 #[test]
-fn the_folder_a_project_syncs_through_is_read_without_beginning_a_history() {
-    let place = tempfile::tempdir().expect("a temporary directory");
-    let project = place.path().join("Book");
-    fs::create_dir_all(project.join(".pinax/profiles")).expect("made");
-    assert_eq!(pinax::history::sync_folder(&project), None);
-    assert!(!project.join(".pinax/history").exists());
+fn a_copied_project_becomes_a_project_of_its_own() {
+    let world = world();
+    world.desk.write("1. Fibers.md", NOTE);
+    world.desk.sync(&world.storage);
+    let copy = world.desk.root.with_file_name("desk copy");
+    copy_folder(&world.desk.root, &copy);
 
-    let mut history = History::open(&project).expect("the history opens");
-    assert_eq!(pinax::history::sync_folder(&project), None);
-    let mut settings = history.settings().clone();
-    settings.storage = Some(place.path().join("Shared"));
-    history.set_settings(settings).expect("saved");
-    assert_eq!(
-        pinax::history::sync_folder(&project),
-        Some(place.path().join("Shared"))
+    let copied = History::open_as(&copy, named("desk")).expect("the history opens");
+    assert_ne!(
+        copied.project(),
+        "book-0000",
+        "the copy is given its own id"
     );
+    assert_eq!(
+        world.desk.history().project(),
+        "book-0000",
+        "the original keeps its id"
+    );
+
+    // A project moved, its old folder gone, keeps its id.
+    let moved = world.desk.root.with_file_name("desk moved");
+    fs::rename(&world.desk.root, &moved).expect("moved");
+    let history = History::open_as(&moved, named("desk")).expect("the history opens");
+    assert_eq!(history.project(), "book-0000");
+}
+
+#[test]
+fn a_project_carried_to_a_new_machine_goes_on_from_where_the_old_one_left_it() {
+    let world = world();
+    world.desk.write("1. Fibers.md", NOTE);
+    let before = world.desk.history().record().expect("recorded");
+
+    let carried = History::open_as(&world.desk.root, named("new desk")).expect("opens");
+    assert_eq!(carried.head().expect("read"), before);
+    assert_eq!(carried.device().name, "new desk");
+}
+
+#[test]
+fn storage_that_lost_what_was_sent_is_given_all_of_it_again() {
+    let world = world();
+    world.desk.write("1. Fibers.md", NOTE);
+    world.desk.sync(&world.storage);
+    let folder = world.place.path().join("cloud");
+    fs::remove_dir_all(&folder).expect("emptied");
+
+    let report = world.desk.sync(&world.storage);
+    assert_eq!(report.sent, 1);
+    world.pad.sync(&world.storage);
+    assert_eq!(world.pad.read("1. Fibers.md").as_deref(), Some(NOTE));
+}
+
+/// `from`, copied whole to `to`.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("made");
+    for item in fs::read_dir(from).expect("read").filter_map(Result::ok) {
+        let target = to.join(item.file_name());
+        if item.path().is_dir() {
+            copy_folder(&item.path(), &target);
+        } else {
+            fs::copy(item.path(), &target).expect("copied");
+        }
+    }
+}
+
+/// Settings syncing the vault at `vault` through `folder`.
+fn settings(folder: &Path, vault: &Path) -> Settings {
+    Settings {
+        folder: Some(folder.to_path_buf()),
+        vaults: vec![vault.to_path_buf()],
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn a_device_new_to_a_project_is_given_it_at_its_place_in_the_vault() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let folder = place.path().join("cloud");
+    let (desk, pad) = (named("desk"), named("pad"));
+    let desk_vault = place.path().join("Desk Notebook");
+    let pad_vault = place.path().join("Pad Notebook");
+    let book = desk_vault.join("Physics/Gauge Fields");
+    fs::create_dir_all(book.join(".pinax")).expect("a project");
+    fs::write(book.join("1. Fibers.md"), NOTE).expect("written");
+    fs::create_dir_all(&pad_vault).expect("a vault");
+
+    let sent = sync_vaults(&settings(&folder, &desk_vault), &desk);
+    assert!(matches!(sent[0].outcome, Outcome::Synced(..)), "{sent:?}");
+    let id = project_id(&book).expect("given an id");
+    assert!(
+        folder.join(&id).join("logs/desk-id").is_file(),
+        "its folder is named by its id"
+    );
+
+    let taken = sync_vaults(&settings(&folder, &pad_vault), &pad);
+    let arrived = pad_vault.join("Physics/Gauge Fields");
+    assert_eq!(taken.len(), 1);
+    assert_eq!(project_id(&arrived), Some(id.clone()));
+    assert_eq!(
+        fs::read_to_string(arrived.join("1. Fibers.md"))
+            .ok()
+            .as_deref(),
+        Some(NOTE)
+    );
+
+    // A place taken by a folder that is not this project is left alone; a
+    // project there without an id, copied before syncing began, is taken as
+    // this one.
+    let taken_vault = place.path().join("Taken");
+    fs::create_dir_all(taken_vault.join("Physics/Gauge Fields")).expect("a folder");
+    let joined = join(&settings(&folder, &taken_vault), &named("taken")).expect("joined");
+    assert_eq!(joined, Vec::<PathBuf>::new());
+    let copied_vault = place.path().join("Copied");
+    fs::create_dir_all(copied_vault.join("Physics/Gauge Fields/.pinax")).expect("a project");
+    let joined = join(&settings(&folder, &copied_vault), &named("copied")).expect("joined");
+    assert_eq!(joined, [copied_vault.join("Physics/Gauge Fields")]);
+
+    // Let go on the pad, it is not brought back.
+    fs::remove_dir_all(&arrived).expect("removed");
+    assert_eq!(
+        join(&settings(&folder, &pad_vault), &pad).expect("joined"),
+        Vec::<PathBuf>::new()
+    );
+    // A device that never had it is given it again, and a place reaching
+    // outside the vault is refused.
+    let other_vault = place.path().join("Other");
+    fs::create_dir_all(&other_vault).expect("a vault");
+    let other = named("other");
+    assert_eq!(
+        join(&settings(&folder, &other_vault), &other)
+            .expect("joined")
+            .len(),
+        1
+    );
+    let storage = FolderStorage::new(&folder.join(&id));
+    for log in ["logs/desk-id", "logs/pad-id"] {
+        storage.put(log, b"place ../Elsewhere\n").expect("put");
+    }
+    let fourth = place.path().join("Fourth");
+    fs::create_dir_all(&fourth).expect("a vault");
+    assert_eq!(
+        join(&settings(&folder, &fourth), &named("fourth")).expect("joined"),
+        Vec::<PathBuf>::new()
+    );
+    assert!(!place.path().join("Elsewhere").exists());
+}
+
+#[test]
+fn a_project_already_syncing_is_left_to_that_sync() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let vault = place.path().join("Notebook");
+    let book = vault.join("Book");
+    fs::create_dir_all(book.join(".pinax/history")).expect("a project");
+    let lock = fs::File::create(book.join(".pinax/history/lock")).expect("made");
+    lock.lock().expect("locked");
+
+    let synced = sync_project(
+        &settings(&place.path().join("cloud"), &vault),
+        &named("desk"),
+        &book,
+    );
+    assert!(matches!(synced.outcome, Outcome::Busy), "{synced:?}");
+    drop(lock);
+    let synced = sync_project(
+        &settings(&place.path().join("cloud"), &vault),
+        &named("desk"),
+        &book,
+    );
+    assert!(matches!(synced.outcome, Outcome::Synced(..)), "{synced:?}");
+}
+
+#[test]
+fn a_sync_with_nothing_new_leaves_storage_untouched() {
+    let world = world();
+    world.desk.write("1. Fibers.md", NOTE);
+    world.desk.sync(&world.storage);
+    let log = world.place.path().join("cloud/logs/desk-id");
+    let written = fs::metadata(&log)
+        .and_then(|meta| meta.modified())
+        .expect("written");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    world.desk.sync(&world.storage);
+    let again = fs::metadata(&log)
+        .and_then(|meta| meta.modified())
+        .expect("written");
+    assert_eq!(written, again);
 }

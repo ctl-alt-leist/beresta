@@ -300,7 +300,7 @@ impl App {
             let proxy = proxy.clone();
             self.is_syncing = true;
             std::thread::spawn(move || {
-                let outcome = sync::run(&vault, &sync::syncing(&vault));
+                let outcome = sync::run(&vault);
                 // The vault is sent back with what came of it, so a sync of a
                 // vault left meanwhile is not taken for the new one's.
                 drop(proxy.send_event(Wake::Synced(vault, outcome)));
@@ -310,30 +310,35 @@ impl App {
         self.next_sync = Some(Instant::now() + sync::INTERVAL);
     }
 
-    /// Asks for a folder for the open note's project to sync through, and
-    /// syncs through it.
-    fn choose_sync_folder(&mut self) {
+    /// Has the open vault sync, or stop: the vault's projects sync
+    /// through the device's sync folder, iCloud Drive's unless set.
+    fn toggle_vault_sync(&mut self) {
         if let Mode::Workspace(workspace) = &mut self.mode {
-            let said = match workspace.note_path() {
-                None => "Open a note of the project to sync it".to_owned(),
-                Some(note) => {
-                    let dialog =
-                        rfd::FileDialog::new().set_title("Sync This Project Through a Folder");
-                    match dialog.pick_folder() {
-                        None => String::new(),
-                        Some(folder) => match sync::sync_through(&note, &folder) {
-                            Ok(root) => {
-                                self.next_sync = None;
-                                format!("{} syncs through {}", name_of(&root), name_of(&folder))
-                            }
-                            Err(error) => format!("Cannot sync: {error}"),
-                        },
-                    }
+            let vault = workspace.vault.root.clone();
+            let is_synced = !workspace.syncs.is_vault_synced;
+            workspace.message = Some(match sync::set_vault_synced(&vault, is_synced) {
+                Ok(()) if is_synced => {
+                    self.next_sync = None;
+                    format!("{} syncs", name_of(&vault))
                 }
-            };
-            if !said.is_empty() {
-                workspace.message = Some(said);
-            }
+                Ok(()) => format!("{} no longer syncs", name_of(&vault)),
+                Err(error) => format!("Cannot sync: {error}"),
+            });
+            workspace.syncs = sync::Syncs::of(&vault);
+        }
+    }
+
+    /// Has this device sync in the background, as soon as anything
+    /// changes, whether or not the app is open; or stop.
+    fn toggle_background_sync(&mut self) {
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            let is_on = !workspace.syncs.is_in_background;
+            workspace.message = Some(match sync::set_in_background(is_on) {
+                Ok(()) if is_on => "Syncing in the background".to_owned(),
+                Ok(()) => "No longer syncing in the background".to_owned(),
+                Err(error) => format!("Cannot change the background sync: {error}"),
+            });
+            workspace.syncs = sync::Syncs::of(&workspace.vault.root);
         }
     }
 
@@ -819,8 +824,12 @@ impl App {
                 self.next_sync = None;
                 true
             }
-            Deed::SyncThrough => {
-                self.choose_sync_folder();
+            Deed::SyncVault => {
+                self.toggle_vault_sync();
+                true
+            }
+            Deed::SyncInBackground => {
+                self.toggle_background_sync();
                 true
             }
             Deed::File(action) => match &mut self.mode {

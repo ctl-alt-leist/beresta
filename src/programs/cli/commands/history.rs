@@ -1,14 +1,11 @@
-//! `pinax history`, `pinax restore`, and `pinax sync`: the project's
-//! revisions, bringing an earlier state back, and syncing with other devices.
+//! `pinax history` and `pinax restore`: the project's revisions, and
+//! bringing an earlier state back.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
-use pinax::history::merge::{Conflict, ConflictKind};
-use pinax::history::storage::FolderStorage;
-use pinax::history::{Change, History, HistoryError, SyncReport};
+use pinax::history::{Change, History, HistoryError};
 
 /// Lists the revisions, latest first, after recording the folder; with
 /// `file`, only those that changed it.
@@ -124,107 +121,8 @@ pub fn restore(
     Ok(ExitCode::SUCCESS)
 }
 
-/// What `pinax sync` was asked to do.
-pub struct SyncRequest<'a> {
-    /// A folder to sync through from now on.
-    pub to: Option<&'a Path>,
-    /// List the conflicts instead of syncing.
-    pub status: bool,
-    /// A path whose conflict the writer has settled.
-    pub resolve: Option<&'a Path>,
-    /// Sync again after this many seconds, until stopped.
-    pub every: Option<u64>,
-}
-
-/// Syncs the project through its folder, or reports or settles conflicts.
-///
-/// # Errors
-///
-/// The history or the storage cannot be used, or the output written.
-pub fn sync(
-    history: &mut History,
-    request: &SyncRequest<'_>,
-    output: &mut impl Write,
-) -> Result<ExitCode, HistoryError> {
-    if let Some(folder) = request.to {
-        let mut settings = history.settings().clone();
-        settings.storage =
-            Some(std::path::absolute(folder).map_err(|source| HistoryError::io(folder, source))?);
-        history.set_settings(settings)?;
-    }
-    let status = if request.status {
-        conflicts(&history.conflicts()?, output)?
-    } else if let Some(file) = request.resolve {
-        let path = project_path(history.root(), file);
-        let was = history.resolve(&path)?;
-        let message = if was {
-            format!("settled {path}")
-        } else {
-            format!("no conflict at {path}")
-        };
-        writeln!(output, "{message}").map_err(write_error)?;
-        ExitCode::SUCCESS
-    } else if let Some(folder) = history.settings().storage.clone() {
-        let storage = FolderStorage::new(&folder);
-        loop {
-            let report = history.sync(&storage)?;
-            let status = reported(&report, output)?;
-            output.flush().map_err(write_error)?;
-            match request.every {
-                Some(seconds) => std::thread::sleep(Duration::from_secs(seconds)),
-                None => break status,
-            }
-        }
-    } else {
-        writeln!(
-            output,
-            "this project does not sync yet: give it a folder with --to"
-        )
-        .map_err(write_error)?;
-        ExitCode::FAILURE
-    };
-
-    Ok(status)
-}
-
-fn reported(report: &SyncReport, output: &mut impl Write) -> Result<ExitCode, HistoryError> {
-    let received = if report.received.is_empty() {
-        String::new()
-    } else {
-        format!(", took changes from {}", report.received.join(", "))
-    };
-    writeln!(
-        output,
-        "sent {} revisions{received}; wrote {} files",
-        report.sent,
-        report.written.len()
-    )
-    .map_err(write_error)?;
-
-    conflicts(&report.conflicts, output)
-}
-
-fn conflicts(conflicts: &[Conflict], output: &mut impl Write) -> Result<ExitCode, HistoryError> {
-    for conflict in conflicts {
-        let what = match conflict.kind {
-            ConflictKind::Text => "both devices changed the same passage; this device's is kept",
-            ConflictKind::Binary => "both devices changed it; this device's is kept",
-            ConflictKind::DeletedHere => "deleted here and changed there; kept",
-            ConflictKind::DeletedThere => "deleted there and changed here; kept",
-        };
-        writeln!(output, "conflict  {}  {what}", conflict.path).map_err(write_error)?;
-    }
-    let status = if conflicts.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(2)
-    };
-
-    Ok(status)
-}
-
 /// `file`, given as the writer typed it, as a path from the project root.
-fn project_path(root: &Path, file: &Path) -> String {
+pub fn project_path(root: &Path, file: &Path) -> String {
     let absolute = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
     let relative = absolute.strip_prefix(root).unwrap_or(file);
 
