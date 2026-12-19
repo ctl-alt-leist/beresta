@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pinax::document::layout::units::Color;
 use pinax::document::render::screen::paint;
+use pinax_app::frame::Offscreen;
 use thiserror::Error;
 use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;
@@ -144,84 +145,9 @@ pub fn render_to_pixels(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, GpuError> {
-    let mut context = RenderContext::new();
-    let id = pollster::block_on(context.device(None))
-        .ok_or_else(|| GpuError::Device("no adapter".to_owned()))?;
-    let device = &context.devices[id].device;
-    let queue = &context.devices[id].queue;
-    let mut renderer = renderer(device)?;
-    let size = wgpu::Extent3d {
-        width,
-        height,
-        depth_or_array_layers: 1,
-    };
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let params = RenderParams {
-        base_color: paint(background),
-        width,
-        height,
-        antialiasing_method: AaConfig::Area,
-    };
-    renderer
-        .render_to_texture(device, queue, scene, &view, &params)
-        .map_err(|error| GpuError::Render(error.to_string()))?;
+    let mut offscreen = Offscreen::new().map_err(|error| GpuError::Device(error.to_string()))?;
 
-    // A copy's rows are padded to the alignment wgpu requires.
-    let row = 4 * width;
-    let padded =
-        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: u64::from(padded) * u64::from(height),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let mut encoder =
-        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    encoder.copy_texture_to_buffer(
-        target.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded),
-                rows_per_image: None,
-            },
-        },
-        size,
-    );
-    queue.submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        // The receiver waits below, so a failed send cannot happen.
-        let _ = sender.send(result);
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| GpuError::Render(error.to_string()))?;
-    receiver
-        .recv()
-        .map_err(|error| GpuError::Render(error.to_string()))?
-        .map_err(|error| GpuError::Render(error.to_string()))?;
-    let mapped = slice
-        .get_mapped_range()
-        .map_err(|error| GpuError::Render(error.to_string()))?;
-    let pixels = mapped
-        .chunks(padded as usize)
-        .flat_map(|line| &line[..row as usize])
-        .copied()
-        .collect();
-
-    Ok(pixels)
+    offscreen
+        .render(scene, background, width, height)
+        .map_err(|error| GpuError::Render(error.to_string()))
 }

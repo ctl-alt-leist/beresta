@@ -11,7 +11,6 @@ use pinax::document::layout::pages::Item;
 use pinax::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
-use vello::peniko::ImageBrush;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -386,83 +385,12 @@ impl App {
                 }
             }
             Mode::Workspace(workspace) => {
-                let (left, top, width, _) = workspace.desk();
-                let color = if workspace.paged.is_some() {
-                    view::DESK
-                } else {
-                    PAPER
-                };
-                let ground = ui::fill((left, 0.0), (width, workspace.size.1), color);
-                self.painter
-                    .draw_item(&mut self.scene, &ground, &workspace.ui.book, window);
-                if let Some(paged) = workspace.paged.as_mut() {
-                    let desk = window * Affine::translate((f64::from(left), f64::from(top)));
-                    let book = paged.book.as_ref().unwrap_or(&workspace.ui.book);
-                    let visible = paged.view.visible();
-                    for n in visible.clone() {
-                        let origin = paged.view.page_origin(n);
-                        let transform =
-                            desk * Affine::translate(origin) * Affine::scale(paged.view.zoom);
-                        self.painter.draw_page(
-                            &mut self.scene,
-                            &paged.view.pages[n],
-                            paged.page_size,
-                            book,
-                            transform,
-                        );
-                        let seen_at = paged.view.zoom * scale;
-                        if let Some(image) =
-                            paged.source.pdf_mut().and_then(|pdf| pdf.image(n, seen_at))
-                        {
-                            // Each page fills the slot of the first, whatever its own size.
-                            let fitted = Affine::scale_non_uniform(
-                                f64::from(paged.page_size.0) / f64::from(image.width),
-                                f64::from(paged.page_size.1) / f64::from(image.height),
-                            );
-                            self.scene
-                                .draw_image(&ImageBrush::new(image.clone()), transform * fitted);
-                        }
-                    }
-                    if let Some(pdf) = paged.source.pdf_mut() {
-                        // A page just above or below stays drawn for a short scroll.
-                        pdf.keep(&(visible.start.saturating_sub(1)..visible.end + 1));
-                    }
-                } else if let (Some(reading), Some(pane)) = (&workspace.reading, &workspace.note) {
-                    let (x, y) = workspace.reading_origin();
-                    let zoom = workspace.zoom();
-                    let column = window
-                        * Affine::translate((f64::from(x), f64::from(y)))
-                        * Affine::scale(f64::from(zoom));
-                    // Only the notes that reach into the window are drawn.
-                    let from = (top - y) / zoom;
-                    let to = from + workspace.size.1 / zoom;
-                    for item in reading.items(from, to) {
-                        self.painter
-                            .draw_item(&mut self.scene, &item, &pane.book, column);
-                    }
-                } else if workspace.note.is_some() {
-                    let misspelled = workspace.misspellings();
-                    let marks = workspace.find_marks();
-                    let (x, y) = workspace.column_origin();
-                    let column = window
-                        * Affine::translate((f64::from(x), f64::from(y)))
-                        * Affine::scale(f64::from(workspace.zoom()));
-                    if let Some(pane) = &workspace.note {
-                        // Only what the window shows of the column is drawn.
-                        let zoom = workspace.zoom();
-                        let shown = (-y / zoom)..((workspace.size.1 - y) / zoom);
-                        for item in pane.items_within(&marks, &misspelled, shown) {
-                            self.painter
-                                .draw_item(&mut self.scene, &item, &pane.book, column);
-                        }
-                    }
-                }
-                // The chrome is drawn over the page, which may run under it
-                // in a narrow window.
-                for item in &workspace.chrome_items() {
-                    self.painter
-                        .draw_item(&mut self.scene, item, &workspace.ui.book, window);
-                }
+                pinax_app::frame::draw_workspace(
+                    &mut self.scene,
+                    &mut self.painter,
+                    workspace,
+                    scale,
+                );
             }
             Mode::Pages {
                 book,

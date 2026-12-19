@@ -9,6 +9,7 @@ pub mod devices;
 pub mod export;
 pub mod files;
 pub mod find;
+pub mod frame;
 pub mod keys;
 pub mod note;
 pub mod outline;
