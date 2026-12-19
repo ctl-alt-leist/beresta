@@ -1,0 +1,10 @@
+# A short book on the simple pendulum, written for pinax's tests: chapters,
+# appendices, figures, a table, citations, footnotes, and a gallery of the
+# mathematics the typesetter sets.
+
+[document]
+profile = "book"
+title = "The Pendulum"
+subtitle = "A fixture for pinax's tests"
+authors = ["pinax"]
+references = "+references.toml"

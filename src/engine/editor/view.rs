@@ -2571,8 +2571,9 @@ mod tests {
 
     #[test]
     fn a_layout_of_kept_blocks_is_the_layout_set_afresh() {
-        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/+sample");
-        for name in ["3. Fixing the Gauge.md", "8. Charge and Spin.md"] {
+        let sample =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/pendulum");
+        for name in ["2. Small Oscillations.md", "b. A Gallery of Notation.md"] {
             kept_layouts_match_fresh_ones(&sample, name, 89);
         }
         let root = tempfile::tempdir().expect("a temporary directory");

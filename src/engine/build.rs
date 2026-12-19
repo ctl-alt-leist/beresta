@@ -1,7 +1,7 @@
 //! Building: a project, or a directory or note inside it, compiled to a PDF
 //! written beside it. a project's directory builds beside the directory, a
-//! chapter's builds beside it in the project (`docs/+sample/The Gauge
-//! Principle` builds `The Gauge Principle.pdf` there), and `x.md` builds `x.pdf`.
+//! chapter's builds beside it in the project (`tests/projects/pendulum/The
+//! Pendulum` builds `The Pendulum.pdf` there), and `x.md` builds `x.pdf`.
 //!
 //! A part of a project is numbered as it is in the whole, so a chapter
 //! built alone shows the numbers the book gives it.

@@ -58,13 +58,16 @@ fn toc_depth_limits_how_deep_directories_open() {
 
 #[test]
 fn files_lists_the_notes_from_any_path_inside_the_project() {
-    let output = pinax(&["files", "docs/+sample/The Gauge Principle/1. Fibers.md"]);
+    let output = pinax(&[
+        "files",
+        "tests/projects/pendulum/The Pendulum/1. The Simple Pendulum.md",
+    ]);
     let files = stdout(&output);
 
-    assert_eq!(files.lines().count(), 11);
+    assert_eq!(files.lines().count(), 5);
     assert_eq!(
         files.lines().next(),
-        Some("The Gauge Principle/1. Fibers.md")
+        Some("The Pendulum/1. The Simple Pendulum.md")
     );
 }
 
@@ -88,24 +91,10 @@ fn check_passes_on_a_clean_project() {
 }
 
 #[test]
-fn the_sample_has_no_problems_but_those_of_its_layout() {
-    let output = pinax(&["check", "docs/+sample"]);
-    let layout = [
-        "names no width",
-        "columns do not line up",
-        "lone \\\\",
-        "two relations on one line",
-        "runs past 80 characters; wrap it before an operator",
-    ];
-    let text = stdout(&output);
-    let problems: Vec<&str> = text.lines().filter(|line| line.starts_with("  ")).collect();
+fn the_sample_has_no_problems() {
+    let output = pinax(&["check", "tests/projects/pendulum"]);
 
-    assert!(
-        problems
-            .iter()
-            .all(|line| layout.iter().any(|kind| line.contains(kind))),
-        "{text}"
-    );
+    assert!(output.status.success(), "{}", stdout(&output));
 }
 
 #[test]
@@ -151,7 +140,7 @@ fn a_path_outside_any_project_is_an_error() {
 
 #[test]
 fn as_names_a_profile_that_must_exist() {
-    let output = pinax(&["profiles", "docs/+sample", "--as", "journal"]);
+    let output = pinax(&["profiles", "tests/projects/pendulum", "--as", "journal"]);
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no profile named journal"));

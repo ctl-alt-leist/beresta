@@ -1,0 +1,23 @@
+[[papers]]
+handle = "huygens-1673"
+year = 1673
+title = "Horologium Oscillatorium"
+authors = "Christiaan Huygens"
+publication = "Paris"
+kind = "book"
+
+[[papers]]
+handle = "landau-lifshitz-1976"
+year = 1976
+title = "Mechanics"
+authors = "Lev Landau and Evgeny Lifshitz"
+publication = "Pergamon, third edition"
+kind = "book"
+
+[[papers]]
+handle = "baker-blackburn-2005"
+year = 2005
+title = "The Pendulum: A Case Study in Physics"
+authors = "Gregory Baker and James Blackburn"
+publication = "Oxford University Press"
+kind = "book"

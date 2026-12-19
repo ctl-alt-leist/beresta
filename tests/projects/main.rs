@@ -1,4 +1,4 @@
-//! Reading whole projects: the sample, and the fixture projects here.
+//! Reading whole projects: the fixture projects here.
 
 use std::path::{Path, PathBuf};
 
@@ -10,8 +10,11 @@ fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// A short book on the pendulum: three chapters' notes in a plain
+/// directory, two appendices, figures, a table, citations, and a gallery of
+/// the mathematics the typesetter sets.
 fn sample() -> PathBuf {
-    repository().join("docs/+sample")
+    repository().join("tests/projects/pendulum")
 }
 
 fn structure() -> PathBuf {
@@ -29,26 +32,20 @@ fn note_paths(project: &Project) -> Vec<String> {
 #[test]
 fn the_sample_compiles_its_sections_then_its_appendices() {
     let project = Project::open(&sample(), None).unwrap();
-    let chapter = "The Gauge Principle";
+    let chapter = "The Pendulum";
     let expected: Vec<String> = [
-        "1. Fibers.md",
-        "2. The Gauge Field.md",
-        "3. Fixing the Gauge.md",
-        "4. Gauge-Invariant Variables.md",
-        "5. Local and Global Structure.md",
-        "6. Surfaces as Gauge Theories.md",
-        "7. Non-Abelian Fibers and Wilson Loops.md",
-        "8. Charge and Spin.md",
-        "a. A Dialog on Charge and Spin.md",
-        "b. How Fields Occupy Their Spaces.md",
-        "c. Gauging the Root Surface.md",
+        "1. The Simple Pendulum.md",
+        "2. Small Oscillations.md",
+        "3. The Phase Plane.md",
+        "a. The Elliptic Integral.md",
+        "b. A Gallery of Notation.md",
     ]
     .iter()
     .map(|name| format!("{chapter}/{name}"))
     .collect();
 
     assert_eq!(note_paths(&project), expected);
-    assert_eq!(project.title(), "The Gauge Principle");
+    assert_eq!(project.title(), "The Pendulum");
 }
 
 #[test]
@@ -60,17 +57,17 @@ fn the_samples_notes_sit_in_a_plain_directory_and_its_appendices_are_lettered() 
         .map(|place| (place.heading_offset, place.first_section, place.appendix))
         .collect();
 
-    // `The Gauge Principle` has no number, so it adds no heading level and
-    // each note's sections are numbered from its own first.
+    // `The Pendulum` has no number, so it adds no heading level and each
+    // note's sections are numbered from its own first.
     assert_eq!(places[0], (0, 1, None));
-    assert_eq!(places[7], (0, 1, None));
-    assert_eq!(places[8], (0, 1, Some('a')));
-    assert_eq!(places[10], (0, 1, Some('c')));
+    assert_eq!(places[2], (0, 1, None));
+    assert_eq!(places[3], (0, 1, Some('a')));
+    assert_eq!(places[4], (0, 1, Some('b')));
 }
 
 #[test]
 fn a_project_is_found_from_any_path_inside_it() {
-    let note = sample().join("The Gauge Principle/1. Fibers.md");
+    let note = sample().join("The Pendulum/1. The Simple Pendulum.md");
 
     assert_eq!(
         find_root(&note).unwrap(),
@@ -238,10 +235,8 @@ fn every_sample_note_reads_whole() {
         }
     }
 
-    // Counted from the sources: one `###` heading is indented a space, which
-    // still makes it a heading.
-    assert_eq!(headings, [11, 51, 10, 0, 0, 0]);
-    assert_eq!((equations, figures, tables, rules), (156, 30, 6, 9));
+    assert_eq!(headings, [5, 8, 0, 0, 0, 0]);
+    assert_eq!((equations, figures, tables, rules), (14, 2, 1, 1));
 }
 
 #[test]
@@ -260,17 +255,14 @@ fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
     };
 
     assert_eq!(
-        first_label("2. The Gauge Field.md").as_deref(),
+        first_label("1. The Simple Pendulum.md").as_deref(),
         Some("(1.1)")
     );
     assert_eq!(
-        first_label("c. Gauging the Root Surface.md").as_deref(),
-        Some("(c.1)")
+        first_label("b. A Gallery of Notation.md").as_deref(),
+        Some("(b.1)")
     );
-    assert_eq!(
-        document.reference_text("fig:lattice-namings"),
-        Some("Fig. 7")
-    );
+    assert_eq!(document.reference_text("fig:phase-plane"), Some("Fig. 2"));
     assert!(document.issues.is_empty(), "{:?}", document.issues);
 }
 
@@ -301,5 +293,5 @@ fn the_sample_builds_with_every_command_of_its_math_known() {
         .collect();
 
     assert!(issues.is_empty(), "{issues:#?}");
-    assert!(build.pages > 50);
+    assert!(build.pages > 5);
 }
