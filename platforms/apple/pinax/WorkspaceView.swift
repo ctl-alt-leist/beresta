@@ -25,6 +25,13 @@ final class ShellView: UIView {
     private var lightTimer: Timer?
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
+    /// When the drag last moved the page.
+    private var lastMoved: CFTimeInterval = 0
+    /// The glide after a flick.
+    private lazy var momentum = Momentum { [weak self] point, amount in
+        self?.shell?.scroll(x: Float(point.x), y: Float(point.y), amount: Float(amount))
+        self?.redraw()
+    }
 
     init(vault: URL, syncFolder: URL?) {
         self.vault = vault
@@ -77,12 +84,29 @@ final class ShellView: UIView {
         let moved = gesture.translation(in: self)
         if gesture.state == .began {
             dragged = .zero
+            momentum.stop()
         }
         // The page follows the finger: a drag upward scrolls down.
         let amount = Float(dragged.y - moved.y)
         dragged = moved
+        if amount != 0 {
+            lastMoved = CACurrentMediaTime()
+        }
         shell?.scroll(x: Float(point.x), y: Float(point.y), amount: amount)
         redraw()
+        // The page keeps going as the finger left it, and slows; a finger
+        // that came to rest before it lifted leaves the page where it is,
+        // whatever speed the gesture still reports from before the rest.
+        let hasRested = CACurrentMediaTime() - lastMoved > Momentum.rest
+        if gesture.state == .ended, !hasRested {
+            momentum.start(at: point, speed: -gesture.velocity(in: self).y)
+        }
+    }
+
+    /// A touch catches a page still gliding.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        momentum.stop()
+        super.touchesBegan(touches, with: event)
     }
 
     private func redraw() {
@@ -123,6 +147,73 @@ final class ShellView: UIView {
                 shouldInterpolate: false,
                 intent: .defaultIntent
             )
+        }
+    }
+}
+
+/// The glide of a page after the finger lifts: it goes on at the speed the
+/// finger left it, losing speed as a scroll view on iPadOS does, until it
+/// is barely moving, a touch catching it sooner.
+final class Momentum {
+    /// The share of its speed the glide keeps each millisecond, as
+    /// `UIScrollView.DecelerationRate.normal`.
+    static let keptPerMillisecond = 0.998
+    /// Below this speed, in points a second, the glide stops.
+    static let least: CGFloat = 20
+    /// A flick slower than this does not glide.
+    static let leastToStart: CGFloat = 60
+    /// A finger still this long, in seconds, before it lifts has stopped
+    /// the page, and it does not glide.
+    static let rest: CFTimeInterval = 0.05
+
+    private let scroll: (CGPoint, CGFloat) -> Void
+    private var link: CADisplayLink?
+    private var speed: CGFloat = 0
+    private var point: CGPoint = .zero
+    private var last: CFTimeInterval = 0
+
+    /// Glides by calling `scroll` with the point and the points to scroll
+    /// by, downward when positive.
+    init(scroll: @escaping (CGPoint, CGFloat) -> Void) {
+        self.scroll = scroll
+    }
+
+    /// Glides from `point` at `speed` points a second, downward when
+    /// positive.
+    func start(at point: CGPoint, speed: CGFloat) {
+        stop()
+        if abs(speed) >= Self.leastToStart {
+            self.point = point
+            self.speed = speed
+            last = CACurrentMediaTime()
+            let link = CADisplayLink(target: self, selector: #selector(step))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+    }
+
+    /// Stops the glide.
+    func stop() {
+        link?.invalidate()
+        link = nil
+        speed = 0
+    }
+
+    /// One step: as far as the speed goes in the time since the last,
+    /// however long a frame took to draw, the speed falling meanwhile.
+    @objc private func step(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let elapsed = now - last
+        last = now
+        let kept = CGFloat(pow(Self.keptPerMillisecond, 1000 * elapsed))
+        // The distance covered while the speed fell from `speed` to
+        // `speed * kept`: the integral of the decay over the step.
+        let distance = speed * (kept - 1) / CGFloat(log(Self.keptPerMillisecond) * 1000)
+        speed *= kept
+        if abs(speed) < Self.least {
+            stop()
+        } else {
+            scroll(point, distance)
         }
     }
 }
