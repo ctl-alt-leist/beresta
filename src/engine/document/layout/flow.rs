@@ -28,6 +28,10 @@ use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};
 use crate::project::{Entry, EntryKind, Project};
 
+/// The gap between a reference's label and its text, in ems: LaTeX's
+/// `\labelsep`.
+const LABEL_GAP: f32 = 0.5;
+
 /// Where a block is set: its left edge and its width.
 #[derive(Clone, Copy)]
 struct Frame {
@@ -593,7 +597,8 @@ impl<'a> Flow<'a> {
             for inner_block in item {
                 self.block(inner_block, note, directory, inner, false);
             }
-            self.mark(first_slice, &marker, frame.left);
+            let look = self.body_look();
+            self.mark(first_slice, &marker, frame.left, &look);
         }
     }
 
@@ -1078,22 +1083,44 @@ impl<'a> Flow<'a> {
                 size: self.style.footnote_size,
                 ..self.body_look()
             };
-            let frame = self.column();
-            for (label, description) in &listed {
-                let mut pieces = words(label, &look);
-                pieces.push(Piece::Space);
-                pieces.extend(words(description, &look));
+            // As LaTeX sets a bibliography: each label right-aligned in a
+            // column as wide as the widest, and every line of its entry
+            // beginning beside that column, past a gap of half an em.
+            let column = self.column();
+            let widths: Vec<f32> = listed
+                .iter()
+                .map(|(label, _)| self.label_width(label, &look))
+                .collect();
+            let widest = widths.iter().copied().fold(0.0, f32::max);
+            let hang = (widest + LABEL_GAP * look.size).min(column.width);
+            let frame = Frame {
+                left: column.left + hang,
+                width: column.width - hang,
+            };
+            for ((label, description), width) in listed.iter().zip(widths) {
                 self.space(0.3 * look.size);
+                let first_slice = self.slices.len();
                 self.lines(
-                    &pieces,
+                    &words(description, &look),
                     frame,
                     0.0,
                     self.style.text.align,
                     self.style.footnote_line_height,
                     false,
                 );
+                let at = column.left + (hang - LABEL_GAP * look.size - width).max(0.0);
+                self.mark(first_slice, label, at, &look);
             }
         }
+    }
+
+    /// How wide `label` is set in `look`.
+    fn label_width(&mut self, label: &str, look: &TextLook) -> f32 {
+        let lines = self
+            .setter
+            .set(&words(label, look), f32::MAX, 0.0, Align::Left);
+
+        lines.first().map_or(0.0, |line| line.width)
     }
 
     fn footnote_number(&mut self, label: &str) -> usize {
@@ -1309,12 +1336,12 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// Puts a list marker at the left of the slice `at`.
-    fn mark(&mut self, at: usize, marker: &str, left: f32) {
-        let look = self.body_look();
+    /// Puts a list marker, or a reference's label, in `look` at `left` of
+    /// the slice `at`.
+    fn mark(&mut self, at: usize, marker: &str, left: f32, look: &TextLook) {
         let lines = self
             .setter
-            .set(&words(marker, &look), f32::MAX, 0.0, Align::Left);
+            .set(&words(marker, look), f32::MAX, 0.0, Align::Left);
         if let (Some(line), Some(Slice::Content { items, height, .. })) =
             (lines.into_iter().next(), self.slices.get_mut(at))
         {
@@ -1327,7 +1354,9 @@ impl<'a> Flow<'a> {
                     _ => None,
                 })
                 .unwrap_or(centered);
-            items.extend(line_items(line, left, baseline));
+            // Drawn first, so the page's text reads in order, mark and then
+            // what it marks.
+            items.splice(0..0, line_items(line, left, baseline));
         }
     }
 

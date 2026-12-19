@@ -813,10 +813,9 @@ impl NotePane {
             &heading,
         );
         self.references = listed.map(|source| {
-            Editor::new(&source).lay_out_kept(
+            Editor::new(&source).lay_out_references_kept(
                 &self.style,
                 &mut self.book,
-                None,
                 self.width,
                 &mut self.kept.1,
             )

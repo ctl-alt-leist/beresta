@@ -368,3 +368,67 @@ fn a_figure_spanning_the_page_is_as_wide_as_both_columns() {
     assert!((width("{span = \"page\"}") - 0.5 * body).abs() < 0.5);
     assert!(width("") < 0.26 * body);
 }
+
+#[test]
+fn a_reference_hangs_beside_its_label_as_latex_sets_a_bibliography() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let anchor = root.path().join(".pinax/profiles");
+    std::fs::create_dir_all(&anchor).expect("the anchor is made");
+    std::fs::write(
+        anchor.join("article.toml"),
+        "extends = \"pinax:article\"\n[typography]\nparagraph_indent = \"2em\"\n",
+    )
+    .expect("the profile is written");
+    let works: Vec<String> = (0..10)
+        .map(|n| {
+            format!(
+                "[[papers]]\nhandle = \"work-{n}\"\nyear = 2000\n\
+                 title = \"{}\"\nauthors = \"Writer{n}\"\n",
+                "A title that runs long enough to wrap the entry ".repeat(3)
+            )
+        })
+        .collect();
+    std::fs::write(root.path().join("+references.toml"), works.join("\n")).expect("written");
+    std::fs::write(
+        root.path().join("+document.toml"),
+        "[document]\nreferences = \"+references.toml\"\n",
+    )
+    .expect("written");
+    let cites: Vec<String> = (0..10).map(|n| format!("Cited [@work-{n}].")).collect();
+    std::fs::write(
+        root.path().join("1. Note.md"),
+        format!("# Note\n\n{}\n", cites.join(" ")),
+    )
+    .expect("the note is written");
+    let pages = lay_out(root.path(), None).expect("it lays out").pages;
+
+    let text_left = left_of(&pages, "Writer0");
+    assert!(
+        (left_of(&pages, "Writer9") - text_left).abs() < 1e-3,
+        "no entry is indented as a paragraph after another"
+    );
+    let all = runs(&pages);
+    let first = all
+        .iter()
+        .position(|run| run.2 == "Writer0")
+        .expect("the entry");
+    let wrapped = all[first..]
+        .windows(2)
+        .find(|pair| pair[1].1 > pair[0].1 + 1.0)
+        .map(|pair| pair[1].0)
+        .expect("the entry wraps");
+    assert!(
+        (wrapped - text_left).abs() < 1e-3,
+        "a wrapped line begins under the text, not the label: {wrapped} {text_left}"
+    );
+    // The labels follow the text, which cites by the same labels.
+    let label = |text: &str| {
+        all.iter()
+            .rev()
+            .find(|run| run.2 == text)
+            .map_or(f32::NAN, |run| run.0)
+    };
+    let (one, ten) = (label("[1]"), label("[10]"));
+    assert!(one > ten, "the labels are right-aligned: {one} {ten}");
+    assert!(ten < text_left);
+}

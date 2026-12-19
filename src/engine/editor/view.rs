@@ -134,6 +134,10 @@ fn token_color(token: Token, plain: Color, syntax: &SyntaxColors) -> Color {
 /// about a serif's ascent and descent together.
 const CARET_EMS: f32 = 1.1;
 
+/// The gap between a reference's label and its text, in ems: LaTeX's
+/// `\labelsep`.
+const LABEL_GAP: f32 = 0.5;
+
 /// The laid-out note.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteView {
@@ -208,6 +212,8 @@ impl NoteView {
             setting: None,
             footnotes: BTreeMap::new(),
             first_indent: 0.0,
+            hangs: false,
+            hang: 0.0,
             kept: &mut KeptBlocks::default(),
             asked: RefCell::new(Vec::new()),
         };
@@ -589,6 +595,13 @@ struct Builder<'a> {
     /// How far the next line set is indented, the first line of a paragraph
     /// that follows a paragraph, as the page indents it.
     first_indent: f32,
+    /// Whether a paragraph that opens with a bold label is set as an entry
+    /// of a list of references: the label in a column of its own, the text
+    /// beside it, its lines all beginning where the first's text begins.
+    hangs: bool,
+    /// How far an entry's text stands from the column's left, past the
+    /// widest label and a gap.
+    hang: f32,
     /// Blocks laid out before.
     kept: &'a mut KeptBlocks,
     /// What the block being set has asked of the document.
@@ -1248,6 +1261,9 @@ impl Builder<'_> {
     fn editor_block(&mut self, node: &SyntaxNode, left: f32, width: f32) {
         let span = node.span;
         match node.kind {
+            SyntaxKind::Paragraph if self.hangs && Self::label_of(node).is_some() => {
+                self.entry(node, left, width);
+            }
             SyntaxKind::Paragraph => {
                 let mut pieces = Pieces::default();
                 let look = self.body_look();
@@ -1476,6 +1492,96 @@ impl Builder<'_> {
         }
     }
 
+    /// The bold label a paragraph opens with, as an entry of a list of
+    /// references does.
+    fn label_of(paragraph: &SyntaxNode) -> Option<&SyntaxNode> {
+        let label = paragraph
+            .children
+            .first()
+            .filter(|_| paragraph.kind == SyntaxKind::Paragraph)
+            .filter(|first| {
+                first.kind == SyntaxKind::Strong && first.span.start == paragraph.span.start
+            });
+
+        label
+    }
+
+    /// The paragraph's label, `label`, set alone.
+    fn label_line(&mut self, paragraph: &SyntaxNode, label: &SyntaxNode) -> SetLine {
+        let mut pieces = Pieces::default();
+        let look = self.body_look();
+        self.inline_between(
+            paragraph,
+            label.span.start,
+            label.span.end,
+            &look,
+            &mut pieces,
+        );
+        let line = self
+            .setter
+            .set(&pieces.list, f32::MAX, 0.0, Align::Left)
+            .into_iter()
+            .next();
+
+        line.unwrap_or_default()
+    }
+
+    /// An entry of a list of references: its text set from `left` past the
+    /// labels' column, and its label right-aligned in that column on the
+    /// first line's baseline.
+    fn entry(&mut self, paragraph: &SyntaxNode, left: f32, width: f32) {
+        let label = Self::label_of(paragraph).map(|label| label.span);
+        let mut label_pieces = Pieces::default();
+        let mut text = Pieces::default();
+        let look = self.body_look();
+        if let Some(label) = label {
+            let after = &self.text[label.end..paragraph.span.end];
+            let gap = after.len() - after.trim_start().len();
+            self.inline_between(paragraph, label.start, label.end, &look, &mut label_pieces);
+            self.inline_between(
+                paragraph,
+                label.end + gap,
+                paragraph.span.end,
+                &look,
+                &mut text,
+            );
+        }
+        let (first_line, first_top) = (self.lines.len(), self.y);
+        let hang = self.hang.min(width);
+        self.set(
+            &text,
+            left + hang,
+            width - hang,
+            self.style.text.align,
+            self.style.text.line_height,
+            Vec::new(),
+        );
+        let gap = LABEL_GAP * self.style.text.size;
+        let lines = self
+            .setter
+            .set(&label_pieces.list, f32::MAX, 0.0, Align::Left);
+        if let Some(line) = lines
+            .into_iter()
+            .next()
+            .filter(|_| self.lines.len() > first_line)
+        {
+            let (_, baseline) = line_box(&line, self.style.text.line_height);
+            let at = left + (hang - gap - line.width).max(0.0);
+            let stops = Self::stops_of(
+                &line,
+                at,
+                &label_pieces,
+                &mut Reached::default(),
+                &mut Vec::new(),
+            );
+            self.items
+                .extend(line_items(line, at, first_top + baseline));
+            if let Some(view_line) = self.lines.get_mut(first_line) {
+                view_line.stops.splice(0..0, stops);
+            }
+        }
+    }
+
     // ========================================================================
     // The note
     // ========================================================================
@@ -1509,6 +1615,15 @@ impl Builder<'_> {
     }
 
     fn note(&mut self, tree: &SyntaxNode) {
+        if self.hangs {
+            let widest = tree
+                .children
+                .iter()
+                .filter_map(|block| Self::label_of(block).map(|label| (block, label)))
+                .map(|(block, label)| self.label_line(block, label).width)
+                .fold(0.0, f32::max);
+            self.hang = widest + LABEL_GAP * self.style.text.size;
+        }
         let mut blocks = tree.children.iter().peekable();
         let blank_lines: Vec<text::Line> = text::lines(self.text)
             .filter(|line| line.is_blank(self.text))
@@ -1554,10 +1669,11 @@ impl Builder<'_> {
     /// heading when the profile indents there too, as the page does.
     fn top_block(&mut self, block: &SyntaxNode, width: f32, indents: bool) -> bool {
         let is_paragraph = block.kind == SyntaxKind::Paragraph && self.lone_image(block).is_none();
-        if is_paragraph && indents {
+        if is_paragraph && indents && !self.hangs {
             self.first_indent = self.style.text.paragraph_indent;
         }
-        let key = self.block_key(block.span, self.first_indent);
+        // An entry set beside its label moves with the widest label.
+        let key = self.block_key(block.span, self.first_indent - self.hang);
         let start = block.span.start;
         let reusable = self.kept.blocks.remove(&key).filter(|kept| {
             kept.asked
@@ -1698,6 +1814,8 @@ impl Editor {
             setting: None,
             footnotes: BTreeMap::new(),
             first_indent: 0.0,
+            hangs: false,
+            hang: 0.0,
             kept: &mut KeptBlocks::default(),
             asked: RefCell::new(Vec::new()),
         };
@@ -1735,6 +1853,33 @@ impl Editor {
         width: f32,
         kept: &mut KeptBlocks,
     ) -> NoteView {
+        self.lay_out_with(style, book, setting, width, kept, false)
+    }
+
+    /// A list of references laid out as [`Editor::lay_out_kept`] lays out
+    /// a note, each paragraph that opens with a bold label set as an entry:
+    /// the labels right-aligned in a column as wide as the widest, and each
+    /// entry's lines beginning beside it, where its first line's text
+    /// begins. No entry is indented as a paragraph after another.
+    pub fn lay_out_references_kept(
+        &self,
+        style: &Style,
+        book: &mut FontBook,
+        width: f32,
+        kept: &mut KeptBlocks,
+    ) -> NoteView {
+        self.lay_out_with(style, book, None, width, kept, true)
+    }
+
+    fn lay_out_with(
+        &self,
+        style: &Style,
+        book: &mut FontBook,
+        setting: Option<&Setting>,
+        width: f32,
+        kept: &mut KeptBlocks,
+        hangs: bool,
+    ) -> NoteView {
         let laid_out_in = (style, width.to_bits(), setting.is_some());
         let is_same = kept
             .laid_out_in
@@ -1765,6 +1910,8 @@ impl Editor {
             setting,
             footnotes: footnote_numbers(self.text(), self.tree(), setting),
             first_indent: 0.0,
+            hangs,
+            hang: 0.0,
             kept,
             asked: RefCell::new(Vec::new()),
         };
@@ -2085,6 +2232,78 @@ mod tests {
         flush.text.paragraph_indent = 0.0;
         let plain = editor_at(text, 0).lay_out(&flush, &mut FontBook::new());
         assert!(x(&plain, text.find("Second").expect("the word")).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_list_of_references_hangs_each_entry_beside_its_label() {
+        let mut indented = style();
+        indented.text.paragraph_indent = 20.0;
+        let long = "words that run on ".repeat(12);
+        let text =
+            format!("## References\n\n**[1]** First {long}end.\n\n**[10]** Second {long}end.\n");
+        let caret = |view: &NoteView, word: &str| {
+            let at = text.find(word).expect("the word");
+            view.caret(at).expect("a caret")
+        };
+        let mut kept = KeptBlocks::default();
+        // The first entry alone, its label narrower, laid out a moment
+        // before; a wider label moves it when the blocks are kept.
+        let alone = format!("## References\n\n**[1]** First {long}end.\n");
+        drop(Editor::new(&alone).lay_out_references_kept(
+            &indented,
+            &mut FontBook::new(),
+            300.0,
+            &mut kept,
+        ));
+        let view = Editor::new(&text).lay_out_references_kept(
+            &indented,
+            &mut FontBook::new(),
+            300.0,
+            &mut kept,
+        );
+        let (first, second) = (caret(&view, "First"), caret(&view, "Second"));
+        assert!(first.x > 0.0, "the text stands past the labels");
+        assert!(
+            (first.x - second.x).abs() < 1e-3,
+            "no entry is indented as a paragraph after another"
+        );
+        let start = text.find("Second").expect("the entry");
+        let carets: Vec<_> = text[start..]
+            .match_indices("words")
+            .filter_map(|(at, _)| view.caret(start + at))
+            .collect();
+        assert!(
+            carets.iter().any(|caret| caret.top > second.top),
+            "the entry wraps"
+        );
+        let leftmost = carets.iter().map(|caret| caret.x).fold(f32::MAX, f32::min);
+        assert!(
+            (leftmost - second.x).abs() < 1e-3,
+            "its lines begin where its text begins, not under the label: {leftmost} {}",
+            second.x
+        );
+        let label = |n: usize| {
+            view.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { origin, .. } => Some(*origin),
+                    _ => None,
+                })
+                .filter(|origin| origin.0 < first.x && origin.1 > first.top)
+                .nth(n)
+                .map_or(f32::NAN, |origin| origin.0)
+        };
+        assert!(
+            label(0) > label(1),
+            "the labels are right-aligned: {} {}",
+            label(0),
+            label(1)
+        );
+        let plain = Editor::new(&text).lay_out_in(&indented, &mut FontBook::new(), None, 300.0);
+        assert!(
+            caret(&plain, "Second").x > caret(&plain, "First").x,
+            "a note's paragraphs indent as before"
+        );
     }
 
     #[test]
