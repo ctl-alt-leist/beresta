@@ -16,7 +16,9 @@ case "$platform" in
     *) echo "error: pinax builds for the iPad, not $platform" >&2; exit 1 ;;
 esac
 
-if [ "$configuration" = "Release" ]; then
+# On the iPad itself the engine is always built for release: unoptimized,
+# a frame takes ten times as long, and scrolling stutters.
+if [ "$configuration" = "Release" ] || [ "$platform" = "iphoneos" ]; then
     profile="release"
     flags=(--release)
 else
