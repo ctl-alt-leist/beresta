@@ -1,0 +1,115 @@
+# The bibliography of this sample: the works on quantum mechanics as Hamiltonian
+# mechanics on a Kähler space, in the order of their years, the textbooks last.
+
+[[papers]]
+handle = "dirac-1930"
+year = 1930
+title = "The Principles of Quantum Mechanics"
+authors = "Paul A. M. Dirac"
+publication = "Oxford University Press"
+kind = "book"
+
+[[papers]]
+handle = "strocchi-1966"
+year = 1966
+title = "Complex Coordinates and Quantum Mechanics"
+authors = "Franco Strocchi"
+publication = "Reviews of Modern Physics 38, 36-40"
+kind = "article"
+
+[[papers]]
+handle = "kibble-1979"
+year = 1979
+title = "Geometrization of Quantum Mechanics"
+authors = "T. W. B. Kibble"
+publication = "Communications in Mathematical Physics 65, 189-204"
+doi = "10.1007/BF01225149"
+kind = "article"
+
+[[papers]]
+handle = "heslot-1985"
+year = 1985
+title = "Quantum Mechanics as a Classical Theory"
+authors = "André Heslot"
+publication = "Physical Review D 31, 1341-1348"
+doi = "10.1103/PhysRevD.31.1341"
+kind = "article"
+
+[[papers]]
+handle = "aharonov-anandan-1987"
+year = 1987
+title = "Phase Change during a Cyclic Quantum Evolution"
+authors = "Yakir Aharonov, Jeeva Anandan"
+publication = "Physical Review Letters 58, 1593-1596"
+doi = "10.1103/PhysRevLett.58.1593"
+url = "https://doi.org/10.1103/PhysRevLett.58.1593"
+kind = "article"
+
+[[papers]]
+handle = "weinberg-1989"
+year = 1989
+title = "Testing Quantum Mechanics"
+authors = "Steven Weinberg"
+publication = "Annals of Physics 194, 336-386"
+doi = "10.1016/0003-4916(89)90276-5"
+kind = "article"
+
+[[papers]]
+handle = "cirelli-mania-pizzocchero-1990"
+year = 1990
+title = "Quantum Mechanics as an Infinite-Dimensional Hamiltonian System with Uncertainty Structure: Part I"
+authors = "Renzo Cirelli, Alessandro Manià, and Livio Pizzocchero"
+publication = "Journal of Mathematical Physics 31, 2891-2897"
+doi = "10.1063/1.528941"
+kind = "article"
+
+[[papers]]
+handle = "gibbons-1992"
+year = 1992
+title = "Typical States and Density Matrices"
+authors = "Gary W. Gibbons"
+publication = "Journal of Geometry and Physics 8, 147-162"
+kind = "article"
+
+[[papers]]
+handle = "ashtekar-schilling-1999"
+year = 1999
+title = "Geometrical Formulation of Quantum Mechanics"
+authors = "Abhay Ashtekar, Troy A. Schilling"
+publication = "On Einstein's Path: Essays in Honor of Engelbert Schucking, Springer, 23-65"
+arxiv = "gr-qc/9706069"
+kind = "chapter"
+
+[[papers]]
+handle = "brody-hughston-2001"
+year = 2001
+title = "Geometric Quantum Mechanics"
+authors = "Dorje C. Brody and Lane P. Hughston"
+publication = "Journal of Geometry and Physics 38, 19-53"
+arxiv = "quant-ph/9906086"
+doi = "10.1016/S0393-0440(00)00052-8"
+kind = "article"
+
+[[papers]]
+handle = "bengtsson-zyczkowski-2006"
+year = 2006
+title = "Geometry of Quantum States: An Introduction to Quantum Entanglement"
+authors = "Ingemar Bengtsson, Karol Życzkowski"
+publication = "Cambridge University Press"
+kind = "book"
+
+[[papers]]
+handle = "arnold-1978"
+year = 1978
+title = "Mathematical Methods of Classical Mechanics"
+authors = "Vladimir I. Arnold"
+publication = "Graduate Texts in Mathematics 60, Springer"
+kind = "book"
+
+[[papers]]
+handle = "marsden-ratiu-1999"
+year = 1999
+title = "Introduction to Mechanics and Symmetry"
+authors = "Jerrold E. Marsden and Tudor S. Ratiu"
+publication = "Texts in Applied Mathematics 17, Springer, second edition"
+kind = "book"

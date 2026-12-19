@@ -1,0 +1,7 @@
+[document]
+title = "Hilbert Space as a Phase Space"
+authors = ["Brian Leist", "Claude"]
+date = "auto"
+keywords = ["geometric quantum mechanics", "Kähler geometry", "symplectic geometry", "Hamiltonian mechanics"]
+profile = "external:physical-review"
+references = "+references.toml"
