@@ -2,12 +2,30 @@
 # mechanics on a Kähler space, in the order of their years, the textbooks last.
 
 [[papers]]
+handle = "ehrenfest-1927"
+year = 1927
+title = "Bemerkung über die angenäherte Gültigkeit der klassischen Mechanik innerhalb der Quantenmechanik"
+authors = "Paul Ehrenfest"
+publication = "Zeitschrift für Physik 45, 455-457"
+doi = "10.1007/BF01329203"
+kind = "article"
+
+[[papers]]
 handle = "dirac-1930"
 year = 1930
 title = "The Principles of Quantum Mechanics"
 authors = "Paul A. M. Dirac"
 publication = "Oxford University Press"
 kind = "book"
+
+[[papers]]
+handle = "shale-1962"
+year = 1962
+title = "Linear Symmetries of Free Boson Fields"
+authors = "David Shale"
+publication = "Transactions of the American Mathematical Society 103, 149-167"
+doi = "10.1090/S0002-9947-1962-0137504-6"
+kind = "article"
 
 [[papers]]
 handle = "strocchi-1966"
@@ -18,12 +36,39 @@ publication = "Reviews of Modern Physics 38, 36-40"
 kind = "article"
 
 [[papers]]
+handle = "ashtekar-magnon-1975"
+year = 1975
+title = "Quantum Fields in Curved Space-Times"
+authors = "Abhay Ashtekar, Anne Magnon"
+publication = "Proceedings of the Royal Society of London A 346, 375-394"
+doi = "10.1098/rspa.1975.0181"
+kind = "article"
+
+[[papers]]
 handle = "kibble-1979"
 year = 1979
 title = "Geometrization of Quantum Mechanics"
 authors = "T. W. B. Kibble"
-publication = "Communications in Mathematical Physics 65, 189-204"
+publication = "Communications in Mathematical Physics 65, 189-201"
 doi = "10.1007/BF01225149"
+kind = "article"
+
+[[papers]]
+handle = "berry-1984"
+year = 1984
+title = "Quantal Phase Factors Accompanying Adiabatic Changes"
+authors = "Michael V. Berry"
+publication = "Proceedings of the Royal Society of London A 392, 45-57"
+doi = "10.1098/rspa.1984.0023"
+kind = "article"
+
+[[papers]]
+handle = "bohigas-giannoni-schmit-1984"
+year = 1984
+title = "Characterization of Chaotic Quantum Spectra and Universality of Level Fluctuation Laws"
+authors = "Oriol Bohigas, Marie-Joya Giannoni, Charles Schmit"
+publication = "Physical Review Letters 52, 1-4"
+doi = "10.1103/PhysRevLett.52.1"
 kind = "article"
 
 [[papers]]
@@ -52,6 +97,15 @@ title = "Testing Quantum Mechanics"
 authors = "Steven Weinberg"
 publication = "Annals of Physics 194, 336-386"
 doi = "10.1016/0003-4916(89)90276-5"
+kind = "article"
+
+[[papers]]
+handle = "anandan-aharonov-1990"
+year = 1990
+title = "Geometry of Quantum Evolution"
+authors = "Jeeva Anandan, Yakir Aharonov"
+publication = "Physical Review Letters 65, 1697-1700"
+doi = "10.1103/PhysRevLett.65.1697"
 kind = "article"
 
 [[papers]]
@@ -112,4 +166,12 @@ year = 1999
 title = "Introduction to Mechanics and Symmetry"
 authors = "Jerrold E. Marsden and Tudor S. Ratiu"
 publication = "Texts in Applied Mathematics 17, Springer, second edition"
+kind = "book"
+
+[[papers]]
+handle = "doran-lasenby-2003"
+year = 2003
+title = "Geometric Algebra for Physicists"
+authors = "Chris Doran, Anthony Lasenby"
+publication = "Cambridge University Press"
 kind = "book"
