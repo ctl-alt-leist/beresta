@@ -720,7 +720,7 @@ impl App {
                     let name = workspace
                         .note
                         .as_ref()
-                        .and_then(|pane| pane.profiles.get(n).cloned());
+                        .and_then(|pane| pane.profiles.get(n).map(|listed| listed.name.clone()));
                     if let Some(name) = name {
                         workspace.choose_profile(name);
                     }

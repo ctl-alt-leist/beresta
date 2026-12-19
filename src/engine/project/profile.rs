@@ -1,9 +1,13 @@
-//! Profiles: how a document is set. A profile is a file, `<name>.toml`, in a
-//! profiles folder, and its name is its path there without the extension:
-//! `article`, or `journals/prl` for `journals/prl.toml`. A name is found
-//! nearest first: in the project's `.pinax/profiles/`, then in the writer's
-//! `profiles/` in the configuration folder, then among pinax's defaults,
-//! built into it. `defaults/<name>` always names pinax's own.
+//! Profiles: how a document is set. A profile's name says where it is kept,
+//! before a colon: `user:` for the project's own, in its `.pinax/profiles/`,
+//! and the writer's, in `profiles/` in the configuration folder; `pinax:` for
+//! pinax's own, `pinax:article` and `pinax:book`; `external:` for the library
+//! of journals' and publishers' built into pinax, as
+//! `external:physical-review`. Within its place a profile is named by its
+//! path there without the extension, as `user:journals/prl` for
+//! `journals/prl.toml`. A name without a colon is looked for nearest first:
+//! the project's, the writer's, pinax's own, then the external library.
+//! Names are read in any case.
 //!
 //! A profile may extend others by name, and every profile rests on the base,
 //! which sets every key, so every key has a value and every value has one
@@ -20,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
-use crate::defaults::{self, BASE_TABLE, DEFAULTS_FOLDER};
+use crate::defaults::{self, BASE_TABLE, Builtin, DEFAULTS_FOLDER, Shelf};
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
 use crate::project::paths::{
@@ -45,12 +49,75 @@ const DOCUMENT_KEYS: [(&str, &str); 1] = [(
     "the references belong to the document: name the file as `references` in the [document] table of +document.toml",
 )];
 
+/// Where a profile is kept: the word before the colon of its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Collection {
+    /// The project's own and the writer's, `user:<name>`.
+    User,
+    /// pinax's own, `pinax:<name>`.
+    Pinax,
+    /// The journals' and publishers' built into pinax, `external:<name>`.
+    External,
+}
+
+impl Collection {
+    /// Every collection, in the order a name without a colon is looked for.
+    pub const ALL: [Self; 3] = [Self::User, Self::Pinax, Self::External];
+
+    /// The word before the colon.
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Pinax => "pinax",
+            Self::External => "external",
+        }
+    }
+
+    /// What a person reads, as a menu heads the collection's profiles.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::User => "User",
+            Self::Pinax => "Pinax",
+            Self::External => "External",
+        }
+    }
+
+    /// The collection whose word is `prefix`, whatever its case.
+    fn from_prefix(prefix: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|collection| collection.prefix().eq_ignore_ascii_case(prefix))
+    }
+
+    /// The collection that is `shelf`.
+    const fn of_shelf(shelf: Shelf) -> Self {
+        match shelf {
+            Shelf::Pinax => Self::Pinax,
+            Shelf::External => Self::External,
+        }
+    }
+}
+
+/// A profile the project can be set through, as a menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// Its full name, as `pinax:article` or `user:journals/prl`.
+    pub name: String,
+    /// What a person reads, as `Article`, or the name within its place for
+    /// the writer's own.
+    pub title: String,
+    /// Where it is kept.
+    pub collection: Collection,
+}
+
 /// A resolved profile: its name, where it came from, and its settings.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    /// The profile's name, as `--as` and `+document.toml` name it.
+    /// The profile's full name, as `pinax:article` or `user:article`.
     pub name: String,
-    /// Its file, or none when it is one of pinax's defaults.
+    /// Its file, or none when it is built into pinax.
     pub file: Option<PathBuf>,
     /// Every source laid together, the base first and the document's own
     /// style last.
@@ -64,8 +131,8 @@ pub struct Profile {
 pub enum ProfileSource {
     /// The base, beneath every profile.
     Base,
-    /// One of pinax's default profiles, `defaults/<name>`.
-    Default(String),
+    /// A profile built into pinax: its shelf and its name there.
+    Builtin(Shelf, String),
     /// A profile file.
     File(PathBuf),
     /// The document's own style, the `[style]` table of `+document.toml`.
@@ -76,29 +143,123 @@ impl fmt::Display for ProfileSource {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Base => write!(formatter, "the base"),
-            Self::Default(name) => write!(formatter, "{DEFAULTS_FOLDER}/{name}"),
+            Self::Builtin(place, name) => write!(formatter, "{}:{name}", place.prefix()),
             Self::File(path) => write!(formatter, "{}", path.display()),
             Self::Document => write!(formatter, "{DOCUMENT_FILE} [style]"),
         }
     }
 }
 
-/// How far out a profile was found: the project's, the writer's, or
-/// pinax's. A profile that extends its own name looks further out than its
-/// own place.
+/// How far out a profile was found: the project's, the writer's, pinax's
+/// own, or the external library's. A profile that extends its own name looks
+/// further out than its own place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
     Project,
     Writer,
-    Defaults,
+    Pinax,
+    External,
 }
 
-/// A profile found: its source, its name, and how far out it was found.
+impl Place {
+    const fn collection(self) -> Collection {
+        match self {
+            Self::Project | Self::Writer => Collection::User,
+            Self::Pinax => Collection::Pinax,
+            Self::External => Collection::External,
+        }
+    }
+}
+
+/// A profile's name as written, read: the collection it names, if it names
+/// one, and its name there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Asked {
+    collection: Option<Collection>,
+    name: String,
+}
+
+impl Asked {
+    /// Reads the name `written`, which `origin` wrote. The old name of a
+    /// profile built into pinax, `defaults/<name>`, is still read, and
+    /// added to `issues` with the name to write instead.
+    fn read(written: &str, origin: &str, issues: &mut Vec<Issue>) -> Result<Self, ProjectError> {
+        let invalid = || ProjectError::InvalidProfileName {
+            origin: origin.to_owned(),
+            name: written.to_owned(),
+        };
+        let old = written
+            .get(..DEFAULTS_FOLDER.len() + 1)
+            .filter(|start| start.eq_ignore_ascii_case(&format!("{DEFAULTS_FOLDER}/")))
+            .map(|start| &written[start.len()..]);
+        let (collection, name) = match (written.split_once(':'), old) {
+            (Some((prefix, name)), _) => (
+                Some(Collection::from_prefix(prefix).ok_or_else(invalid)?),
+                name,
+            ),
+            (None, Some(name)) => {
+                let shelf = Shelf::ALL
+                    .into_iter()
+                    .find(|shelf| shelf.find(name).is_some())
+                    .unwrap_or(Shelf::Pinax);
+                let collection = Collection::of_shelf(shelf);
+                issues.push(Issue::new(
+                    written,
+                    format!(
+                        "is the old name of {}:{}: write that instead",
+                        collection.prefix(),
+                        name.to_ascii_lowercase()
+                    ),
+                ));
+                (Some(collection), name)
+            }
+            (None, None) => (None, written),
+        };
+        let is_part =
+            |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains('\\');
+        let is_name = name.split('/').all(is_part)
+            && Path::new(name)
+                .extension()
+                .is_none_or(|extension| !extension.eq_ignore_ascii_case("toml"));
+        if is_name {
+            Ok(Self {
+                collection,
+                name: name.to_owned(),
+            })
+        } else {
+            Err(invalid())
+        }
+    }
+
+    /// Whether this names `found` by its own name, so that it means the next
+    /// one of that name further out.
+    fn is_own_name_of(&self, found: &Found) -> bool {
+        self.name.eq_ignore_ascii_case(&found.name)
+    }
+
+    /// The name as written in full, for a message.
+    fn written(&self) -> String {
+        self.collection.map_or_else(
+            || self.name.clone(),
+            |collection| format!("{}:{}", collection.prefix(), self.name),
+        )
+    }
+}
+
+/// A profile found: its source, its name within its place, and how far out
+/// it was found.
 #[derive(Clone, Debug)]
 struct Found {
     source: ProfileSource,
     name: String,
     place: Place,
+}
+
+impl Found {
+    /// Its full name, as `pinax:article`.
+    fn full_name(&self) -> String {
+        format!("{}:{}", self.place.collection().prefix(), self.name)
+    }
 }
 
 /// The folders profiles are found in.
@@ -109,53 +270,89 @@ struct Folders {
 }
 
 impl Folders {
-    /// The profile called `name`, looked for nearest first and, when
+    /// The profile `asked` names, looked for nearest first and, when
     /// `beyond` is given, only further out than it.
-    fn find(&self, name: &str, beyond: Option<Place>) -> Option<Found> {
-        let file_name = format!("{name}.toml");
-        let default = name.strip_prefix(&format!("{DEFAULTS_FOLDER}/"));
-        let candidates: Vec<(Place, ProfileSource)> = if let Some(default) = default {
-            vec![(Place::Defaults, ProfileSource::Default(default.to_owned()))]
-        } else {
-            let files = [
-                (Place::Project, self.project.as_ref()),
-                (Place::Writer, self.writer.as_ref()),
-            ];
-            files
-                .into_iter()
-                .filter_map(|(place, folder)| {
-                    folder.map(|folder| (place, ProfileSource::File(folder.join(&file_name))))
-                })
-                .chain([(Place::Defaults, ProfileSource::Default(name.to_owned()))])
-                .collect()
-        };
-
-        candidates
-            .into_iter()
-            .filter(|(place, _)| beyond.is_none_or(|beyond| *place > beyond))
-            .find(|(_, source)| match source {
-                ProfileSource::File(path) => path.is_file(),
-                ProfileSource::Default(name) => defaults::profile(name).is_some(),
-                ProfileSource::Base | ProfileSource::Document => false,
-            })
-            .map(|(place, source)| Found {
-                source,
-                name: name.to_owned(),
+    fn find(&self, asked: &Asked, beyond: Option<Place>) -> Option<Found> {
+        let files = [
+            (Place::Project, self.project.as_ref()),
+            (Place::Writer, self.writer.as_ref()),
+        ];
+        let in_files = files.into_iter().filter_map(|(place, folder)| {
+            let file = folder.and_then(|folder| file_in(folder, &asked.name));
+            file.map(|(path, name)| Found {
+                source: ProfileSource::File(path),
+                name,
                 place,
             })
+        });
+        let built_in = [
+            (Place::Pinax, Shelf::Pinax),
+            (Place::External, Shelf::External),
+        ]
+        .into_iter()
+        .filter_map(|(place, shelf)| {
+            shelf.find(&asked.name).map(|builtin| Found {
+                source: ProfileSource::Builtin(shelf, builtin.name.to_owned()),
+                name: builtin.name.to_owned(),
+                place,
+            })
+        });
+        let found = in_files.chain(built_in).find(|found| {
+            beyond.is_none_or(|beyond| found.place > beyond)
+                && asked
+                    .collection
+                    .is_none_or(|collection| collection == found.place.collection())
+        });
+
+        found
     }
 
-    /// Where a profile named `name` was looked for, for a message.
-    fn looked_in(&self) -> String {
+    /// Where a profile `asked` names was looked for, for a message.
+    fn looked_in(&self, asked: &Asked) -> String {
+        let is_looked =
+            |collection: Collection| asked.collection.is_none_or(|asked| asked == collection);
         let folders: Vec<String> = [&self.project, &self.writer]
             .into_iter()
             .flatten()
+            .filter(|_| is_looked(Collection::User))
             .map(|folder| format!("{}", folder.display()))
-            .chain(["pinax's defaults".to_owned()])
+            .chain(
+                [
+                    (Collection::Pinax, "pinax's own"),
+                    (Collection::External, "the external library"),
+                ]
+                .into_iter()
+                .filter(|(collection, _)| is_looked(*collection))
+                .map(|(_, place)| place.to_owned()),
+            )
             .collect();
 
         folders.join(", ")
     }
+}
+
+/// The profile file called `name` in `folder`, whatever its case, and its
+/// name as the folder writes it.
+fn file_in(folder: &Path, name: &str) -> Option<(PathBuf, String)> {
+    let found = names_in(folder, "")
+        .into_iter()
+        .find(|each| each.eq_ignore_ascii_case(name))
+        .map(|each| (folder.join(format!("{each}.toml")), each));
+
+    found
+}
+
+/// Whether the name, within the writer's folder, is one of pinax's
+/// profiles written out there, for reading, which are not the writer's.
+fn is_written_out(name: &str) -> bool {
+    Shelf::ALL
+        .iter()
+        .map(|shelf| shelf.prefix())
+        .chain([DEFAULTS_FOLDER])
+        .any(|folder| {
+            name.split_once('/')
+                .is_some_and(|(first, _)| first.eq_ignore_ascii_case(folder))
+        })
 }
 
 impl Profile {
@@ -227,10 +424,10 @@ impl Profile {
             project: None,
             writer: None,
         };
-        let name = format!("{DEFAULTS_FOLDER}/{DEFAULT_PROFILE}");
+        let name = format!("{}:{DEFAULT_PROFILE}", Collection::Pinax.prefix());
 
         resolve_in(&folders, &name, "the default", &mut Vec::new()).unwrap_or_else(|_| Self {
-            name: DEFAULT_PROFILE.to_owned(),
+            name,
             file: None,
             sources: vec![ProfileSource::Base],
             settings: BASE_TABLE.clone(),
@@ -269,17 +466,18 @@ fn resolve_in(
     origin: &str,
     issues: &mut Vec<Issue>,
 ) -> Result<Profile, ProjectError> {
-    check_name(name, origin)?;
+    let asked = Asked::read(name, origin, issues)?;
     let found = folders
-        .find(name, None)
+        .find(&asked, None)
         .ok_or_else(|| ProjectError::ProfileNotFound {
-            name: name.to_owned(),
-            looked_in: folders.looked_in(),
+            name: asked.written(),
+            looked_in: folders.looked_in(&asked),
         })?;
     let file = match &found.source {
         ProfileSource::File(path) => Some(path.clone()),
         _ => None,
     };
+    let full_name = found.full_name();
     let mut sources = vec![ProfileSource::Base];
     let mut settings = BASE_TABLE.clone();
     let mut loader = Loader {
@@ -291,29 +489,11 @@ fn resolve_in(
     merge(&mut settings, loader.load(found)?);
 
     Ok(Profile {
-        name: name.to_owned(),
+        name: full_name,
         file,
         sources,
         settings,
     })
-}
-
-/// Whether `name` is a profile's name: parts joined by `/`, none of them
-/// empty, hidden, or a step up, and no `.toml` at the end.
-fn check_name(name: &str, origin: &str) -> Result<(), ProjectError> {
-    let is_part = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains('\\');
-    let is_name = name.split('/').all(is_part)
-        && Path::new(name)
-            .extension()
-            .is_none_or(|extension| extension != "toml");
-    if is_name {
-        Ok(())
-    } else {
-        Err(ProjectError::InvalidProfileName {
-            origin: origin.to_owned(),
-            name: name.to_owned(),
-        })
-    }
 }
 
 /// The folder of the project's own profiles, `.pinax/profiles/`.
@@ -322,30 +502,49 @@ pub fn profiles_folder(root: &Path) -> PathBuf {
     root.join(PROJECT_DIRECTORY).join(PROFILES_DIRECTORY)
 }
 
-/// The names of the profiles the project at `root` can be set through, in
-/// order: its own and the writer's, each name once, then pinax's defaults.
+/// The profiles the project at `root` can be set through, in the order a
+/// menu lists them: pinax's own, then the project's and the writer's, each
+/// name once, then the external library.
 #[must_use]
-pub fn available(root: &Path) -> Vec<String> {
+pub fn available(root: &Path) -> Vec<Listed> {
     available_among(root, crate::config::profiles().as_deref())
 }
 
-/// The names of the profiles as [`available`] gives them, with the
-/// writer's profiles in `writer`.
+/// The profiles as [`available`] gives them, with the writer's profiles in
+/// `writer`.
 #[must_use]
-pub fn available_among(root: &Path, writer: Option<&Path>) -> Vec<String> {
+pub fn available_among(root: &Path, writer: Option<&Path>) -> Vec<Listed> {
     let mut names = names_in(&profiles_folder(root), "");
     if let Some(writer) = writer {
         names.extend(
             names_in(writer, "")
                 .into_iter()
-                .filter(|name| !name.starts_with(&format!("{DEFAULTS_FOLDER}/"))),
+                .filter(|name| !is_written_out(name)),
         );
     }
-    names.sort();
-    names.dedup();
-    names.extend(defaults::profile_names().map(|name| format!("{DEFAULTS_FOLDER}/{name}")));
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    let user = names.into_iter().map(|name| Listed {
+        name: format!("{}:{name}", Collection::User.prefix()),
+        title: name,
+        collection: Collection::User,
+    });
+    let shelved = |shelf: Shelf| {
+        let collection = Collection::of_shelf(shelf);
+        shelf
+            .profiles()
+            .iter()
+            .map(move |builtin: &Builtin| Listed {
+                name: format!("{}:{}", collection.prefix(), builtin.name),
+                title: builtin.title.to_owned(),
+                collection,
+            })
+    };
 
-    names
+    shelved(Shelf::Pinax)
+        .chain(user)
+        .chain(shelved(Shelf::External))
+        .collect()
 }
 
 /// The names of the profiles in `folder`, each `prefix` and its path there,
@@ -376,12 +575,11 @@ fn names_in(folder: &Path, prefix: &str) -> Vec<String> {
 
 /// What is wrong with where the project at `root` keeps its profiles and
 /// words: a profile, or a lexicon, left loose in `.pinax/`, which is no
-/// longer read, and a profile in `.pinax/profiles/defaults/`, a name pinax
-/// keeps for its own.
+/// longer read.
 #[must_use]
 pub fn misplaced(root: &Path) -> Vec<Issue> {
     let anchor = root.join(PROJECT_DIRECTORY);
-    let loose = std::fs::read_dir(&anchor)
+    let mut issues: Vec<Issue> = std::fs::read_dir(&anchor)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
@@ -410,16 +608,8 @@ pub fn misplaced(root: &Path) -> Vec<Issue> {
                     format!("is not read: move it into {PROJECT_DIRECTORY}/{home}/"),
                 )
             })
-        });
-    let shadowed = names_in(&profiles_folder(root).join(DEFAULTS_FOLDER), "")
-        .into_iter()
-        .map(|name| {
-            Issue::new(
-                format!("{PROJECT_DIRECTORY}/{PROFILES_DIRECTORY}/{DEFAULTS_FOLDER}/{name}.toml"),
-                format!("is never found: {DEFAULTS_FOLDER}/ names pinax's own profiles; move it up a level"),
-            )
-        });
-    let mut issues: Vec<Issue> = loose.chain(shadowed).collect();
+        })
+        .collect();
     issues.sort_by(|a, b| a.origin.cmp(&b.origin));
 
     issues
@@ -463,15 +653,16 @@ impl Loader<'_> {
         self.chain.push(found.source.clone());
         let mut settings = Table::new();
         for parent in parents {
-            check_name(&parent, &origin)?;
+            let asked = Asked::read(&parent, &origin, self.issues)?;
             // A profile extending its own name extends the next one out.
-            let beyond = (parent == found.name).then_some(found.place);
-            let parent_found = self.folders.find(&parent, beyond).ok_or_else(|| {
-                ProjectError::ProfileNotFound {
-                    name: parent.clone(),
-                    looked_in: self.folders.looked_in(),
-                }
-            })?;
+            let beyond = asked.is_own_name_of(&found).then_some(found.place);
+            let parent_found =
+                self.folders
+                    .find(&asked, beyond)
+                    .ok_or_else(|| ProjectError::ProfileNotFound {
+                        name: asked.written(),
+                        looked_in: self.folders.looked_in(&asked),
+                    })?;
             merge(&mut settings, self.load(parent_found)?);
         }
         self.chain.pop();
@@ -487,7 +678,9 @@ fn read_source(source: &ProfileSource) -> Result<Table, ProjectError> {
     let origin = source.to_string();
     let text = match source {
         ProfileSource::Base => defaults::BASE.to_owned(),
-        ProfileSource::Default(name) => defaults::profile(name).unwrap_or_default().to_owned(),
+        ProfileSource::Builtin(shelf, name) => shelf
+            .find(name)
+            .map_or_else(String::new, |builtin| builtin.text.to_owned()),
         ProfileSource::File(path) => {
             std::fs::read_to_string(path).map_err(|error| ProjectError::Read {
                 path: path.clone(),
@@ -640,15 +833,16 @@ mod tests {
         let root = project(&[]);
         let resolved = resolve(root.path(), None).0.unwrap();
         let defaults = Profile::defaults();
-        assert_eq!(resolved.name, "article");
+        assert_eq!(resolved.name, "pinax:article");
         assert_eq!(resolved.file, None);
         assert_eq!(
             resolved.sources,
             [
                 ProfileSource::Base,
-                ProfileSource::Default("article".to_owned())
+                ProfileSource::Builtin(Shelf::Pinax, "article".to_owned())
             ]
         );
+        assert_eq!(defaults.name, "pinax:article");
         assert_eq!(defaults.settings, resolved.settings);
         assert_eq!(defaults.sources, resolved.sources);
     }
@@ -721,9 +915,10 @@ mod tests {
                 ("article", "[typography]\nbase_size = \"9pt\"\n"),
                 (
                     "journals/prl",
-                    "extends = \"defaults/physical-review\"\n[typography]\nbase_size = \"10pt\"\n",
+                    "extends = \"external:physical-review\"\n[typography]\nbase_size = \"10pt\"\n",
                 ),
-                ("defaults/book", "[typography]\nbase_size = \"30pt\"\n"),
+                ("pinax/book", "[typography]\nbase_size = \"30pt\"\n"),
+                ("external/jhep", ""),
             ],
         );
         std::fs::write(writer.path().join("notes.txt"), "").unwrap();
@@ -744,20 +939,31 @@ mod tests {
         );
         assert_eq!(size(Some("journals/prl")).as_deref(), Some("10pt"));
         assert_eq!(
-            size(Some("defaults/book")).as_deref(),
+            size(Some("pinax:book")).as_deref(),
             Some("11pt"),
-            "defaults/ is pinax's own, whatever the folder holds"
+            "pinax: is pinax's own, whatever the writer's folder holds"
+        );
+        let listed = available_among(root.path(), Some(writer.path()));
+        let names: Vec<&str> = listed.iter().map(|each| each.name.as_str()).collect();
+        assert_eq!(
+            names[..4],
+            [
+                "pinax:article",
+                "pinax:book",
+                "user:article",
+                "user:journals/prl",
+            ],
+            "pinax's own written out in the writer's folder are not the writer's"
+        );
+        assert!(names[4..].iter().all(|name| name.starts_with("external:")));
+        assert!(names.contains(&"external:physical-review"));
+        assert_eq!(
+            (listed[1].title.as_str(), listed[1].collection),
+            ("Book", Collection::Pinax)
         );
         assert_eq!(
-            available_among(root.path(), Some(writer.path())),
-            [
-                "article",
-                "journals/prl",
-                "defaults/article",
-                "defaults/book",
-                "defaults/jhep",
-                "defaults/physical-review",
-            ]
+            (listed[3].title.as_str(), listed[3].collection),
+            ("journals/prl", Collection::User)
         );
 
         let bare = project(&[]);
@@ -798,7 +1004,7 @@ mod tests {
 
         let own = project(&[("thesis", "")]);
         assert_eq!(issues_for(own.path(), "thesis"), []);
-        assert_eq!(issues_for(own.path(), "defaults/book"), []);
+        assert_eq!(issues_for(own.path(), "pinax:book"), []);
     }
 
     #[test]
@@ -827,7 +1033,7 @@ mod tests {
             profile.sources,
             [
                 ProfileSource::Base,
-                ProfileSource::Default("article".to_owned()),
+                ProfileSource::Builtin(Shelf::Pinax, "article".to_owned()),
                 ProfileSource::File(writer.path().join("article.toml")),
                 ProfileSource::File(profiles_folder(root.path()).join("article.toml")),
             ]
@@ -853,8 +1059,9 @@ mod tests {
         let article = resolve(bare.path(), Some("article")).0.unwrap();
         assert_eq!(
             article.sources[1],
-            ProfileSource::Default("article".to_owned())
+            ProfileSource::Builtin(Shelf::Pinax, "article".to_owned())
         );
+        assert_eq!(profile.name, "user:article");
     }
 
     #[test]
@@ -864,7 +1071,15 @@ mod tests {
             resolve(root.path(), Some("journal")).0,
             Err(ProjectError::InvalidProfileName { .. })
         ));
-        for name in ["book.toml", "../book", "journals//prl", ".hidden"] {
+        for name in [
+            "book.toml",
+            "book.TOML",
+            "../book",
+            "journals//prl",
+            ".hidden",
+            "defaults:book",
+            "pinax:",
+        ] {
             assert!(
                 matches!(
                     resolve(root.path(), Some(name)).0,
@@ -886,11 +1101,27 @@ mod tests {
         let message = missing
             .err()
             .map_or_else(String::new, |error| error.to_string());
-        assert!(message.contains("pinax's defaults"), "{message}");
+        assert!(message.contains("pinax's own"), "{message}");
+        assert!(message.contains("the external library"), "{message}");
+        let message = resolve(root.path(), Some("pinax:nature"))
+            .0
+            .err()
+            .map_or_else(String::new, |error| error.to_string());
+        assert_eq!(
+            message,
+            "no profile named pinax:nature: looked in pinax's own"
+        );
         assert!(matches!(
             resolve(root.path(), Some("defaults/nature")).0,
             Err(ProjectError::ProfileNotFound { .. })
         ));
+        assert!(
+            matches!(
+                resolve(root.path(), Some("user:article")).0,
+                Err(ProjectError::ProfileNotFound { .. })
+            ),
+            "user: is the project's and the writer's alone"
+        );
     }
 
     #[test]
@@ -970,8 +1201,75 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_left_loose_or_under_defaults_is_reported() {
-        let root = project(&[("defaults/book", ""), ("book", "")]);
+    fn a_name_says_where_the_profile_is_kept_in_any_case_and_bare_looks_nearest_first() {
+        let root = project(&[
+            ("Thesis", "[typography]\nbase_size = \"13pt\"\n"),
+            ("jhep", "[typography]\nbase_size = \"14pt\"\n"),
+        ]);
+        let named = |name: &str| {
+            let profile = resolve(root.path(), Some(name)).0.unwrap();
+            (profile.name.clone(), text(&profile, "typography.base_size"))
+        };
+        assert_eq!(
+            named("user:thesis"),
+            ("user:Thesis".to_owned(), Some("13pt".to_owned())),
+            "the file's own name"
+        );
+        assert_eq!(named("THESIS").0, "user:Thesis");
+        assert_eq!(
+            named("jhep"),
+            ("user:jhep".to_owned(), Some("14pt".to_owned())),
+            "the project's own before the library"
+        );
+        assert_eq!(
+            named("External:JHEP"),
+            ("external:jhep".to_owned(), Some("10.95pt".to_owned()))
+        );
+        assert_eq!(named("Pinax:Book").0, "pinax:book");
+        assert_eq!(named("physical-review").0, "external:physical-review");
+    }
+
+    #[test]
+    fn every_built_in_profile_resolves_with_no_problems() {
+        let root = project(&[]);
+        for listed in available_among(root.path(), None) {
+            let (profile, issues) = resolve(root.path(), Some(&listed.name));
+            assert_eq!(
+                profile.map(|profile| profile.name).ok(),
+                Some(listed.name.clone())
+            );
+            assert_eq!(issues, [], "{}", listed.name);
+        }
+    }
+
+    #[test]
+    fn the_old_name_of_a_built_in_profile_is_read_and_reported() {
+        let root = project(&[("journal", "extends = \"defaults/jhep\"\n")]);
+        let (profile, issues) = resolve(root.path(), Some("defaults/Physical-Review"));
+        assert_eq!(profile.unwrap().name, "external:physical-review");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].origin, "defaults/Physical-Review");
+        assert_eq!(
+            issues[0].message,
+            "is the old name of external:physical-review: write that instead"
+        );
+        let (profile, issues) = resolve(root.path(), Some("journal"));
+        assert_eq!(
+            profile.unwrap().sources[1],
+            ProfileSource::Builtin(Shelf::External, "jhep".to_owned())
+        );
+        assert_eq!(
+            issues[0].message,
+            "is the old name of external:jhep: write that instead"
+        );
+        let (profile, issues) = resolve(root.path(), Some("defaults/book"));
+        assert_eq!(profile.unwrap().name, "pinax:book");
+        assert!(issues[0].message.contains("pinax:book"));
+    }
+
+    #[test]
+    fn a_profile_left_loose_is_reported() {
+        let root = project(&[("book", "")]);
         std::fs::write(root.path().join(".pinax/article.toml"), "").unwrap();
         std::fs::write(root.path().join(".pinax/lexicon.txt"), "").unwrap();
         std::fs::write(root.path().join(".pinax/notes.md"), "").unwrap();
@@ -980,14 +1278,7 @@ mod tests {
         let issues = misplaced(root.path());
         let origins: Vec<&str> = issues.iter().map(|issue| issue.origin.as_str()).collect();
 
-        assert_eq!(
-            origins,
-            [
-                ".pinax/article.toml",
-                ".pinax/lexicon.txt",
-                ".pinax/profiles/defaults/book.toml"
-            ]
-        );
+        assert_eq!(origins, [".pinax/article.toml", ".pinax/lexicon.txt"]);
         assert!(issues[0].message.contains(".pinax/profiles/"));
         assert!(issues[1].message.contains(".pinax/lexicon/"));
         assert_eq!(misplaced(project(&[("book", "")]).path()), []);

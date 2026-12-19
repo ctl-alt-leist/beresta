@@ -1,19 +1,24 @@
 # Physical Review: the house style of PRL, PRD, and their siblings.
 #
 # Values are REVTeX 4.2 (4.2f) with the aps, 10pt, and twocolumn options,
-# read from aps10pt4-2.rtx, aps4-2.rtx, and revtex4-2.cls; see
-# docs/journal-typography.md. Use it from a second profile, so the project's
-# own profile is untouched:
+# read from revtex4-2.dtx (which generates aps10pt4-2.rtx, aps4-2.rtx, and
+# revtex4-2.cls). Use it from a second profile, so the project's own profile
+# is untouched:
 #
 #     # .pinax/profiles/journal.toml
-#     extends = ["book", "defaults/physical-review"]
+#     extends = ["book", "external:physical-review"]
 #
 # and compile with `pinax build <project> --as journal`.
 #
-# Two things differ from the printed journal and cannot be closed with
-# controls: the math is KaTeX's Computer Modern beside a Times-like text
-# (Physical Review sets a matching Times math), and lines are broken by the
-# browser, not by TeX's paragraph optimizer.
+# The journal is printed in Times with a matching Times math. Times New Roman
+# comes first because its bold is a face of its own; STIX Two Text, which
+# macOS ships as a variable font, follows it, since pinax sets a variable
+# font only at its regular weight. STIX Two Math, which macOS also ships,
+# sets the math.
+#
+# Not matched: the title block (title, authors, affiliations, the abstract
+# set across both columns); the running heads, page numbers left on even
+# pages and right on odd; citations as superscripts in PRL's reprint style.
 
 [typography]
 base_size = "10pt"                  # \normalsize 10pt
@@ -28,7 +33,8 @@ text_wrap = "pretty"
 ligatures = "common-ligatures"
 
 [typography.fonts]
-serif = ["STIX Two Text", "Times New Roman", "Times", "serif"]
+serif = ["Times New Roman", "STIX Two Text", "Times", "Liberation Serif", "serif"]
+math = ["STIX Two Math", "NewComputerModern Math"]
 
 [typography.headings]
 heading_font = "serif"
@@ -52,7 +58,7 @@ subsubsection_numbered = true
 section_number_style = "upper-roman"
 subsection_number_style = "upper-alpha"
 subsubsection_number_style = "decimal"
-number_suffix_text = ". "      # the number, a period, and \quad
+number_suffix_text = ". "           # the number, a period, and \quad
 number_nested = false
 space_after = "0.5cm"               # \@startsection after-skip 0.5cm
 
@@ -70,12 +76,14 @@ columns = 2                         # twocolumn
 column_gap = "1.5pc"                # \columnsep 1.5pc
 
 [layout.margins]
-# \textwidth 42.5pc on letter paper (51pc): 4.25pc each side.
-# \textheight 56pc of the page's 66pc: 10pc above and below together.
-left = "4.25pc"
-right = "4.25pc"
-top = "4.5pc"
-bottom = "5.5pc"
+# On letter paper, 612pt by 792pt. \textwidth 42.5pc (510pt) begins at
+# 1in + \oddsidemargin (-.25in): 54pt left, 48pt right. \textheight 56pc
+# (672pt) begins at 1in + \topmargin (-61pt) + \headheight (25pt) +
+# \headsep (16pt): 52pt above, 68pt below.
+left = "54pt"
+right = "48pt"
+top = "52pt"
+bottom = "68pt"
 
 [layout.spacing]
 section_spacing = "0.8cm"           # \@startsection before-skip 0.8cm
@@ -83,8 +91,8 @@ equation_spacing = "10pt"           # \abovedisplayskip 10pt plus 2pt minus 5pt
 
 [layout.design]
 section_rule = false
-page_numbers = "top-right"
-page_number_size = "9pt"
+page_numbers = "top-right"          # \ps@article: the odd page's head, right
+page_number_size = "10pt"           # the head is set at \normalsize
 title_pages = false
 
 [layout.lists]
@@ -115,5 +123,8 @@ line_height = 1.19
 [styling]
 text_color = "#000000"
 primary_color = "#000000"
-accent_color = "#000000"            # print is black; links are colored only online
+accent_color = "#000000"            # print is black
 caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # [1], in order of first citation

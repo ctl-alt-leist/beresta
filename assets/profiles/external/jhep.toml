@@ -1,0 +1,116 @@
+# Journal of High Energy Physics: jheppub.sty (SISSA Medialab, 2013) on
+# LaTeX's article class at 11pt, which sets everything in Computer Modern.
+# Values were read from jheppub.sty and from size11.clo in LaTeX's
+# classes.dtx; values the style leaves to the class are marked "article".
+# Use it from a second profile:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:jhep"]
+#
+# Text and math are both Computer Modern: NewComputerModern for the text,
+# New Computer Modern Math (which pinax carries) for the math. The text face
+# is not carried; without it the stack falls to Latin Modern, then to the
+# device's serif.
+#
+# Not matched: the title in \LARGE bold sans serif, flush left; "Abstract:"
+# in small caps; the table of contents JHEP sets after the abstract; the page
+# number written "-- 3 --"; smaller space around subsections than sections;
+# the \quad after a section number; appendix equations (A.1) in capitals.
+
+[typography]
+base_size = "10.95pt"               # \normalsize at 11pt (size11.clo)
+line_height = 1.366                 # 13.6pt leading times \baselinestretch 1.1
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt
+paragraph_indent = "20.4pt"         # 1.2 \parindent, on 17pt (size11.clo)
+indent_after_heading = false
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+serif = ["NewComputerModern", "Latin Modern Roman", "CMU Serif", "serif"]
+sans = ["NewComputerModern Sans", "Latin Modern Sans", "CMU Sans Serif", "Helvetica Neue", "sans-serif"]
+mono = ["NewComputerModern Mono", "Latin Modern Mono", "CMU Typewriter Text", "Menlo", "monospace"]
+math = ["NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.2
+title_size = "17.28pt"              # \LARGE (in sans serif, which pinax cannot select for the title)
+chapter_size = "14.4pt"
+section_size = "12pt"               # \large\bfseries, flush left
+subsection_size = "10.95pt"         # \normalsize\bfseries
+subsubsection_size = "10.95pt"      # \normalsize\bfseries
+minor_size = "10.95pt"
+chapter_align = "left"
+section_align = "left"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = " "            # TeX writes the number and \quad, no period
+number_nested = true                # 2.1, 2.1.3
+space_after = "10.8pt"              # \section after-skip 2.3ex, 1ex = 4.71pt in cmr at 10.95pt
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+row_gap = "3pt"                     # \jot
+
+[equations]
+numbered = true
+by_section = true                   # \numberwithin{equation}{section}
+
+[layout]
+paper_size = "a4"
+columns = 1
+
+[layout.margins]
+# \hoffset and \voffset -1in cancel TeX's inch. \textwidth .72\paperwidth:
+# .14 of the width each side. Above the text, \topmargin + \headheight +
+# \headsep = .10 of the height; \textheight is .76 of it, rounded down to
+# whole lines; below, the rest.
+left = "2.94cm"
+right = "2.94cm"
+top = "2.97cm"
+bottom = "4.16cm"
+
+[layout.spacing]
+section_spacing = "16.5pt"          # \section before-skip 3.5ex, 1ex = 4.71pt
+equation_spacing = "11pt"           # \abovedisplayskip 11pt (size11.clo)
+
+[layout.design]
+section_rule = false
+page_numbers = "bottom-center"      # \ps@myplain: "-- 3 --", centered in the foot
+page_number_size = "10.95pt"        # the foot is set at \normalsize
+title_pages = false
+
+[layout.figures]
+caption_size = "10pt"               # \small at 11pt (size11.clo)
+caption_style = "normal"
+caption_line_height = 1.32          # 12pt leading times \baselinestretch 1.1
+caption_align = "justify"           # a caption wider than a line is an ordinary, justified paragraph
+caption_short_centered = true       # \@makecaption centers one that fits
+caption_numbered = true
+caption_label_text = "Figure"
+caption_separator_text = ". "
+caption_label_weight = "bold"       # \textbf{\figurename~\thefigure}
+
+[layout.footnotes]
+font_size = "9pt"                   # \footnotesize at 11pt (size11.clo)
+line_height = 1.34                  # 11pt leading times \baselinestretch 1.1
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#0000ff"            # hyperref colorlinks, every link color = blue
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # natbib [numbers,compress]: [1, 4]

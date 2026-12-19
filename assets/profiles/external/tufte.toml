@@ -1,0 +1,126 @@
+# Tufte: the book design of Edward Tufte's own books (Beautiful Evidence,
+# The Visual Display of Quantitative Information), after tufte-book.
+#
+# Values are Tufte-LaTeX v3.5.2 (2015/06/21), class tufte-book, default
+# options (letterpaper, one-sided, ragged right, no `justified`), read from
+# tufte-book.cls and tufte-common.def. tufte-book loads LaTeX's book class
+# and changes nearly everything; values it leaves to book.cls are marked
+# "book.cls" and come from classes.dtx. Use it from a second profile:
+#
+#     # .pinax/profiles/tufte.toml
+#     extends = ["book", "external:tufte"]
+#
+# or compile with `pinax build <project> --as external:tufte`.
+#
+# What cannot be matched: the sidenotes, margin notes, margin figures, and
+# margin captions that are the heart of the design (pinax has no margin
+# column; the wide right margin is kept, empty); the chapter title set in
+# italic at the top of the chapter's first page rather than on a divider
+# page; old-style figures (mathpazo's osf); small-caps running heads with the
+# page number in the outer corner.
+
+[typography]
+base_size = "10pt"                  # \normalsize \@xpt{14}
+line_height = 1.4                   # 10pt on 14pt
+text_align = "left"                 # \RaggedRight unless the `justified` option is given
+hyphens = "auto"                    # \RaggedRight with hyphenation (ragged2e)
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt
+paragraph_indent = "12pt"           # \parindent 1.0pc
+indent_after_heading = false        # titlesec, as LaTeX: no indent after a heading
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# mathpazo [osf,sc]: Palatino; under LuaTeX, TeX Gyre Pagella
+serif = ["TeX Gyre Pagella", "Palatino", "Palatino Linotype", "Book Antiqua", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]  # helvet [scaled=0.90]
+mono = ["Bera Sans Mono", "DejaVu Sans Mono", "Menlo", "monospace"]  # beramono [scaled=0.85]
+math = ["TeX Gyre Pagella Math"]    # mathpazo sets Palatino math
+
+[typography.headings]
+heading_font = "serif"              # \rmfamily throughout
+heading_weight = "400"              # every heading upright-weight italic, none bold
+heading_color = "#000000"
+heading_line_height = 1.33          # \Large 12pt on 16pt
+title_size = "36pt"                 # \maketitlepage: \fontsize{36}{40}, all caps, darkgray
+part_size = "24pt"                  # book.cls \part: \Huge\bfseries; tufte's \Huge is 24pt on 36pt
+chapter_size = "20pt"               # \titleformat{\chapter}: \huge\itshape, tufte's \huge 20pt on 30pt
+section_size = "12pt"               # \titleformat{\section}: \Large\itshape, 12pt on 16pt
+subsection_size = "11pt"            # \titleformat{\subsection}: \large\itshape, 11pt on 15pt
+subsubsection_size = "10pt"         # \subsubsection is an error; level 4 stands in for \paragraph, \normalsize\itshape
+minor_size = "10pt"
+chapter_align = "left"
+section_align = "left"
+section_style = "italic"
+subsection_style = "italic"
+subsubsection_style = "italic"
+section_numbered = false            # \setcounter{secnumdepth}{-1}
+subsection_numbered = false
+subsubsection_numbered = false
+space_after = "10.8pt"              # \titlespacing*{\section} after 2.3ex; Palatino ex = 4.69pt at 10pt (x-height 0.469em, recalled)
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+display_align = "center"            # book.cls, no fleqn
+
+[layout]
+paper_size = "letter"               # geometry letterpaper (the a4paper and b5paper options change it)
+columns = 1
+
+[layout.margins]
+# geometry: letterpaper, left=1in, textwidth=26pc, marginparsep=2pc,
+# marginparwidth=12pc, top=1in, textheight=44\baselineskip (44 x 14pt).
+# Letter is 614.3pt x 795.0pt. Right = 614.3 - 72.27 - 312 = 230.0pt, of which
+# 24pt is the gap and 144pt the sidenote column. Bottom = 795.0 - 72.27 - 616.
+# `asymmetric`: the wide margin is on the right of every page, as pinax sets it.
+left = "1in"
+right = "230pt"
+top = "1in"
+bottom = "106.7pt"
+
+[layout.spacing]
+section_spacing = "16.4pt"          # \titlespacing*{\section} before 3.5ex, at 4.69pt
+equation_spacing = "10pt"           # \abovedisplayskip 10pt plus 2pt minus 5pt in tufte's \normalsize (it resets the global 6pt)
+
+[layout.design]
+section_rule = false
+title_pages = true                  # Parts and chapters open on a new page (book.cls openright)
+running_heads = "chapter"           # \mainmatter: chapter title in small caps beside the page number
+page_numbers = "top-right"          # \fancyhead[RO]{... \quad\thepage}
+page_number_size = "10pt"           # \thepage at \normalsize
+
+[layout.lists]
+indent = "12pt"                     # \leftmargini 1pc
+item_spacing = "4pt"                # \@listI of size10.clo: \itemsep 4pt plus 2pt minus 1pt
+
+[layout.figures]
+caption_size = "8pt"                # \@tufte@caption@font = \@tufte@marginfont = \footnotesize, 8pt on 10pt
+caption_style = "normal"            # \normalfont
+caption_line_height = 1.25
+caption_align = "left"              # caption=auto: \RaggedRight when not `justified`
+caption_short_centered = false
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename
+caption_separator_text = ": "       # \@caption: \csname fnum@#1\endcsname: #3
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "1em"
+rule = "0.4pt solid #000000"        # \arrayrulewidth 0.4pt
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "8pt"                   # footnotes are sidenotes, \footnotesize 8pt on 10pt
+line_height = 1.25
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+secondary_color = "#000000"
+accent_color = "#000000"            # hyperref without colorlinks and pdfborder {0 0 0}: links print black
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # \cite sets the full bibentry as a numbered sidenote; the number is the nearest pinax has

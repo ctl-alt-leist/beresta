@@ -1,11 +1,12 @@
 //! The built-in defaults, embedded from `assets/` so that the engine carries
 //! exactly one copy of them and every program reads the same values: the
-//! base every profile rests on, the default profiles (`defaults/book`,
-//! `defaults/article`, and the journals'), the default lexicon, and the
-//! math font pinax carries.
+//! base every profile rests on, the built-in profiles (pinax's own,
+//! `pinax:book` and `pinax:article`, and the external library of journals'
+//! and publishers'), the default lexicon, and the math font pinax carries.
 //!
 //! The defaults are also written out, into the configuration folder's
-//! `profiles/defaults/`, `lexicon/defaults/`, and `fonts/defaults/`, so the
+//! `profiles/pinax/` and `profiles/external/`, `lexicon/defaults/`, and
+//! `fonts/defaults/`, so the
 //! writer can read them
 //! and copy one to change it. pinax reads its own embedded copies, never
 //! those files, so a default means the same thing to every writer of one
@@ -21,30 +22,103 @@ use crate::history::store::write_atomically;
 
 /// The base: every key a profile may set, with its value. Every profile is
 /// laid over it.
-pub const BASE: &str = include_str!("../../assets/profiles/defaults/base.toml");
+pub const BASE: &str = include_str!("../../assets/profiles/pinax/base.toml");
 
-/// The folder, within a profiles folder or a lexicon folder, that holds
-/// pinax's defaults, and the prefix that names one.
+/// The folder, within a lexicon folder or a fonts folder, that holds
+/// pinax's defaults.
 pub const DEFAULTS_FOLDER: &str = "defaults";
 
-/// The default profiles, by name within `defaults/`.
-const PROFILES: [(&str, &str); 4] = [
-    (
-        "article",
-        include_str!("../../assets/profiles/defaults/article.toml"),
-    ),
-    (
-        "book",
-        include_str!("../../assets/profiles/defaults/book.toml"),
-    ),
-    (
-        "jhep",
-        include_str!("../../assets/profiles/defaults/jhep.toml"),
-    ),
-    (
-        "physical-review",
-        include_str!("../../assets/profiles/defaults/physical-review.toml"),
-    ),
+/// A profile built into pinax: its name, the title a menu shows, and its
+/// text.
+#[derive(Clone, Copy, Debug)]
+pub struct Builtin {
+    /// Its name within its shelf, as `article` in `pinax:article`.
+    pub name: &'static str,
+    /// What a person reads, as `Article`.
+    pub title: &'static str,
+    /// The profile itself.
+    pub text: &'static str,
+}
+
+/// The shelves of profiles built into pinax: its own, which every document
+/// can rest on, and the external library, each a journal's, a publisher's,
+/// or a known book design's, read from its own class files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Shelf {
+    /// pinax's own profiles, `pinax:<name>`.
+    Pinax,
+    /// The journals', publishers', and designers', `external:<name>`.
+    External,
+}
+
+impl Shelf {
+    /// Both shelves, pinax's own first.
+    pub const ALL: [Self; 2] = [Self::Pinax, Self::External];
+
+    /// The word that names the shelf in a profile's name, before the colon,
+    /// and the folder it is written out to.
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Pinax => "pinax",
+            Self::External => "external",
+        }
+    }
+
+    /// The profiles on the shelf, in the order a menu lists them.
+    #[must_use]
+    pub const fn profiles(self) -> &'static [Builtin] {
+        match self {
+            Self::Pinax => &PINAX,
+            Self::External => &EXTERNAL,
+        }
+    }
+
+    /// The profile on the shelf called `name`, whatever its case.
+    #[must_use]
+    pub fn find(self, name: &str) -> Option<&'static Builtin> {
+        self.profiles()
+            .iter()
+            .find(|builtin| builtin.name.eq_ignore_ascii_case(name))
+    }
+}
+
+/// Makes the entry of a built-in profile from its shelf's folder in
+/// `assets/profiles/`.
+macro_rules! builtin {
+    ($folder:literal, $name:literal, $title:literal) => {
+        Builtin {
+            name: $name,
+            title: $title,
+            text: include_str!(concat!(
+                "../../assets/profiles/",
+                $folder,
+                "/",
+                $name,
+                ".toml"
+            )),
+        }
+    };
+}
+
+/// pinax's own profiles.
+const PINAX: [Builtin; 2] = [
+    builtin!("pinax", "article", "Article"),
+    builtin!("pinax", "book", "Book"),
+];
+
+/// The external library, by title.
+const EXTERNAL: [Builtin; 10] = [
+    builtin!("external", "aip", "AIP"),
+    builtin!("external", "ams", "AMS"),
+    builtin!("external", "classic-thesis", "Classic Thesis"),
+    builtin!("external", "elsevier", "Elsevier"),
+    builtin!("external", "jhep", "JHEP"),
+    builtin!("external", "physical-review", "Physical Review"),
+    builtin!("external", "quantum", "Quantum"),
+    builtin!("external", "scipost", "SciPost"),
+    builtin!("external", "springer-nature", "Springer Nature"),
+    builtin!("external", "tufte", "Tufte"),
 ];
 
 /// The default lexicon, by file name within `defaults/`: words a line each,
@@ -74,7 +148,8 @@ pub const FONTS: [(&str, &[u8]); 1] = [(
 )];
 
 /// What the written-out defaults say of themselves.
-const PROFILES_README: &str = include_str!("../../assets/profiles/defaults/README.md");
+const PINAX_README: &str = include_str!("../../assets/profiles/pinax/README.md");
+const EXTERNAL_README: &str = include_str!("../../assets/profiles/external/README.md");
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
@@ -89,49 +164,45 @@ pub static BASE_TABLE: LazyLock<Table> = LazyLock::new(|| {
         .expect("the embedded base profile is valid TOML, as a test checks")
 });
 
-/// The text of the default profile called `name` within `defaults/`.
-#[must_use]
-pub fn profile(name: &str) -> Option<&'static str> {
-    let found = PROFILES
-        .iter()
-        .find(|(profile_name, _)| *profile_name == name)
-        .map(|(_, text)| *text);
-
-    found
-}
-
-/// The names of the default profiles within `defaults/`, in order.
-pub fn profile_names() -> impl Iterator<Item = &'static str> {
-    PROFILES.iter().map(|(name, _)| *name)
-}
-
 /// The default lexicon's lines, every file's together.
 pub fn lexicon_lines() -> impl Iterator<Item = &'static str> {
     LEXICON.iter().flat_map(|(_, text)| text.lines())
 }
 
-/// Writes the default profiles into `folder`'s `defaults/`, with the base
-/// and a note saying what they are, when they differ from what is there;
-/// a `.toml` file there that is not a default is taken away, so the folder
-/// is always pinax's own. True when anything was written.
+/// Writes the built-in profiles into `folder`, each shelf into a folder of
+/// its own name, `pinax/` with the base, and each with a note saying what
+/// it is, when they differ from what is there; a `.toml` file there that is
+/// not one of them is taken away, so those folders are always pinax's own.
+/// The folder the profiles were once written to, `defaults/`, is taken
+/// away. True when anything was written.
 ///
 /// # Errors
 ///
 /// When the folder cannot be read or written.
 pub fn write_profiles(folder: &Path) -> Result<bool, HistoryError> {
-    let files = PROFILES
-        .iter()
-        .map(|(name, text)| (format!("{name}.toml"), text.as_bytes()))
-        .chain([
-            ("base.toml".to_owned(), BASE.as_bytes()),
-            ("README.md".to_owned(), PROFILES_README.as_bytes()),
-        ]);
+    let mut is_written = false;
+    for shelf in Shelf::ALL {
+        let readme = match shelf {
+            Shelf::Pinax => PINAX_README,
+            Shelf::External => EXTERNAL_README,
+        };
+        let base = (shelf == Shelf::Pinax).then_some(("base.toml".to_owned(), BASE.as_bytes()));
+        let files: Vec<(String, &[u8])> = shelf
+            .profiles()
+            .iter()
+            .map(|builtin| (format!("{}.toml", builtin.name), builtin.text.as_bytes()))
+            .chain(base)
+            .chain([("README.md".to_owned(), readme.as_bytes())])
+            .collect();
+        is_written |= write_folder(&folder.join(shelf.prefix()), &files, &["toml"])?;
+    }
+    let old = folder.join(DEFAULTS_FOLDER);
+    if old.is_dir() {
+        std::fs::remove_dir_all(&old).map_err(|source| HistoryError::io(&old, source))?;
+        is_written = true;
+    }
 
-    write_folder(
-        &folder.join(DEFAULTS_FOLDER),
-        &files.collect::<Vec<_>>(),
-        &["toml"],
-    )
+    Ok(is_written)
 }
 
 /// Writes the default lexicon into `folder`'s `defaults/`, as
@@ -238,50 +309,75 @@ mod tests {
     }
 
     #[test]
-    fn every_default_profile_parses() {
-        for name in profile_names() {
-            let text = profile(name).unwrap_or_default();
-
-            assert!(
-                text.parse::<Table>().is_ok(),
-                "defaults/{name} is valid TOML"
-            );
+    fn every_built_in_profile_parses_and_is_found_by_its_name_in_any_case() {
+        for shelf in Shelf::ALL {
+            for builtin in shelf.profiles() {
+                assert!(
+                    builtin.text.parse::<Table>().is_ok(),
+                    "{}:{} is valid TOML",
+                    shelf.prefix(),
+                    builtin.name
+                );
+            }
         }
         assert_eq!(
-            profile("base"),
-            None,
+            Shelf::External
+                .find("Physical-Review")
+                .map(|builtin| builtin.title),
+            Some("Physical Review")
+        );
+        assert!(
+            Shelf::Pinax.find("physical-review").is_none(),
+            "each shelf its own"
+        );
+        assert!(
+            Shelf::Pinax.find("base").is_none(),
             "the base is beneath every profile, not one"
         );
     }
 
     #[test]
-    fn the_defaults_written_out_are_pinaxs_own_and_kept_so() {
+    fn the_profiles_written_out_are_pinaxs_own_and_kept_so() {
         let folder = tempfile::tempdir().expect("a folder");
+        let old = folder.path().join("defaults");
+        std::fs::create_dir_all(&old).expect("made");
+        std::fs::write(old.join("article.toml"), "").expect("written");
         assert!(write_profiles(folder.path()).expect("written"));
-        let defaults = folder.path().join(DEFAULTS_FOLDER);
+        assert!(!old.exists(), "the old folder is taken away");
+        let pinax = folder.path().join("pinax");
         for name in ["article.toml", "book.toml", "base.toml", "README.md"] {
-            assert!(defaults.join(name).is_file(), "{name}");
+            assert!(pinax.join(name).is_file(), "{name}");
         }
+        let external = folder.path().join("external");
+        for name in [
+            "jhep.toml",
+            "physical-review.toml",
+            "tufte.toml",
+            "README.md",
+        ] {
+            assert!(external.join(name).is_file(), "{name}");
+        }
+        assert!(!external.join("base.toml").exists(), "the base is pinax's");
         assert!(
             !write_profiles(folder.path()).expect("read"),
             "nothing differs"
         );
 
-        std::fs::write(defaults.join("book.toml"), "# changed\n").expect("written");
-        std::fs::write(defaults.join("mine.toml"), "").expect("written");
-        std::fs::write(defaults.join("notes.md"), "kept").expect("written");
+        std::fs::write(pinax.join("book.toml"), "# changed\n").expect("written");
+        std::fs::write(external.join("mine.toml"), "").expect("written");
+        std::fs::write(pinax.join("notes.md"), "kept").expect("written");
         assert!(write_profiles(folder.path()).expect("written"));
         assert_eq!(
-            std::fs::read_to_string(defaults.join("book.toml"))
+            std::fs::read_to_string(pinax.join("book.toml"))
                 .ok()
                 .as_deref(),
-            profile("book")
+            Shelf::Pinax.find("book").map(|builtin| builtin.text)
         );
         assert!(
-            !defaults.join("mine.toml").exists(),
+            !external.join("mine.toml").exists(),
             "only pinax's profiles"
         );
-        assert!(defaults.join("notes.md").exists(), "other files are left");
+        assert!(pinax.join("notes.md").exists(), "other files are left");
 
         let lexicon = folder.path().join("lexicon");
         assert!(write_lexicon(&lexicon).expect("written"));

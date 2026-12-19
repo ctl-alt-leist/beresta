@@ -1,0 +1,139 @@
+# SciPost Physics: the house style of the SciPost journals (Physics, Lecture
+# Notes, Proceedings, and the Astronomy, Biology, Chemistry, Computer Science,
+# and Mathematics siblings, which differ only in the colour of the header box).
+#
+# Values are SciPost.cls (SciPost LaTeX Template, 2019-08), which loads LaTeX's
+# article class with 11pt and a4paper, read together with
+# SciPost_LaTeX_Template.tex for what the template adds (mathdesign
+# bitstream-charter, the hyperref colours). Values the class leaves to the
+# article class are marked "article" and were read from classes.dtx (size11.clo
+# and article.cls). Use it from a second profile, so the project's own profile is
+# untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:scipost"]
+#
+# and compile with `pinax build <project> --as journal`, or directly with
+# `pinax build <project> --as external:scipost`.
+#
+# What cannot be matched: the coloured header box ("SciPost Physics" in white
+# on scipostphys blue, fancyhdr \lhead) and the 0.4pt head rule; the boldface
+# abstract and centred title block; Charter math (mathdesign), for which STIX
+# Two Math stands in; the second hyperref colour (internal links red!50!black,
+# citations blue!50!black, URLs blue!80!black: one accent colour here); the
+# subsection and subsubsection spacing, which is article's rather than titlesec's.
+
+[typography]
+base_size = "10.95pt"               # article 11pt: \normalsize 10.95pt
+line_height = 1.242                 # on 13.6pt (size11.clo)
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt (article)
+paragraph_indent = "17pt"           # \parindent 17pt (size11.clo, one column)
+indent_after_heading = false        # \@afterindentfalse (article)
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# \usepackage[bitstream-charter]{mathdesign} in the template: Charter text.
+serif = ["Charter", "XCharter", "Bitstream Charter", "Georgia", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]        # \urlstyle{sf}
+mono = ["Menlo", "Monaco", "Courier New", "monospace"]
+# mathdesign's Charter math has no OpenType math font; STIX Two Math is the
+# nearest in weight and x-height to Charter.
+math = ["STIX Two Math", "NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"              # \bfseries (article)
+heading_color = "#000000"           # headings are black; colour is only in the header box
+heading_line_height = 1.2
+title_size = "14.4pt"               # template: {\Large \textbf{...}}, centred
+chapter_size = "14.4pt"
+section_size = "14.4pt"             # \Large\bfseries (article)
+subsection_size = "12pt"            # \large\bfseries (article)
+subsubsection_size = "10.95pt"      # \normalsize\bfseries (article)
+minor_size = "10.95pt"              # \paragraph: \normalsize\bfseries, run in
+chapter_align = "left"
+section_align = "left"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = " "           # \@seccntformat: the number and \quad (U+2003 em space)
+number_nested = true                # 2.1, 2.1.3
+space_after = "13.6pt"              # \titlespacing*{\section}{0pt}{1.8\baselineskip}{\baselineskip}
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+row_gap = "3pt"                     # \jot (amsmath)
+
+[equations]
+numbered = true                     # equation environment (article)
+by_section = false                  # article numbers equations straight through
+
+[layout]
+paper_size = "a4"                   # a4paper
+columns = 1
+
+[layout.margins]
+# geometry: left=30mm, right=30mm, top=12mm, bottom=12mm, head=12mm,
+# includeheadfoot. The text starts below the head (12mm) and \headsep (25pt,
+# article, 8.8mm): 12 + 12 + 8.8 = 32.8mm. It ends above \footskip (30pt,
+# article, 10.6mm): 12 + 10.6 = 22.6mm.
+left = "30mm"
+right = "30mm"
+top = "32.8mm"
+bottom = "22.6mm"
+
+[layout.spacing]
+section_spacing = "24.5pt"          # 1.8\baselineskip on 13.6pt (titlesec)
+equation_spacing = "11pt"           # \abovedisplayskip 11pt plus 3pt minus 6pt (size11.clo)
+
+[layout.design]
+section_rule = false
+page_numbers = "bottom-center"      # fancyhdr's default \cfoot{\thepage}
+page_number_size = "10.95pt"        # \normalsize
+running_heads = "none"              # the header holds a fixed coloured box, not a title
+title_pages = false
+
+[layout.lists]
+indent = "2.5em"                    # \leftmargini 2.5em (article, one column)
+item_spacing = "4.5pt"              # \itemsep 4.5pt plus 2pt minus 1pt (size11.clo)
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 2pt minus 2pt (size11.clo)
+caption_width = 0.9                 # \RequirePackage[width=.90\textwidth]{caption}
+caption_size = "10.95pt"            # caption package default font: \normalsize
+caption_style = "normal"
+caption_line_height = 1.242
+caption_align = "justify"           # caption package default justification
+caption_short_centered = true       # caption package singlelinecheck=true
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename (article)
+caption_separator_text = ": "       # caption package labelsep=colon
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "10.95pt"
+rule = "0.4pt solid #000000"        # \arrayrulewidth .4pt (article)
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "9pt"                   # \footnotesize 9pt on 11pt (size11.clo)
+line_height = 1.222
+
+[styling]
+text_color = "#000000"
+primary_color = "#002B49"           # \definecolor{scipostdeepblue}{HTML}{002B49}
+secondary_color = "#0019A2"         # \definecolor{scipostphys}{HTML}{0019A2}
+accent_color = "#000080"            # template: citecolor={blue!50!black}
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # \RequirePackage{cite}, SciPost_bibstyle: [1]
+references_heading_text = "References"  # \refname (article), an unnumbered \section*

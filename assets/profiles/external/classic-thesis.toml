@@ -1,0 +1,139 @@
+# classic-thesis: André Miede's homage to Bringhurst's The Elements of
+# Typographic Style, the look of many theses and books.
+#
+# Values are classicthesis v4.8 (2025/02/02), style=classicthesis (the
+# default), read from classicthesis.sty, on the class and options of its
+# template ClassicThesis.tex: KOMA scrreprt with twoside, openright,
+# headinclude, footinclude, BCOR=5mm, paper=a4, fontsize=11pt; and the
+# template's classicthesis-config.tex (fleqn, biblatex numeric-comp). Values
+# KOMA or LaTeX supply are marked "KOMA" or "size11.clo"; those recalled
+# rather than read are marked "recalled". Use it from a second profile:
+#
+#     # .pinax/profiles/thesis.toml
+#     extends = ["book", "external:classic-thesis"]
+#
+# or compile with `pinax build <project> --as external:classic-thesis`.
+#
+# What cannot be matched: letter-spaced small caps (\spacedallcaps,
+# \spacedlowsmallcaps), approximated here by smaller uppercase; the huge grey
+# chapter number hung in the margin and the rule under the chapter title; the
+# Part title in Maroon while other headings are black; mirrored inner and
+# outer margins; old-style figures.
+
+[typography]
+base_size = "10.95pt"               # fontsize=11pt: \normalsize 10.95pt on 13.6pt
+line_height = 1.304                 # 13.6pt x \linespread{1.05} = 14.28pt
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # KOMA parskip=false
+paragraph_indent = "1em"            # KOMA \parindent with parskip=false (recalled)
+indent_after_heading = false
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+orphans = 2                         # \clubpenalty 10000: no single line left at a foot
+widows = 2                          # \widowpenalty 10000: no single line carried over
+
+[typography.fonts]
+# fontspec: texgyrepagella (Numbers=OldStyle); pdfLaTeX: mathpazo [osf,sc]
+serif = ["TeX Gyre Pagella", "Palatino", "Palatino Linotype", "Book Antiqua", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
+mono = ["DejaVu Sans Mono", "Bera Sans Mono", "Menlo", "monospace"]  # DejaVuSansMono [Scale=0.85] / beramono
+math = ["TeX Gyre Pagella Math"]    # \setmathfont{texgyrepagella-math}
+
+[typography.headings]
+heading_font = "serif"              # every heading in the text face
+heading_weight = "400"              # no bold anywhere
+heading_color = "#000000"           # chapter and section titles print black
+heading_line_height = 1.304
+title_size = "14.4pt"               # the title page is the user's own file; \Large chosen (recalled)
+part_size = "12pt"                  # \titleformat{\part}: \large, centered, \spacedallcaps in CTtitle (Maroon)
+chapter_size = "10.95pt"            # \titleformat{\chapter}: \raggedright\spacedallcaps at \normalsize
+section_size = "8.8pt"              # \spacedlowsmallcaps at \normalsize: small caps ~0.8 of the size, set as uppercase
+subsection_size = "10.95pt"         # \normalsize\itshape
+subsubsection_size = "10.95pt"      # \normalsize\itshape
+minor_size = "10.95pt"              # \paragraph: run-in \spacedlowsmallcaps
+chapter_align = "left"              # \raggedright
+section_align = "left"
+section_style = "normal"
+subsection_style = "italic"
+subsubsection_style = "italic"
+section_case = "uppercase"          # stands in for lowercase small caps
+section_numbered = true             # "1.1", the number in \textsc
+subsection_numbered = true          # "1.1.1"
+subsubsection_numbered = false      # scrreprt \secnumdepth 2 (recalled)
+number_nested = true                # \thesection is chapter.section
+number_suffix_text = " "       # titlesec separation 1em; numbers=noenddot
+space_after = "14.28pt"             # \titlespacing*{\section} after 1\baselineskip
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+display_align = "left"              # amsmath [fleqn]; \mathindent is not settable
+
+[equations]
+numbered = true                     # amsmath equation; \theequation \arabic{equation} without floatperchapter
+
+[layout]
+paper_size = "a4"                   # paper=a4
+columns = 1
+
+[layout.margins]
+# COMPUTED, not read: \areaset[current]{336pt}{750pt} with typearea's
+# headinclude, footinclude, twoside, BCOR=5mm. A4 is 597.5pt x 845.0pt.
+# Width: 597.5 - 14.2 (BCOR) - 336 = 247.3pt, split inner:outer 1:2, so inner
+# 82.4pt + BCOR 14.2pt = 96.7pt (34.0mm) and outer 164.9pt (58.2mm); a recto
+# page is given here (pinax does not mirror). Height: 845.0 - 750 = 95.0pt,
+# split top:bottom 1:2, 31.7pt and 63.4pt; the 750pt includes the head (33pt)
+# and the foot (42pt, \footskip), per the package's own comment, so the text
+# body starts 64.7pt (22.8mm) from the top and ends 105.4pt (37.2mm) above the
+# bottom, the running head and folio sitting in those margins.
+left = "34.0mm"
+right = "58.2mm"
+top = "22.8mm"
+bottom = "37.2mm"
+
+[layout.spacing]
+section_spacing = "17.85pt"         # \titlespacing*{\section} before 1.25\baselineskip, 1.25 x 14.28pt
+equation_spacing = "11pt"           # size11.clo \abovedisplayskip 11pt plus 3pt minus 6pt
+
+[layout.design]
+section_rule = false                # only the chapter has a \titlerule
+title_pages = true                  # openright: Parts on their own page, chapters open a new one
+running_heads = "chapter"           # \lehead chapter, \rohead section; pinax sets both on one page, where they meet the folio, so the chapter alone
+page_numbers = "top-right"          # \pagemark in the head's outer corner, \small
+page_number_size = "10pt"           # \small, 10pt on 12pt
+
+[layout.lists]
+indent = "2.5em"                    # \leftmargini 2.5em (onecolumn)
+item_spacing = "4.5pt"              # size11.clo \itemsep 4.5pt plus 2pt minus 1pt
+
+[layout.figures]
+caption_size = "10pt"               # \captionsetup{font=small}
+caption_style = "normal"
+caption_line_height = 1.26          # 12pt x 1.05 on 10pt
+caption_align = "justify"           # caption package default
+caption_short_centered = true       # caption package singlelinecheck=true
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename
+caption_separator_text = ": "       # caption package labelsep=colon
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "1em"
+rule = "0.4pt solid #000000"        # \arrayrulewidth; the template uses booktabs rules (recalled)
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "9pt"                   # \footnotesize 9pt on 11pt
+line_height = 1.28                  # 11pt x 1.05 on 9pt
+
+[styling]
+text_color = "#000000"
+primary_color = "#AD1737"           # CTtitle = dvipsnames Maroon, cmyk (0, 0.87, 0.68, 0.32)
+secondary_color = "#8C8C8C"         # CTsemi, gray 0.55: the chapter number
+accent_color = "#0080FF"            # CTlink = dvipsnames RoyalBlue, cmyk (1, 0.50, 0, 0); citations are CTcitation #008000
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # biblatex style=numeric-comp

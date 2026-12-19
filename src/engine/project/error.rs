@@ -39,7 +39,7 @@ pub enum ProjectError {
 
     /// A profile is named by a path rather than a name.
     #[error(
-        "{origin}: {name} is not a profile's name; name one without .toml, as book, journals/prl, or defaults/article"
+        "{origin}: {name} is not a profile's name; name one without .toml, as article, user:journals/prl, or external:jhep"
     )]
     InvalidProfileName {
         /// Who named it.

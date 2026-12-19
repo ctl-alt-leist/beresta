@@ -406,9 +406,11 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Where a value read came from: the profile's file, or the name of a
+    /// profile built into pinax.
     fn origin(&self) -> String {
         self.profile.file.as_ref().map_or_else(
-            || "the default profile".to_owned(),
+            || self.profile.name.clone(),
             |file| file.display().to_string(),
         )
     }
@@ -826,6 +828,20 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
 
         style
+    }
+
+    #[test]
+    fn a_value_read_wrongly_is_reported_by_the_name_of_the_profile_built_in() {
+        let mut profile = Profile::defaults();
+        crate::project::profile::merge(
+            &mut profile.settings,
+            "[typography]\nbase_size = \"3.5ex\"\n"
+                .parse()
+                .expect("valid"),
+        );
+        let (_, issues) = Style::from_profile(&profile);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].origin, "pinax:article");
     }
 
     #[test]

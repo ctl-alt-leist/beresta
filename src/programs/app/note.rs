@@ -26,7 +26,7 @@ use pinax::project::images::reachable_images;
 
 use crate::completing::Completing;
 use pinax::project::Project;
-use pinax::project::profile::{self, Profile};
+use pinax::project::profile::{self, Listed, Profile};
 
 /// The space beside the column, in points, as the earlier editor left it.
 pub const GUTTER: f32 = 24.0;
@@ -153,9 +153,9 @@ pub fn file_text(text: &str, shows_final_line: bool) -> std::borrow::Cow<'_, str
     }
 }
 
-/// The profiles the project holding `path` can be set through, its own and
-/// the writer's, by name, in order; none for a note in no project.
-fn profiles_of(path: &Path) -> Vec<String> {
+/// The profiles the project holding `path` can be set through, in the
+/// order a menu lists them; none for a note in no project.
+fn profiles_of(path: &Path) -> Vec<Listed> {
     pinax::project::find_root(path).map_or_else(|_| Vec::new(), |root| profile::available(&root))
 }
 
@@ -177,7 +177,8 @@ pub struct Among {
 /// no project, or the defaults with nothing to set among when even that
 /// cannot be read.
 fn style_for(path: &Path, chosen: Option<&str>) -> (Style, String, Option<Among>) {
-    let is_chosen = chosen.is_some_and(|name| profiles_of(path).iter().any(|each| each == name));
+    let is_chosen =
+        chosen.is_some_and(|name| profiles_of(path).iter().any(|each| each.name == name));
     // A note in no project is set as a project of its own, in the
     // default profile, so its figures and tables still print.
     let project = Project::open(path, chosen.filter(|_| is_chosen))
@@ -217,8 +218,8 @@ pub struct NotePane {
     /// The profile asked for, which the style comes from when the note's
     /// project has it; none for the project's own.
     pub chosen_profile: Option<String>,
-    /// The profiles of the note's project, by name, in order.
-    pub profiles: Vec<String>,
+    /// The profiles of the note's project, in the order a menu lists them.
+    pub profiles: Vec<Listed>,
     /// What it is set among, when it is a note of a project.
     pub among: Option<Among>,
     /// How its citations print in this view, when chosen here rather than

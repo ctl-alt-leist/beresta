@@ -44,7 +44,8 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         };
         writeln!(output, "{label:<13} {source}")?;
     }
-    writeln!(output, "profiles      {}", profiles.join(", "))?;
+    let names: Vec<&str> = profiles.iter().map(|listed| listed.name.as_str()).collect();
+    writeln!(output, "profiles      {}", names.join(", "))?;
     writeln!(output)?;
     let style = Style::from_profile(profile).0;
     let found = fonts::found(&mut FontBook::for_project(root), &style);

@@ -529,6 +529,7 @@ mod bar {
     };
     use std::sync::{Arc, Mutex};
 
+    use pinax::project::profile::{Collection, Listed};
     use pinax_app::workspace::Shown;
     use winit::keyboard::{Key, ModifiersState};
 
@@ -542,9 +543,10 @@ mod bar {
         marks: Vec<(CheckMenuItem, Choice)>,
         choices: Arc<Mutex<Vec<(MenuId, Choice)>>>,
         profiles: Option<Submenu>,
-        profile_items: Vec<CheckMenuItem>,
-        no_profiles: Option<MenuItem>,
-        profile_names: Option<Vec<String>>,
+        profile_items: Vec<(CheckMenuItem, usize)>,
+        profile_headings: Vec<MenuItem>,
+        profile_rules: Vec<PredefinedMenuItem>,
+        profile_names: Option<Vec<Listed>>,
         marked: Option<Shown>,
     }
 
@@ -633,41 +635,62 @@ mod bar {
                 choices,
                 profiles: built.profiles,
                 profile_items: Vec::new(),
-                no_profiles: None,
+                profile_headings: Vec::new(),
+                profile_rules: Vec::new(),
                 profile_names: None,
                 marked: None,
             }
         }
 
-        /// Fills the menu of profiles with `names`, the open note's
-        /// project's, when they differ from those it holds.
-        pub fn show_profiles(&mut self, names: &[String]) {
-            let is_new = self.profile_names.as_deref() != Some(names);
+        /// Fills the menu of profiles with `profiles`, the open note's
+        /// project's, each under a heading of where it is kept, when they
+        /// differ from those it holds.
+        pub fn show_profiles(&mut self, profiles: &[Listed]) {
+            let is_new = self.profile_names.as_deref() != Some(profiles);
             if let (true, Some(submenu)) = (is_new, &self.profiles) {
-                for item in self.profile_items.drain(..) {
+                for (item, _) in self.profile_items.drain(..) {
                     drop(submenu.remove(&item));
                 }
-                if let Some(empty) = self.no_profiles.take() {
-                    drop(submenu.remove(&empty));
+                for heading in self.profile_headings.drain(..) {
+                    drop(submenu.remove(&heading));
+                }
+                for rule in self.profile_rules.drain(..) {
+                    drop(submenu.remove(&rule));
                 }
                 let mut choices = self.choices.lock().ok();
                 if let Some(choices) = choices.as_mut() {
                     choices.retain(|(_, choice)| !matches!(choice, Choice::Profile(_)));
                 }
-                for (n, name) in names.iter().enumerate() {
-                    let item = CheckMenuItem::new(name, true, false, None);
-                    if let Some(choices) = choices.as_mut() {
-                        choices.push((item.id().clone(), Choice::Profile(n)));
+                for collection in [Collection::Pinax, Collection::User, Collection::External] {
+                    let held = profiles
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, listed)| listed.collection == collection);
+                    for (k, (n, listed)) in held.enumerate() {
+                        if k == 0 {
+                            if !self.profile_headings.is_empty() {
+                                let rule = PredefinedMenuItem::separator();
+                                append(submenu, &rule);
+                                self.profile_rules.push(rule);
+                            }
+                            let heading = MenuItem::new(collection.title(), false, None);
+                            append(submenu, &heading);
+                            self.profile_headings.push(heading);
+                        }
+                        let item = CheckMenuItem::new(&listed.title, true, false, None);
+                        if let Some(choices) = choices.as_mut() {
+                            choices.push((item.id().clone(), Choice::Profile(n)));
+                        }
+                        append(submenu, &item);
+                        self.profile_items.push((item, n));
                     }
-                    append(submenu, &item);
-                    self.profile_items.push(item);
                 }
-                if names.is_empty() {
+                if profiles.is_empty() {
                     let empty = MenuItem::new("No profiles in this project", false, None);
                     append(submenu, &empty);
-                    self.no_profiles = Some(empty);
+                    self.profile_headings.push(empty);
                 }
-                self.profile_names = Some(names.to_vec());
+                self.profile_names = Some(profiles.to_vec());
                 // The new items are marked afresh.
                 self.marked = None;
             }
@@ -679,8 +702,8 @@ mod bar {
                 for (item, choice) in &self.marks {
                     item.set_checked(choice.is_marked(shown).unwrap_or(false));
                 }
-                for (n, item) in self.profile_items.iter().enumerate() {
-                    item.set_checked(Choice::Profile(n).is_marked(shown).unwrap_or(false));
+                for (item, n) in &self.profile_items {
+                    item.set_checked(Choice::Profile(*n).is_marked(shown).unwrap_or(false));
                 }
                 self.marked = Some(shown);
             }

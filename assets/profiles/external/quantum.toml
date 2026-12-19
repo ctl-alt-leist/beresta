@@ -1,0 +1,134 @@
+# Quantum (quantum-journal.org): the published look of a Quantum paper.
+#
+# Values are quantumarticle.cls v6.1 (2022/11/08), read with its options
+# a4paper, twocolumn, 11pt, and accepted=<date>, the options of the journal's
+# own quantum-template.tex and the look of a published paper (the class's
+# defaults are 10pt and twocolumn; a4paper must be given). The class inputs
+# LaTeX's size11.clo and copies article.cls; values it leaves to those are
+# marked "size11.clo" or "article" and were read from classes.dtx. Lengths the
+# class gives in ex are converted at 1ex = 4.71pt (Latin Modern at 10.95pt).
+# Use it from a second profile, so the project's own profile is untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:quantum"]
+#
+# and compile with `pinax build <project> --as journal`, or directly with
+# `pinax build <project> --as external:quantum`.
+#
+# What cannot be matched: the sans-serif title block with violet title, grey
+# affiliations, and the boldface abstract; the footer's grey rule across the
+# text width and its violet "Accepted in Quantum ..., click title to verify"
+# line; the page number's violet colour and sans-serif face; Latin Modern Sans
+# for headings (not installed, Helvetica Neue stands in); the subsection
+# spacing (3.25ex above, 1.5ex below) differing from the section's.
+
+[typography]
+base_size = "10.95pt"               # 11pt: \normalsize 10.95pt (size11.clo)
+line_height = 1.242                 # on 13.6pt (size11.clo); \baselinestretch{} empty
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt
+paragraph_indent = "1em"            # \parindent 1em when \if@twocolumn (size11.clo)
+indent_after_heading = false        # \@startsection with a positive before-skip
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# \RequirePackage{lmodern} at \begin{document}: Latin Modern, i.e. Computer Modern.
+serif = ["NewComputerModern", "Latin Modern Roman", "CMU Serif", "serif"]
+sans = ["Latin Modern Sans", "CMU Sans Serif", "Helvetica Neue", "Helvetica", "sans-serif"]
+mono = ["Latin Modern Mono", "CMU Typewriter Text", "Menlo", "monospace"]
+math = ["NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "sans"               # \sffamily in \section, \subsection, \subsubsection
+heading_weight = "400"              # \normalfont: medium sans, not bold
+heading_color = "#000000"
+heading_line_height = 1.2
+title_size = "24.88pt"              # \@maketitle: {\huge ...} at 11pt (Huge when it fits one line)
+chapter_size = "14.4pt"
+section_size = "14.4pt"             # \normalfont\Large\sffamily
+subsection_size = "12pt"            # \normalfont\large\sffamily
+subsubsection_size = "10.95pt"      # \normalfont\normalsize\sffamily
+minor_size = "10.95pt"              # \paragraph: \normalsize\bfseries, run in
+chapter_align = "left"
+section_align = "left"
+section_numbered = true             # \setcounter{secnumdepth}{3}
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"    # \thesection \@arabic
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = " "           # article's \@seccntformat: the number and \quad (U+2003 em space)
+number_nested = true                # \thesubsection: \thesection.\@arabic
+space_after = "10.8pt"              # \section after-skip 2.3ex plus .2ex
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+row_gap = "3pt"                     # \jot (amsmath)
+
+[equations]
+numbered = true                     # equation environment, numbered straight through
+by_section = false                  # \theequation \@arabic\c@equation
+
+[layout]
+paper_size = "a4"                   # a4paper
+columns = 2                         # twocolumn (the class default)
+column_gap = "20pt"                 # \setlength\columnsep{20\p@}
+
+[layout.margins]
+# \RequirePackage[margin=2cm,bottom=3cm]{geometry} when twocolumn.
+left = "2cm"
+right = "2cm"
+top = "2cm"
+bottom = "3cm"
+
+[layout.spacing]
+section_spacing = "16.5pt"          # \section before-skip 3.5ex plus 1ex minus .2ex
+equation_spacing = "11pt"           # \abovedisplayskip 11pt plus 3pt minus 6pt (size11.clo)
+
+[layout.design]
+section_rule = false
+page_numbers = "bottom-right"       # accepted: \fancyfoot[R]{\sffamily ... \thepage}; unpublished: [C]
+page_number_size = "10.95pt"        # \normalsize
+running_heads = "none"              # \fancyhf{}, \headrule empty
+title_pages = false
+
+[layout.lists]
+indent = "2em"                      # \leftmargini 2em when twocolumn
+item_spacing = "4.5pt"              # \itemsep 4.5pt plus 2pt minus 1pt (size11.clo)
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 2pt minus 2pt (article, 11pt)
+caption_width = 1.0                 # \@makecaption sets the caption to \hsize
+caption_size = "10.95pt"            # \@makecaption sets no size: \normalsize
+caption_style = "normal"
+caption_line_height = 1.242
+caption_align = "justify"
+caption_short_centered = true       # \@makecaption centers a caption narrower than \hsize
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename
+caption_separator_text = ": "       # \sbox\@tempboxa{#1: #2}
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "10.95pt"
+rule = "0.4pt solid #000000"        # \arrayrulewidth .4pt
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "9pt"                   # \footnotesize 9pt on 11pt (size11.clo)
+line_height = 1.222
+
+[styling]
+text_color = "#000000"
+primary_color = "#53257F"           # \definecolor{quantumviolet}{HTML}{53257F}
+secondary_color = "#555555"         # \definecolor{quantumgray}{HTML}{555555}
+accent_color = "#53257F"            # accepted: hyperref allcolors=quantumviolet
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # quantum.bst, numeric labels [1]
+references_heading_text = "References"  # \refname, an unnumbered \section*

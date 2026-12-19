@@ -99,7 +99,7 @@ def document(title: str, math: str, text: str | None) -> str:
     fonts replaced by the specimen's."""
     serif = f'serif = ["{text}"]\n' if text else ""
     result = (
-        f'[document]\ntitle = "{title}"\nprofile = "defaults/book"\n\n'
+        f'[document]\ntitle = "{title}"\nprofile = "pinax:book"\n\n'
         f'[style.typography.fonts]\n{serif}math = ["{math}"]\n'
     )
 

@@ -89,6 +89,6 @@ mod tests {
         assert!(refused.contains("thesis"), "{refused}");
         std::fs::write(project.join(".pinax/profiles/thesis.toml"), "").expect("written");
         assert!(run(&note, Some("thesis")).is_ok());
-        assert!(run(&note, Some("defaults/article")).is_ok(), "pinax's own");
+        assert!(run(&note, Some("pinax:article")).is_ok(), "pinax's own");
     }
 }

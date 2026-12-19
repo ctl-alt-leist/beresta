@@ -1,0 +1,148 @@
+# Springer Nature: the sn-jnl class, used for EPJ C, Communications in
+# Mathematical Physics, General Relativity and Gravitation, and Springer
+# Nature's other journals.
+#
+# Values are read from sn-jnl.cls with the options `pdflatex` and
+# `sn-mathphys-num` (math and physical sciences, numbered references) and no
+# `iicol`, which gives the single-column "smallcond" design. The file read
+# identifies itself as `\ProvidesClass{sn-jnl}[2019/11/18 v0.1]`, though it
+# was supplied as the v3.x class; it has no named design options, only
+# `iicol`, which switches to the two-column "sn-medium" geometry
+# (text 160mm by 216mm, \columnsep 8mm). `pdflatex` changes no layout (it
+# only skips breakurl). sn-jnl loads article with [twoside,fleqn] and sets
+# its sizes in big points: they are converted here at 1bp = 1.00375pt.
+# Values it leaves to article are marked "article".
+#
+# Use it from a second profile, so the project's own profile is untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:springer-nature"]
+#
+# and compile with `pinax build <project> --as journal`, or directly with
+# `pinax build <project> --as external:springer-nature`.
+#
+# Not matched: the title block (17bp title, authors, affiliations, the
+# boxed abstract), the mirrored margins of a twoside layout, the \mathindent
+# of flush-left displays, per-level heading spacing, the table caption's
+# own form, and the 1em between references. See notes/springer-nature.md.
+
+[typography]
+base_size = "10.04pt"               # \normalsize 10bp
+line_height = 1.2                   # on 12bp
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip=0pt
+paragraph_indent = "1.5em"          # \parindent 1.5em
+indent_after_heading = false        # negative before-skips in \@startsection: \@afterindentfalse
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# sn-jnl loads no font package (its fontenc line is commented out), so text
+# and math are Computer Modern.
+serif = ["NewComputerModern", "Latin Modern Roman", "CMU Serif", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]   # no CM sans is installed
+mono = ["Menlo", "Courier New", "monospace"]                    # no CM typewriter is installed
+math = ["NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.15          # \sectionfont 14bp on 16bp
+title_size = "17.06pt"              # \Titlefont 17bp on 22.5bp, centered, not bold
+chapter_size = "17.06pt"            # stands in for the title: an article has no chapters
+section_size = "14.05pt"            # \sectionfont 14bp, \bfseries\boldmath, \raggedright
+subsection_size = "12.05pt"         # \subsectionfont 12bp, \bfseries
+subsubsection_size = "11.04pt"      # \subsubsectionfont 11bp, \bfseries
+minor_size = "10.04pt"              # \paragraphfont 10bp, \bfseries\itshape
+chapter_align = "center"            # \titraggedcenter
+section_align = "left"
+section_numbered = true             # \numbered: secnumdepth 3 by default
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = " "       # \@seccntformat: the number and \hskip.5em, no period (U+2002 is 0.5em)
+number_nested = true                # \thesubsection \thesection.\@arabic
+space_after = "9pt"                 # \section after-skip 9pt
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+display_align = "left"              # \LoadClass[twoside,fleqn]{article}
+row_gap = "3pt"                     # \jot 3pt (latex.ltx)
+
+[equations]
+numbered = true                     # (1), (2), ... through the paper (article)
+by_section = false
+reference_text = "Eq."
+
+[layout]
+paper_size = "a4"                   # paperwidth 210mm, paperheight 297mm
+orientation = "portrait"
+columns = 1                         # no iicol
+
+[layout.margins]
+# geometry: text={31pc,194.25mm}, top=26mm, bindingoffset=6mm, twoside.
+# 31pc = 130.70mm. geometry's twoside default hmarginratio 2:3 splits the
+# 210 - 6 - 130.70 = 73.30mm left over as 29.32mm inner and 43.98mm outer,
+# and the 6mm binding offset is added inside: the odd (recto) page is set
+# here. Below the text: 297 - 26 - 194.25 = 76.75mm.
+left = "35.32mm"
+right = "43.98mm"
+top = "26mm"
+bottom = "76.75mm"
+
+[layout.spacing]
+section_spacing = "12pt"            # \section before-skip 12pt plus 4pt minus 2pt
+equation_spacing = "12pt"           # \abovedisplayskip 12pt plus 2pt minus 1pt
+
+[layout.design]
+section_rule = false
+page_numbers = "bottom-center"      # \ps@headings: \@oddfoot{\hfill\thepage\hfill}; the heads are empty
+running_heads = "none"
+page_number_size = "10.04pt"        # \footerfont 10bp
+title_pages = false
+
+[layout.lists]
+indent = "21.1pt"                   # \leftmargini = width of "(iii)" + \labelsep .5em; computed from CM 10pt widths
+item_spacing = "0pt"                # \@listI: \itemsep\z@, \parsep\z@
+
+[layout.figures]
+spacing = "18pt"                    # \intextsep 18pt plus 4pt minus 2pt
+caption_size = "8pt"                # \figurecaptionfont \fontsize{8}{9.5}
+caption_style = "normal"
+caption_line_height = 1.19          # on 9.5pt
+caption_align = "justify"           # a plain paragraph in the figure's \parbox
+caption_short_centered = false      # \@figurecaption ends with \par; nothing centers it
+caption_numbered = true
+caption_label_text = "Fig."         # \figurename{Fig.}
+caption_separator_text = "  "   # no punctuation, \hskip.7em: an en space and a thin space
+caption_label_weight = "bold"       # \fnum@figure {\bfseries\figurename\space\thefigure}
+
+[layout.tables]
+spacing = "18pt"                    # \intextsep
+font_size = "8.03pt"                # \tablebodyfont 8bp on 9.5bp
+rule = "0.4pt solid #000000"        # \arrayrulewidth .4pt
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "7pt"                   # \footnotesize \@setfontsize{7}{8}
+line_height = 1.14                  # on 8pt
+
+[layout.quotes]
+rule = "none"                       # quote: a list with \leftmargin=1em, no rule
+indent = "1em"
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#000000"            # print is black; hyperref colors links blue only online
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # sn-mathphys-num: natbib [numbers,sort&compress], [1]
+references_heading_text = "References"   # \refname, set by \bibsection as \section*

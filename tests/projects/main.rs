@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use pinax::defaults::Shelf;
 use pinax::project::{ProfileSource, Project, ProjectError, find_root};
 use toml::Value;
 
@@ -136,9 +137,9 @@ fn the_profile_comes_from_the_document_and_as_overrides_it() {
             .map(str::to_owned)
     };
 
-    assert_eq!(book.profile.name, "book");
+    assert_eq!(book.profile.name, "user:book");
     assert_eq!(base_size(&book).as_deref(), Some("12px"));
-    assert_eq!(article.profile.name, "article");
+    assert_eq!(article.profile.name, "user:article");
     assert_eq!(base_size(&article).as_deref(), Some("11px"));
     assert_eq!(article.profile.sources.len(), 3);
     assert!(matches!(article.profile.sources[1], ProfileSource::File(_)));
@@ -176,12 +177,12 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
          [style.typography]\nbase_size = \"13pt\"\n",
         library.display()
     ));
-    assert_eq!(project.profile.name, "article");
+    assert_eq!(project.profile.name, "pinax:article");
     assert_eq!(
         project.profile.sources,
         [
             ProfileSource::Base,
-            ProfileSource::Default("article".to_owned()),
+            ProfileSource::Builtin(Shelf::Pinax, "article".to_owned()),
             ProfileSource::Document,
         ]
     );

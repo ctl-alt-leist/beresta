@@ -734,7 +734,7 @@ mod tests {
         let profile = crate::project::Profile::resolve_among(
             root.path(),
             None,
-            Some("defaults/book"),
+            Some("pinax:book"),
             &mut Vec::new(),
         )
         .expect("pinax's book");

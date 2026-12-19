@@ -1,0 +1,150 @@
+# Elsevier: the elsarticle class, as used by Nuclear Physics B, Physics
+# Letters B, Annals of Physics, and Elsevier's other journals.
+#
+# Values are elsarticle v3.5 (2026/01/09), read from elsarticle.dtx, with the
+# options `final,5p,times` that the class's own templates
+# (elsarticle-template-num.tex) list for camera-ready output, and the class
+# defaults a4paper, 10pt, number. elsarticle loads LaTeX's article class;
+# values it leaves to article are marked "article" or "size10", read from
+# classes.dtx.
+#
+# Why 5p: it is the option closest to the printed journals, two columns of
+# 255pt on A4, and pinax sets two columns well. 3p is one column of 468pt
+# (two only if `twocolumn` is added), 1p one column of 384pt. The 5p geometry
+# in the dtx: \textwidth 522pt, \textheight 682pt, centering on A4,
+# \columnsep 18pt, \headheight 50pt, \headsep 12pt, \footskip 18pt; it also
+# loads fleqn.clo, so displays are set flush left.
+#
+# Use it from a second profile, so the project's own profile is untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:elsevier"]
+#
+# and compile with `pinax build <project> --as journal`, or directly with
+# `pinax build <project> --as external:elsevier`.
+#
+# Not matched: the title block (centered \Large title, authors, italic
+# affiliations, the abstract and keywords between two rules), the \mathindent
+# of flush-left displays, per-level heading spacing, and the class's
+# narrower enumerate spacing. See notes/elsevier.md.
+
+[typography]
+base_size = "10pt"                  # 10pt (class default), \normalsize 10pt (size10)
+line_height = 1.2                   # on 12pt (size10)
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt (article)
+paragraph_indent = "1em"            # \parindent 1em in two-column mode (article)
+indent_after_heading = true         # \section's before-skip is positive, so the next paragraph is indented
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# The `times` option loads txfonts: Times text and Times-like math, with
+# \ttdefault cmtt. Times New Roman first, since STIX Two Text's bold is lost.
+serif = ["Times New Roman", "STIX Two Text", "Times", "serif"]
+sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]   # txfonts' sans is Helvetica-like
+mono = ["Menlo", "Courier New", "monospace"]                    # cmtt; no CM typewriter is installed
+math = ["STIX Two Math"]            # Times-like math, as txfonts gives
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.2           # \normalsize on 12pt
+title_size = "14.4pt"               # \Large\@title (\MaketitleBox), centered
+chapter_size = "14.4pt"             # stands in for the title: an article has no chapters
+section_size = "10pt"               # \normalsize\bfseries\boldmath, flush left
+subsection_size = "10pt"            # \normalfont\normalsize\itshape
+subsubsection_size = "10pt"         # \normalfont\normalsize\itshape
+minor_size = "10pt"                 # \paragraph: \normalfont\itshape, run in
+chapter_align = "center"            # centertitle (class default)
+section_align = "left"
+subsection_weight = "400"
+subsubsection_weight = "400"
+subsection_style = "italic"
+subsubsection_style = "italic"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = ". "      # \@seccntformat: the number, \@seccntDot ".", \hskip 0.5em (U+2002 is 0.5em)
+number_nested = true                # \thesubsection 1.1 (article)
+space_after = "9pt"                 # \section after-skip 9pt plus 6pt minus 3pt
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+display_align = "left"              # 5p inputs fleqn.clo
+row_gap = "3pt"                     # \jot 3pt (latex.ltx)
+
+[equations]
+numbered = true                     # (1), (2), ... through the paper (article)
+by_section = false
+reference_text = "Eq."
+
+[layout]
+paper_size = "a4"                   # paperwidth 210mm, paperheight 297mm
+orientation = "portrait"
+columns = 2                         # 5p executes the twocolumn option
+column_gap = "18pt"                 # \columnsep 18pt (5p)
+
+[layout.margins]
+# \textwidth 522pt and \textheight 682pt, centered on A4 (595.28pt by
+# 841.89pt): (595.28 - 522)/2 = 36.64pt each side, (841.89 - 682)/2 =
+# 79.95pt above and below. The head (50pt + 12pt) and foot (18pt) sit in
+# those margins, as geometry does not include them in the body.
+left = "36.64pt"
+right = "36.64pt"
+top = "79.95pt"
+bottom = "79.95pt"
+
+[layout.spacing]
+section_spacing = "18pt"            # \section before-skip 18pt plus 6pt minus 3pt
+equation_spacing = "10pt"           # \abovedisplayskip 10pt plus 2pt minus 5pt (size10)
+
+[layout.design]
+section_rule = false
+page_numbers = "bottom-center"      # pagestyle plain (article); the first page's pprintTitle foot is empty
+running_heads = "none"
+page_number_size = "10pt"           # \thepage in \normalsize
+title_pages = false
+
+[layout.lists]
+indent = "2em"                      # \leftmargini 2em in two-column mode (article)
+item_spacing = "8pt"                # itemize: \itemsep 4pt + \parsep 4pt (size10); enumerate is 1.2pt
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 2pt minus 2pt (size10)
+caption_size = "8pt"                # \@makecaption \footnotesize, 8pt (size10)
+caption_style = "normal"
+caption_line_height = 1.19          # on 9.5pt (size10)
+caption_align = "justify"           # a caption wider than \hsize is a plain paragraph
+caption_short_centered = true       # one that fits is centered: \hfil\box\@tempboxa\hfil
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename (article)
+caption_separator_text = ": "       # \sbox\@tempboxa{#1: #2}
+caption_label_weight = "normal"
+
+[layout.tables]
+spacing = "12pt"                    # \intextsep
+font_size = "1em"                   # the class leaves tables at \normalsize
+rule = "0.4pt solid #000000"        # \hline, \arrayrulewidth 0.4pt (latex.ltx)
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "8pt"                   # \footnotesize 8pt (size10)
+line_height = 1.19                  # on 9.5pt
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#000000"            # print is black; hyperref colors links blue only online
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # option `number` (class default): natbib numbers, [1]
+references_heading_text = "References"   # \refname (article)

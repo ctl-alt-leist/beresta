@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use pinax::document::layout::pages::Item;
 use pinax::document::render::screen::PAPER;
+use pinax::project::profile::{Collection, Listed};
 
 use crate::files::FileAction;
 use crate::spelling::Place;
@@ -38,6 +39,9 @@ pub enum Offer {
 pub struct ContextMenu {
     /// The items, in order.
     pub entries: Vec<(String, Option<Offer>)>,
+    /// The places of the lines that head the items below them, drawn small
+    /// with a hairline after them.
+    pub headings: Vec<usize>,
     /// Its top left corner in the window.
     pub origin: (f32, f32),
     /// The item under the pointer, by its place.
@@ -50,6 +54,8 @@ const MENU_WIDTH: f32 = 170.0;
 const MENU_ROW: f32 = 24.0;
 /// The space above and below the items.
 const MENU_PAD: f32 = 5.0;
+/// The size of a heading's text, smaller than an item's.
+const HEADING_SIZE: f32 = 11.0;
 
 impl ContextMenu {
     /// The menu of `entries`, its corner at `point` and kept inside a
@@ -58,6 +64,7 @@ impl ContextMenu {
     pub fn new(entries: Vec<(String, Option<Offer>)>, point: (f32, f32), size: (f32, f32)) -> Self {
         let mut menu = Self {
             entries,
+            headings: Vec::new(),
             origin: (0.0, 0.0),
             hovered: None,
         };
@@ -129,23 +136,43 @@ impl ContextMenu {
         Self::new(entries, point, size)
     }
 
-    /// The menu of `profiles`, the one in force, `current`, checked.
+    /// The menu of `profiles`, each by its title under a heading of where
+    /// it is kept, a collection that holds none left out, and the one in
+    /// force, `current`, checked.
     #[must_use]
     pub fn of_profiles(
-        profiles: &[String],
+        profiles: &[Listed],
         current: &str,
         point: (f32, f32),
         size: (f32, f32),
     ) -> Self {
-        let entries = profiles
-            .iter()
-            .map(|name| {
-                let mark = if name == current { "✓ " } else { "   " };
-                (format!("{mark}{name}"), Some(Offer::Profile(name.clone())))
-            })
-            .collect();
+        let mut entries = Vec::new();
+        let mut headings = Vec::new();
+        for collection in [Collection::Pinax, Collection::User, Collection::External] {
+            let held: Vec<&Listed> = profiles
+                .iter()
+                .filter(|listed| listed.collection == collection)
+                .collect();
+            if !held.is_empty() {
+                headings.push(entries.len());
+                entries.push((collection.title().to_owned(), None));
+            }
+            entries.extend(held.into_iter().map(|listed| {
+                let mark = if listed.name == current {
+                    "✓ "
+                } else {
+                    "   "
+                };
+                (
+                    format!("{mark}{}", listed.title),
+                    Some(Offer::Profile(listed.name.clone())),
+                )
+            }));
+        }
+        let mut menu = Self::new(entries, point, size);
+        menu.headings = headings;
 
-        Self::new(entries, point, size)
+        menu
     }
 
     /// How big the menu is.
@@ -218,8 +245,15 @@ impl ContextMenu {
                     HOVER,
                 ));
             }
+            let is_heading = self.headings.contains(&n);
             let look = if offer.is_some() {
                 LabelLook::PLAIN
+            } else if is_heading {
+                LabelLook {
+                    size: HEADING_SIZE,
+                    color: MUTED,
+                    ..LabelLook::PLAIN
+                }
             } else {
                 LabelLook {
                     color: MUTED,
@@ -228,6 +262,17 @@ impl ContextMenu {
             };
             let baseline = ui::baseline_in(row_top, MENU_ROW, look);
             items.extend(ui.label(text, look, (left + 14.0, baseline), width - 28.0));
+            if is_heading {
+                // A hairline runs from the heading to the menu's edge, a
+                // light rule that says what lies below it.
+                let start = left + 14.0 + ui.width(text, look) + 6.0;
+                let line_y = baseline - 0.35 * HEADING_SIZE;
+                items.push(ui::fill(
+                    (start, line_y),
+                    ((left + width - 10.0 - start).max(0.0), 1.0),
+                    BORDER,
+                ));
+            }
         }
 
         items
@@ -311,5 +356,38 @@ mod tests {
             None,
             "the line that only says something is not chosen"
         );
+    }
+
+    #[test]
+    fn the_profiles_are_listed_by_title_under_where_they_are_kept() {
+        let listed = |name: &str, title: &str, collection| Listed {
+            name: name.to_owned(),
+            title: title.to_owned(),
+            collection,
+        };
+        let profiles = [
+            listed("pinax:article", "Article", Collection::Pinax),
+            listed("pinax:book", "Book", Collection::Pinax),
+            listed("external:jhep", "JHEP", Collection::External),
+        ];
+        let menu = ContextMenu::of_profiles(&profiles, "pinax:book", (10.0, 10.0), (800.0, 600.0));
+        let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["Pinax", "   Article", "✓ Book", "External", "   JHEP"],
+            "no heading over a collection that holds none"
+        );
+        assert_eq!(menu.headings, [0, 3]);
+        assert_eq!(menu.entries[0].1, None, "a heading is not chosen");
+        assert_eq!(
+            menu.entries[4].1,
+            Some(Offer::Profile("external:jhep".to_owned()))
+        );
+        let mut with_own = profiles.to_vec();
+        with_own.insert(2, listed("user:thesis", "thesis", Collection::User));
+        let menu = ContextMenu::of_profiles(&with_own, "user:thesis", (10.0, 10.0), (800.0, 600.0));
+        assert_eq!(menu.entries[3].0, "User");
+        assert_eq!(menu.entries[4].0, "✓ thesis");
+        assert_eq!(menu.headings, [0, 3, 5]);
     }
 }

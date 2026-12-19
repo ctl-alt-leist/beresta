@@ -851,10 +851,11 @@ impl Workspace {
             desk: self.desk_shows(),
             citations,
             is_spelling: self.spelling.is_on,
-            profile: self
-                .note
-                .as_ref()
-                .and_then(|pane| pane.profiles.iter().position(|name| *name == pane.profile)),
+            profile: self.note.as_ref().and_then(|pane| {
+                pane.profiles
+                    .iter()
+                    .position(|listed| listed.name == pane.profile)
+            }),
             syncs: self.syncs,
         }
     }
@@ -2769,21 +2770,19 @@ mod tests {
             .expect("written");
         workspace.open(&book.join("1. One.md"));
         let pane = workspace.note.as_ref().expect("a note");
-        let defaults = [
-            "defaults/article",
-            "defaults/book",
-            "defaults/jhep",
-            "defaults/physical-review",
-        ];
-        assert_eq!(pane.profiles[..2], ["article", "book"]);
+        let names: Vec<&str> = pane
+            .profiles
+            .iter()
+            .map(|listed| listed.name.as_str())
+            .collect();
         assert_eq!(
-            pane.profiles[2..],
-            defaults,
-            "pinax's own after the project's"
+            names[..4],
+            ["pinax:article", "pinax:book", "user:article", "user:book"],
+            "pinax's own, then the project's"
         );
         assert_eq!(
             (pane.profile.as_str(), workspace.shown().profile),
-            ("article", Some(0))
+            ("user:article", Some(2))
         );
         let size = |workspace: &Workspace| workspace.note.as_ref().expect("a note").style.text.size;
         let default_size = size(&workspace);
@@ -2794,17 +2793,28 @@ mod tests {
         workspace.press((left, status), false);
         let menu = workspace.context_menu.as_ref().expect("the profiles");
         let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.trim()).collect();
-        assert_eq!(texts[..2], ["✓ article", "book"]);
-        assert_eq!(texts[2..], defaults);
+        assert_eq!(
+            texts[..7],
+            [
+                "Pinax",
+                "Article",
+                "Book",
+                "User",
+                "✓ article",
+                "book",
+                "External"
+            ]
+        );
+        assert!(texts.contains(&"Physical Review"));
         let point = menu
-            .point_of(&Offer::Profile("book".to_owned()))
+            .point_of(&Offer::Profile("user:book".to_owned()))
             .expect("offered");
         workspace.press(point, false);
         let pane = workspace.note.as_ref().expect("a note");
-        assert_eq!(pane.profile, "book");
-        assert_eq!(pane.profile_in_force(), Some("book"));
+        assert_eq!(pane.profile, "user:book");
+        assert_eq!(pane.profile_in_force(), Some("user:book"));
         assert!(size(&workspace) > default_size);
-        assert_eq!(workspace.shown().profile, Some(1));
+        assert_eq!(workspace.shown().profile, Some(3));
 
         workspace.show(View::Desk(Desk::Pages));
         assert_eq!(
@@ -2820,11 +2830,14 @@ mod tests {
         );
         workspace.show(View::Desk(Desk::Editor));
         workspace.open(&book.join("2. Two.md"));
-        assert_eq!(workspace.note.as_ref().expect("a note").profile, "book");
+        assert_eq!(
+            workspace.note.as_ref().expect("a note").profile,
+            "user:book"
+        );
         workspace.open(&root.path().join("Loose/Other.md"));
         let pane = workspace.note.as_ref().expect("a note");
         assert_eq!(
-            pane.profile, "article",
+            pane.profile, "user:article",
             "a project without it keeps its own"
         );
         assert_eq!(pane.profile_in_force(), None);

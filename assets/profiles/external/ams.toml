@@ -1,0 +1,135 @@
+# AMS article: the house style of amsart, used by the AMS journals (JAMS,
+# Transactions, Proceedings) and by a great many mathematics and
+# mathematical-physics preprints.
+#
+# Values are amsart v2.20.6 (2020/05/29) with its defaults, 10pt and
+# letterpaper, read from amsclass.dtx (the <amsart> guards). amsart folds its
+# size options into the class, so size10.clo is not involved. Use it from a
+# second profile, so the project's own profile is untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:ams"]
+#
+# or compile with `pinax build <project> --as external:ams`.
+#
+# amsart sets everything in Computer Modern, so text and math here are the
+# New Computer Modern pair and agree. What cannot be matched: section titles
+# are small caps (approximated below by uppercase at 9pt); subsections and
+# subsubsections are run-in (bold and italic, followed by the text on the same
+# line); the title is bold, centered, and uppercase; page numbers sit in the
+# running head at the outer edge, and at the foot of the first page; the
+# caption label is small caps; theorem styles (plain, definition, remark) have
+# no counterpart.
+
+[typography]
+base_size = "10pt"                  # \normalsize 10pt (10pt option)
+line_height = 1.2                   # on 12pt
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt, deliberately without stretch
+paragraph_indent = "12pt"           # \normalparindent 12pt (amsart; amsproc and amsbook use 18pt)
+indent_after_heading = true         # \@startsection sets \@afterindenttrue for displayed heads
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+serif = ["NewComputerModern", "Latin Modern Roman", "CMU Serif", "serif"]
+math = ["NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "serif"
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.2
+title_size = "10pt"                 # \@settitle: \bfseries at normal size, \baselineskip 14pt, centered, uppercase
+chapter_size = "10pt"
+section_size = "9pt"                # \normalfont\scshape\centering; small caps approximated by 9pt uppercase
+subsection_size = "10pt"            # \normalfont\bfseries, run-in
+subsubsection_size = "10pt"         # \normalfont\itshape, run-in
+minor_size = "10pt"                 # \paragraph: \normalfont, run-in
+chapter_align = "center"
+section_align = "center"
+subsection_align = "left"
+subsubsection_align = "left"
+section_weight = "400"              # small caps, medium weight
+subsubsection_weight = "400"
+subsubsection_style = "italic"
+section_case = "uppercase"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "decimal"    # \thesection \arabic
+subsection_number_style = "decimal"
+subsubsection_number_style = "decimal"
+number_suffix_text = ". "      # \@secnumpunct: a period and \enspace (U+2002)
+number_nested = true                # 1.2, 1.2.3
+space_after = "6pt"                 # \section after-skip .5\linespacing, on 12pt
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+row_gap = "3pt"                     # \jot = \baselineskip/4 = 3pt
+
+[equations]
+numbered = true                     # (1), (2), ... throughout unless \numberwithin
+
+[layout]
+paper_size = "letter"               # letterpaper, the default
+columns = 1
+
+[layout.margins]
+# \textwidth 30pc centered on 51pc: 10.5pc each side (\calclayout).
+# \textheight 50.5pc includes \headheight 8pt + \headsep 14pt, and the block
+# is centered vertically on 66pc: 7.75pc above the head and below the text.
+# The text thus starts 7.75pc + 22pt = 115pt from the top.
+left = "10.5pc"
+right = "10.5pc"
+top = "115pt"
+bottom = "93pt"
+
+[layout.spacing]
+section_spacing = "8.4pt"           # \section before-skip .7\linespacing (subsections .5\linespacing, 6pt)
+equation_spacing = "4.2pt"          # \abovedisplayskip \medskipamount = .35\baselineskip (plus as much)
+
+[layout.design]
+section_rule = false
+page_numbers = "top-right"          # \ps@headings: \thepage at the outer edge of the head, \scriptsize
+page_number_size = "7pt"            # \scriptsize = \SMALL, 7pt on 8pt
+title_pages = false
+running_heads = "none"              # amsart's heads carry authors and short title, which pinax cannot set
+
+[layout.lists]
+indent = "34.8pt"                   # \leftmargini: width of "(13)" + \labelsep 5pt + \normalparindent 12pt; the width is computed for CM digits (recalled metrics)
+item_spacing = "0pt"                # \itemsep 0pt
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 6pt minus 4pt
+caption_width = 0.8                 # \captionindent 3pc each side of 30pc
+caption_size = "10pt"               # \@captionfont \normalfont, normal size
+caption_style = "normal"            # upright
+caption_line_height = 1.2
+caption_align = "justify"
+caption_short_centered = true       # \@makecaption centers a one-line caption
+caption_numbered = true
+caption_label_text = "Figure"       # \figurename, set in small caps (\@captionheadfont \scshape)
+caption_separator_text = ". "  # a period and \enspace
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "10pt"
+rule = "0.4pt solid #000000"        # \arrayrulewidth .4pt
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "8pt"                   # \footnotesize = \Small, 8pt on 10pt
+line_height = 1.25
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#000000"
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # amsplain.bst: [1], [2], ...

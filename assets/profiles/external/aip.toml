@@ -1,0 +1,142 @@
+# AIP Publishing: the house style of J. Chem. Phys., J. Appl. Phys., Phys.
+# Plasmas, Chaos, and their siblings, in the two-column reprint layout.
+#
+# Values are REVTeX 4.2 (4.2f) with the aip, reprint, and 10pt options, read
+# from aip4-2.dtx (aip4-2.rtx, 2022/06/05) and revtex4-2.dtx. The aip option
+# reads the same aps10pt4-2.rtx as Physical Review for its sizes, page, and
+# lists, so this profile follows external:physical-review and differs only
+# where aip4-2.rtx overrides: sans-serif headings set flush left, a \quad
+# after section numbers, a sans-serif title, and numbered citations. Use it
+# from a second profile, so the project's own profile is untouched:
+#
+#     # .pinax/profiles/journal.toml
+#     extends = ["book", "external:aip"]
+#
+# and compile with `pinax build <project> --as journal`.
+#
+# Journal of Mathematical Physics (the jmp option) is the same style in ONE
+# column: \textwidth 33pc, \textheight 53.5pc, \oddsidemargin 28pt,
+# \topmargin -17pt, \headheight 12pt, \headsep 25pt. Its section heads are
+# the common AIP ones. For JMP, add to the project profile:
+#
+#     [layout]
+#     columns = 1
+#     [layout.margins]
+#     left = "100pt"    # 1in + \oddsidemargin 28pt
+#     right = "116pt"   # 612pt - 100pt - 33pc
+#     top = "92pt"      # 1in - 17pt + 12pt + 25pt
+#     bottom = "58pt"   # 792pt - 92pt - 53.5pc
+#
+# What cannot be matched: citations are superscript numbers; the title block
+# (title, authors in sans serif, italic affiliations indented .5in, the
+# abstract with no heading) has no counterpart; the running title sits at the
+# head's inner edge; title-page footnotes are lettered "a)".
+
+[typography]
+base_size = "10pt"                  # \normalsize 10pt (aps10pt4-2.rtx)
+line_height = 1.15                  # on 11.5pt
+text_align = "justify"
+hyphens = "auto"
+body_font = "serif"
+paragraph_spacing = "0pt"           # \parskip 0pt plus 1pt
+paragraph_indent = "10pt"           # \parindent 10pt
+indent_after_heading = false
+text_wrap = "pretty"
+ligatures = "common-ligatures"
+
+[typography.fonts]
+# Times text (REVTeX's times package); Times New Roman first, since the
+# variable STIX Two Text sets its bold as regular in pinax.
+serif = ["Times New Roman", "STIX Two Text", "Times", "serif"]
+sans = ["Helvetica", "Helvetica Neue", "Arial", "sans-serif"]   # \sffamily under times is Helvetica
+math = ["STIX Two Math", "NewComputerModern Math"]
+
+[typography.headings]
+heading_font = "sans"               # aip4-2.rtx heads are \sffamily\bfseries
+heading_weight = "700"
+heading_color = "#000000"
+heading_line_height = 1.17          # \small, 9pt on 10.5pt
+title_size = "14.4pt"               # \frontmatter@title@format: \Large\sffamily\bfseries\raggedright
+chapter_size = "14.4pt"
+section_size = "9pt"                # \small\sffamily\bfseries\raggedright, \MakeTextUppercase, "I."
+subsection_size = "9pt"             # \small\sffamily\bfseries\raggedright, "A."
+subsubsection_size = "9pt"          # \small\sffamily\bfseries\itshape\raggedright, "1."
+minor_size = "10pt"                 # \paragraph: \normalsize\itshape, run-in
+chapter_align = "left"
+section_align = "left"
+subsubsection_style = "italic"
+section_case = "uppercase"
+section_numbered = true
+subsection_numbered = true
+subsubsection_numbered = true
+section_number_style = "upper-roman"        # \thesection \Roman
+subsection_number_style = "upper-alpha"     # \thesubsection \Alph
+subsubsection_number_style = "decimal"      # \thesubsubsection \arabic
+number_suffix_text = ". "      # \@seccntformat: the number, a period, and \quad (U+2003)
+number_nested = false
+space_after = "0.5cm"               # \@startsection after-skip 0.5cm
+
+[math]
+inline_scale = 1.0
+display_scale = 1.0
+row_gap = "3pt"                     # \jot
+
+[equations]
+numbered = true                     # throughout; by section is a per-paper choice
+
+[layout]
+paper_size = "letter"
+columns = 2                         # reprint; JMP, POF, BMF, RSE, JOR are one column (see above)
+column_gap = "1.5pc"                # \columnsep 1.5pc
+
+[layout.margins]
+# \textwidth 42.5pc on letter paper (51pc): 4.25pc each side.
+# \textheight 56pc of the page's 66pc: 10pc above and below together.
+left = "4.25pc"
+right = "4.25pc"
+top = "4.5pc"
+bottom = "5.5pc"
+
+[layout.spacing]
+section_spacing = "0.8cm"           # \@startsection before-skip 0.8cm (all three levels)
+equation_spacing = "10pt"           # \abovedisplayskip 10pt plus 2pt minus 5pt
+
+[layout.design]
+section_rule = false
+page_numbers = "top-right"          # \ps@article: \checkindate\quad\thepage at the right of an odd head
+page_number_size = "10pt"           # the head is at \normalsize
+title_pages = false
+
+[layout.lists]
+indent = "25pt"                     # \leftmargini 25pt
+item_spacing = "4pt"                # \itemsep 4pt plus 2pt minus 1pt
+
+[layout.figures]
+spacing = "12pt"                    # \intextsep 12pt plus 2pt minus 2pt
+caption_size = "9pt"                # \@makecaption \small\rmfamily
+caption_style = "normal"
+caption_line_height = 1.17          # on 10.5pt
+caption_align = "justify"
+caption_short_centered = true       # a caption narrower than \hsize is centered
+caption_numbered = true
+caption_label_text = "FIG."         # \figurename
+caption_separator_text = ". "       # \@caption@fignum@sep
+caption_label_weight = "normal"
+
+[layout.tables]
+font_size = "9pt"                   # \small
+rule = "0.5pt solid #000000"        # AIP doubles these rules (\hline\hline); pinax draws one
+row_rule = "none"
+
+[layout.footnotes]
+font_size = "8pt"                   # \footnotesize 8pt on 9.5pt
+line_height = 1.19
+
+[styling]
+text_color = "#000000"
+primary_color = "#000000"
+accent_color = "#000000"
+caption_color = "#000000"
+
+[bibliography]
+citation_style = "numbered"         # aipnum4-2.bst, in order of citation
