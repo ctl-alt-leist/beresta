@@ -328,4 +328,14 @@ mod tests {
                 .contains(&"bivector".to_owned())
         );
     }
+
+    #[test]
+    fn the_words_of_physics_as_it_is_written_come_with_pinax() {
+        let speller = Speller::english().expect("the dictionary reads");
+        let text = "Eigenstates of the plaquettes, the wavefunctions linearized and \
+                    orthonormalized, the mutual informations of gapped Hamiltonians.\n";
+        let editor = Editor::new(text);
+
+        assert_eq!(speller.misspelled(text, editor.tree(), &[]), []);
+    }
 }

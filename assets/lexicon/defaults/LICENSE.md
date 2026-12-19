@@ -8,3 +8,5 @@ physics, and the family names of physicists and mathematicians. pinax keeps
 from them only the words its English dictionary lacks.
 
 `tools/lexicon/harvest.py` in pinax's repository gathers them again.
+
+`writing.txt` is kept by hand, from the writing pinax sets, and is pinax's own.

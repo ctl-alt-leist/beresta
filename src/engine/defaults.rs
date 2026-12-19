@@ -124,7 +124,7 @@ const EXTERNAL: [Builtin; 10] = [
 /// The default lexicon, by file name within `defaults/`: words a line each,
 /// in the dictionary's own form, a word with the endings it takes after a
 /// slash (`bivector/SM`).
-const LEXICON: [(&str, &str); 3] = [
+const LEXICON: [(&str, &str); 4] = [
     (
         "mathematics.txt",
         include_str!("../../assets/lexicon/defaults/mathematics.txt"),
@@ -136,6 +136,10 @@ const LEXICON: [(&str, &str); 3] = [
     (
         "scientists.txt",
         include_str!("../../assets/lexicon/defaults/scientists.txt"),
+    ),
+    (
+        "writing.txt",
+        include_str!("../../assets/lexicon/defaults/writing.txt"),
     ),
 ];
 

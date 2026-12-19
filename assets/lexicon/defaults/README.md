@@ -1,7 +1,9 @@
 # pinax's default lexicon
 
 Words pinax takes as spelled rightly beyond its English dictionary: the terms
-of mathematics and physics, and the names of those who made them. They are
+of mathematics and physics, and the names of those who made them, harvested
+into `mathematics.txt`, `physics.txt`, and `scientists.txt`, and the words of
+physics as it is written that those lack, kept by hand in `writing.txt`. They are
 written here so they can be read; pinax reads its own copies, built into it,
 and rewrites this folder whenever it differs from them, so an edit made here
 does not last.
