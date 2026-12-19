@@ -133,9 +133,12 @@ impl Word {
 }
 
 /// The badness TeX gives a line stretched or shrunk by `ratio` of what its
-/// spaces allow, capped where a line is as bad as it can be.
+/// spaces allow. TeX caps it at 10000 and refuses a line past a tolerance;
+/// pinax takes every line, so the badness keeps growing, and a paragraph
+/// that must have loose lines spreads the slack over several rather than
+/// leaving two words stretched across one.
 fn badness(ratio: f32) -> f32 {
-    (100.0 * ratio.abs().powi(3)).min(10_000.0)
+    100.0 * ratio.abs().powi(3)
 }
 
 /// A space may grow by half its width and shrink by a third, as TeX's do.
@@ -511,7 +514,7 @@ fn breaks(words: &[Word], width: f32, indent: f32, can_shrink: bool) -> Vec<usiz
             // A word too wide for any line still takes a line of its own.
             let forced = start + 1 == end && !fits;
             if let (Some((before, _)), true) = (best[start], fits || forced) {
-                let mut demerits = (10.0 + badness(ratio.min(10.0))).powi(2);
+                let mut demerits = (10.0 + badness(ratio)).powi(2);
                 if forced {
                     demerits += 1.0e7;
                 }
@@ -640,6 +643,24 @@ mod tests {
         ];
 
         assert_eq!(breaks(&words, 100.0, 0.0, true), [3, 5, 6]);
+    }
+
+    #[test]
+    fn a_paragraph_that_must_be_loose_spreads_the_slack_over_its_lines() {
+        // The wide words 70 and 85 leave room on no line. With the badness
+        // capped, a first line of two words stretched across the measure
+        // costs no more than two lines that are merely loose; uncapped, the
+        // slack is shared.
+        let words = vec![
+            word(10.0, 5.0),
+            word(20.0, 5.0),
+            word(10.0, 5.0),
+            word(70.0, 5.0),
+            word(10.0, 5.0),
+            word(85.0, 0.0),
+        ];
+
+        assert_eq!(breaks(&words, 100.0, 0.0, false), [3, 5, 6]);
     }
 
     #[test]
