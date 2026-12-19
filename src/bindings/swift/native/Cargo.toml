@@ -1,0 +1,32 @@
+[package]
+name = "pinax-swift"
+description = "The pinax workspace for the iPad's Swift shell, through UniFFI"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "pinax_swift"
+path = "lib.rs"
+# The iPad links the static library; the Mac's dynamic one is what the
+# bindings are generated from.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "bindgen.rs"
+
+[dependencies]
+pinax = { path = "../../../engine", features = ["screen"] }
+pinax-app = { path = "../../../programs/app" }
+thiserror = "2.0.21"
+uniffi = { version = "0.33", features = ["cli"] }
+vello = "0.12.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

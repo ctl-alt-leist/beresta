@@ -21,3 +21,8 @@ wheels/
 # PDFs built beside the sample, and the documents built as a book
 /docs.pdf
 /docs/+sample/**/*.pdf
+
+# The iPad's Xcode project and the engine's Swift bindings, both generated:
+# `make apple`
+/platforms/apple/pinax.xcodeproj/
+/platforms/apple/Generated/

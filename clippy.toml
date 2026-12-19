@@ -1,3 +1,6 @@
 # Tests may unwrap: a failed unwrap is a failed test, which is what it should be.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# Names written as their makers write them, not as code.
+doc-valid-idents = ["UniFFI", ".."]

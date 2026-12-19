@@ -1,0 +1,43 @@
+#!/bin/bash
+# Builds the engine for the iPad, or its simulator, as a static library, and
+# generates its Swift bindings beside the app's sources. Xcode runs this
+# before it compiles the app; `make apple` runs it for the simulator so the
+# project can be generated before Xcode first builds.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+platform="${PLATFORM_NAME:-iphonesimulator}"
+configuration="${CONFIGURATION:-Debug}"
+
+case "$platform" in
+    iphoneos) target="aarch64-apple-ios" ;;
+    iphonesimulator) target="aarch64-apple-ios-sim" ;;
+    *) echo "error: pinax builds for the iPad, not $platform" >&2; exit 1 ;;
+esac
+
+if [ "$configuration" = "Release" ]; then
+    profile="release"
+    flags=(--release)
+else
+    profile="debug"
+    flags=()
+fi
+
+# rustup's toolchain carries the iPad's targets, whatever cargo the PATH
+# finds first.
+cargo=("$HOME/.cargo/bin/rustup" run stable cargo)
+
+cd "$root"
+"${cargo[@]}" build -p pinax-swift --lib --target "$target" ${flags[@]+"${flags[@]}"}
+
+library="$root/target/$target/$profile/libpinax_swift.a"
+destination="$root/target/apple/$platform"
+mkdir -p "$destination"
+cp "$library" "$destination/libpinax_swift.a"
+
+# The bindings are generated on the Mac, so the generator is built for it,
+# free of the iPad's settings that Xcode puts in the environment.
+env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u PLATFORM_NAME \
+    "${cargo[@]}" run -q -p pinax-swift --bin uniffi-bindgen -- \
+    generate --library "$library" --language swift --out-dir "$here/Generated"

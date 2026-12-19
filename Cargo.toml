@@ -5,6 +5,7 @@ members = [
     "src/programs/cli",
     "src/programs/app",
     "src/bindings/python/native",
+    "src/bindings/swift/native",
 ]
 # The Python extension module links against the interpreter that loads it, so
 # maturin builds it; plain cargo commands build the engine and the programs.
@@ -12,6 +13,7 @@ default-members = [
     "src/engine",
     "src/programs/cli",
     "src/programs/app",
+    "src/bindings/swift/native",
 ]
 
 [workspace.package]
