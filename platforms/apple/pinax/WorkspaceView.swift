@@ -23,6 +23,12 @@ final class ShellView: UIView {
     private var syncing: Syncing?
     /// Draws again when the sync light next changes.
     private var lightTimer: Timer?
+    /// The frames are drawn here, one at a time.
+    private let drawing = DispatchQueue(label: "org.pinax.draw", qos: .userInteractive)
+    /// Whether a frame is being drawn, and whether another was asked for
+    /// meanwhile; both kept on the main thread.
+    private var isDrawing = false
+    private var isAskedAgain = false
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
     /// When the drag last moved the page.
@@ -109,27 +115,46 @@ final class ShellView: UIView {
         super.touchesBegan(touches, with: event)
     }
 
+    /// Draws the view again, away from the main thread, so touches are
+    /// taken as they come rather than behind a frame. One frame is drawn at
+    /// a time; asked for meanwhile, another follows it, showing the latest.
     private func redraw() {
-        if let shell {
-            do {
-                let frame = try shell.frame()
-                layer.contents = image(of: frame)
-                layer.contentsScale = window?.screen.scale ?? 2
-                lightTimer?.invalidate()
-                if let wait = shell.nextRedrawIn() {
-                    lightTimer = Timer.scheduledTimer(withTimeInterval: wait + 0.01, repeats: false) {
-                        [weak self] _ in self?.redraw()
-                    }
+        if isDrawing {
+            isAskedAgain = true
+        } else if let shell {
+            isDrawing = true
+            isAskedAgain = false
+            drawing.async { [weak self] in
+                let result = Result { try shell.frame() }
+                let image = (try? result.get()).flatMap(Self.image)
+                DispatchQueue.main.async {
+                    self?.show(image, failure: result)
                 }
-            } catch {
-                print("pinax: \(error)")
-                layer.contents = nil
             }
         }
     }
 
+    /// Shows a frame drawn, and draws the next if one was asked for.
+    private func show(_ image: CGImage?, failure result: Result<Frame, Error>) {
+        if case .failure(let error) = result {
+            print("pinax: \(error)")
+        }
+        layer.contents = image
+        layer.contentsScale = window?.screen.scale ?? 2
+        isDrawing = false
+        lightTimer?.invalidate()
+        if let wait = shell?.nextRedrawIn() {
+            lightTimer = Timer.scheduledTimer(withTimeInterval: wait + 0.01, repeats: false) {
+                [weak self] _ in self?.redraw()
+            }
+        }
+        if isAskedAgain {
+            redraw()
+        }
+    }
+
     /// The frame's RGBA pixels as an image the layer can show.
-    private func image(of frame: Frame) -> CGImage? {
+    private static func image(of frame: Frame) -> CGImage? {
         let width = Int(frame.width)
         let height = Int(frame.height)
         let provider = CGDataProvider(data: Data(frame.pixels) as CFData)
@@ -164,7 +189,7 @@ final class Momentum {
     static let leastToStart: CGFloat = 60
     /// A finger still this long, in seconds, before it lifts has stopped
     /// the page, and it does not glide.
-    static let rest: CFTimeInterval = 0.05
+    static let rest: CFTimeInterval = 0.1
 
     private let scroll: (CGPoint, CGFloat) -> Void
     private var link: CADisplayLink?

@@ -61,14 +61,21 @@ pub struct Synced {
 #[derive(uniffi::Object)]
 pub struct Shell {
     inner: Mutex<Inner>,
+    /// What turns a frame's scene into pixels, apart from the workspace, so
+    /// a tap or a scroll waits only for the scene to be drawn, never for
+    /// the GPU.
+    render: Mutex<Render>,
+}
+
+struct Render {
+    scene: Scene,
+    /// Made at the first frame, and kept.
+    offscreen: Option<Offscreen>,
 }
 
 struct Inner {
     workspace: Workspace,
-    scene: Scene,
     painter: Painter,
-    /// Made at the first frame, and kept.
-    offscreen: Option<Offscreen>,
     /// Pixels to the point.
     scale: f64,
 }
@@ -88,10 +95,12 @@ impl Shell {
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 workspace: Workspace::new(&real, (width, height)),
-                scene: Scene::new(),
                 painter: Painter::new(),
-                offscreen: None,
                 scale,
+            }),
+            render: Mutex::new(Render {
+                scene: Scene::new(),
+                offscreen: None,
             }),
         })
     }
@@ -180,33 +189,39 @@ impl Shell {
             .map(|path| path.to_string_lossy().into_owned())
     }
 
-    /// Draws what the workspace shows, as pixels.
+    /// Draws what the workspace shows, as pixels. It may be called from a
+    /// thread of its own: the workspace is held only while the scene is
+    /// drawn, a tenth of a millisecond, and not while the GPU renders it and
+    /// its pixels are read back.
     ///
     /// # Errors
     ///
     /// There is no GPU, or the frame cannot be rendered.
     pub fn frame(&self) -> Result<Frame, ShellError> {
+        let mut render = self.render.lock().unwrap_or_else(PoisonError::into_inner);
+        let render = &mut *render;
+        render.scene.reset();
         let mut guard = self.lock();
         let inner = &mut *guard;
         let scale = inner.scale;
-        inner.scene.reset();
         draw_workspace(
-            &mut inner.scene,
+            &mut render.scene,
             &mut inner.painter,
             &mut inner.workspace,
             scale,
         );
         let (width, height) = pixels(inner.workspace.size, scale);
+        drop(guard);
         let failed = |error: pinax_app::frame::FrameError| ShellError::Frame {
             reason: error.to_string(),
         };
-        if inner.offscreen.is_none() {
-            inner.offscreen = Some(Offscreen::new().map_err(failed)?);
+        if render.offscreen.is_none() {
+            render.offscreen = Some(Offscreen::new().map_err(failed)?);
         }
-        let rendered = inner
+        let rendered = render
             .offscreen
             .as_mut()
-            .map(|offscreen| offscreen.render(&inner.scene, DESK, width, height))
+            .map(|offscreen| offscreen.render(&render.scene, DESK, width, height))
             .transpose()
             .map_err(failed)?
             .unwrap_or_default();
