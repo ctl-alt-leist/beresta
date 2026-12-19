@@ -19,9 +19,10 @@ pub struct DocumentInfo {
     pub title: Option<String>,
     /// The subtitle.
     pub subtitle: Option<String>,
-    /// The authors, in order; one author may be written as a string.
+    /// The authors, in order. An author is a name, or a table of a name
+    /// and an affiliation; one author may stand alone.
     #[serde(default, deserialize_with = "one_or_many")]
-    pub authors: Vec<String>,
+    pub authors: Vec<Author>,
     /// The date as it is printed, or `"auto"` for the date of the build.
     pub date: Option<String>,
     /// Keywords.
@@ -38,6 +39,28 @@ pub struct DocumentInfo {
     /// Keys pinax does not read, reported as issues.
     #[serde(flatten)]
     unknown: Table,
+}
+
+/// An author as the byline prints them: a name, and where they work, if
+/// anywhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Author {
+    /// The name, as it is printed.
+    pub name: String,
+    /// The affiliation, as it is printed.
+    #[serde(default)]
+    pub affiliation: Option<String>,
+}
+
+impl Author {
+    /// An author of `name` alone.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            affiliation: None,
+        }
+    }
 }
 
 /// Keys renamed, with what they are now, so a file that still uses one is
@@ -98,18 +121,35 @@ impl DocumentInfo {
     }
 }
 
-fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Author>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum OneOrMany {
-        One(String),
-        Many(Vec<String>),
+    enum Written {
+        Name(String),
+        Author(Author),
     }
 
-    let values = match OneOrMany::deserialize(deserializer)? {
-        OneOrMany::One(value) => vec![value],
-        OneOrMany::Many(values) => values,
-    };
+    // A list is tried first: an author's table may also be read from an
+    // array of its fields, which would take two names for a name and an
+    // affiliation.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ManyOrOne {
+        Many(Vec<Written>),
+        One(Written),
+    }
 
-    Ok(values)
+    let written = match ManyOrOne::deserialize(deserializer)? {
+        ManyOrOne::Many(values) => values,
+        ManyOrOne::One(value) => vec![value],
+    };
+    let authors = written
+        .into_iter()
+        .map(|author| match author {
+            Written::Name(name) => Author::named(&name),
+            Written::Author(author) => author,
+        })
+        .collect();
+
+    Ok(authors)
 }

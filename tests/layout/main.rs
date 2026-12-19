@@ -434,3 +434,91 @@ fn a_reference_hangs_beside_its_label_as_latex_sets_a_bibliography() {
     assert!(one > ten, "the labels are right-aligned: {one} {ten}");
     assert!(ten < text_left);
 }
+
+/// The pages of a project whose `+document.toml` is `document`, set through
+/// `profile`, holding `note` alone.
+fn pages_of_document(document: &str, profile: &str, note: &str) -> Vec<Page> {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let anchor = root.path().join(".pinax/profiles");
+    std::fs::create_dir_all(&anchor).expect("the anchor is made");
+    std::fs::write(anchor.join("article.toml"), profile).expect("the profile is written");
+    std::fs::write(root.path().join("+document.toml"), document).expect("the document");
+    std::fs::write(root.path().join("1. Note.md"), note).expect("the note is written");
+
+    lay_out(root.path(), None).expect("it lays out").pages
+}
+
+/// The baseline of the run showing `text` on the first page, if it shows.
+fn first_page_baseline(pages: &[Page], text: &str) -> Option<f32> {
+    runs(&pages[..1])
+        .into_iter()
+        .find(|run| run.2 == text)
+        .map(|run| run.1)
+}
+
+/// How many runs show `text`.
+fn count(pages: &[Page], text: &str) -> usize {
+    runs(pages).into_iter().filter(|run| run.2 == text).count()
+}
+
+const NO_TITLE_PAGES: &str = "[layout.design]\ntitle_pages = false\n";
+
+#[test]
+fn an_article_sets_its_authors_under_its_title_on_its_first_page() {
+    let document = "[document]\ntitle = \"Notes\"\nauthors = [\"Ada Byron\", \"Alan Turing\"]\n";
+    let note = "# Engines\n\nSome text.\n\n# Looms\n\nMore text.\n";
+    let pages = pages_of_document(document, NO_TITLE_PAGES, note);
+    let title = first_page_baseline(&pages, "Engines").expect("the title");
+    let names = first_page_baseline(&pages, "Byron").expect("the first author");
+
+    assert_eq!(pages.len(), 1, "no page of the title alone");
+    assert!(names > title);
+    assert_eq!(first_page_baseline(&pages, "and"), Some(names));
+    assert_eq!(first_page_baseline(&pages, "Turing"), Some(names));
+    assert!(first_page_baseline(&pages, "Some").expect("the text") > names);
+    assert_eq!(
+        count(&pages, "Byron"),
+        1,
+        "the authors once, under the first title"
+    );
+}
+
+#[test]
+fn an_article_without_a_title_of_its_own_takes_the_documents() {
+    let document = "[document]\ntitle = \"Notes\"\nauthors = \"Ada Byron\"\n";
+    let pages = pages_of_document(document, NO_TITLE_PAGES, "Some text.\n");
+    let title = first_page_baseline(&pages, "Notes").expect("the document's title");
+
+    assert!(first_page_baseline(&pages, "Byron").expect("the author") > title);
+}
+
+#[test]
+fn authors_of_several_affiliations_are_numbered_to_them() {
+    let several = "[document]\nauthors = [\
+        { name = \"Ada Byron\", affiliation = \"London\" }, \
+        { name = \"Alan Turing\", affiliation = \"Manchester\" }]\n";
+    let one = "[document]\nauthors = [\
+        { name = \"Ada Byron\", affiliation = \"London\" }, \
+        { name = \"Alan Turing\", affiliation = \"London\" }]\n";
+    let note = "# Engines\n\nSome text.\n";
+    let numbered = pages_of_document(several, NO_TITLE_PAGES, note);
+    let shared = pages_of_document(one, NO_TITLE_PAGES, note);
+    let names = first_page_baseline(&numbered, "Byron").expect("the names");
+
+    assert!(first_page_baseline(&numbered, "London").expect("an affiliation") > names);
+    assert!(first_page_baseline(&numbered, "Manchester").is_some());
+    assert!(first_page_baseline(&shared, "London").is_some());
+    // The page's number is a 1 of its own; the marks are a 1 and a 2 by
+    // each name and before each affiliation.
+    assert_eq!(count(&numbered, "1") - count(&shared, "1"), 2);
+    assert_eq!(count(&numbered, "2") - count(&shared, "2"), 2);
+}
+
+#[test]
+fn a_title_page_carries_the_authors_and_the_article_does_not_repeat_them() {
+    let document = "[document]\ntitle = \"Notes\"\nauthors = [\"Ada Byron\", \"Alan Turing\"]\n";
+    let profile = "[layout.design]\ntitle_pages = true\n";
+    let pages = pages_of_document(document, profile, "# Engines\n\nSome text.\n");
+    assert!(first_page_baseline(&pages, "Byron").is_some());
+    assert_eq!(count(&pages, "Byron"), 1);
+}

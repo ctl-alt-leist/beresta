@@ -84,7 +84,15 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     if let Some(subtitle) = &document.subtitle {
         writeln!(output, "subtitle      {subtitle}")?;
     }
-    writeln!(output, "authors       {}", document.authors.join(", "))?;
+    let authors: Vec<String> = document
+        .authors
+        .iter()
+        .map(|author| match &author.affiliation {
+            Some(affiliation) => format!("{} ({affiliation})", author.name),
+            None => author.name.clone(),
+        })
+        .collect();
+    writeln!(output, "authors       {}", authors.join(", "))?;
     if let Some(date) = &document.date {
         writeln!(output, "date          {date}")?;
     }

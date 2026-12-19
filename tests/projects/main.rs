@@ -295,3 +295,38 @@ fn the_sample_builds_with_every_command_of_its_math_known() {
     assert!(issues.is_empty(), "{issues:#?}");
     assert!(build.pages > 5);
 }
+
+#[test]
+fn an_author_is_a_name_or_a_name_and_an_affiliation() {
+    use pinax::project::Author;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".pinax")).unwrap();
+    let authors = |written: &str| {
+        std::fs::write(
+            root.path().join("+document.toml"),
+            format!("[document]\nauthors = {written}\n"),
+        )
+        .unwrap();
+        Project::open(root.path(), None).unwrap().document.authors
+    };
+    let named = Author::named("Ada Byron");
+    let placed = Author {
+        affiliation: Some("London".to_owned()),
+        ..Author::named("Alan Turing")
+    };
+
+    assert_eq!(authors("\"Ada Byron\""), std::slice::from_ref(&named));
+    assert_eq!(
+        authors("[\"Ada Byron\", \"Alan Turing\"]"),
+        [named.clone(), Author::named("Alan Turing")]
+    );
+    assert_eq!(
+        authors("[\"Ada Byron\", { name = \"Alan Turing\", affiliation = \"London\" }]"),
+        [named, placed.clone()]
+    );
+    assert_eq!(
+        authors("{ name = \"Alan Turing\", affiliation = \"London\" }"),
+        [placed]
+    );
+}

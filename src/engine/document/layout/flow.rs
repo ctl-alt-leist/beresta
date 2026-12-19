@@ -26,7 +26,7 @@ use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
 use crate::project::images::find_image;
 use crate::project::roles::{Role, title_of};
-use crate::project::{Entry, EntryKind, Project};
+use crate::project::{Author, Entry, EntryKind, Project};
 
 /// The gap between a reference's label and its text, in ems: LaTeX's
 /// `\labelsep`.
@@ -65,6 +65,9 @@ pub struct Flow<'a> {
     origin: String,
     /// Problems found while setting, such as a figure whose image is missing.
     pub issues: Vec<Issue>,
+    /// Whether the authors are still to be set under the first title, as
+    /// they are when the document has no title page of its own.
+    byline_pending: bool,
 }
 
 impl<'a> Flow<'a> {
@@ -104,6 +107,7 @@ impl<'a> Flow<'a> {
             math_font,
             origin: String::new(),
             issues,
+            byline_pending: false,
         }
     }
 
@@ -130,11 +134,21 @@ impl<'a> Flow<'a> {
     }
 
     /// The pages of `entries`, the project's contents or a part of them,
-    /// after the document's title page when `has_title_page`.
+    /// with the document's title when `has_title_page`: on a page of its own
+    /// where the profile gives titles pages, else at the head of the first
+    /// page, unless the first note opens with its own title. Without a title
+    /// page, the authors are set under the first title.
     #[must_use]
     pub fn pages(mut self, entries: &[Entry], has_title_page: bool) -> (Vec<Page>, Vec<Issue>) {
-        if has_title_page {
+        if has_title_page && self.style.page.title_pages {
             self.title_page();
+        } else {
+            self.byline_pending = true;
+            if has_title_page && !self.opens_with_title() {
+                let title = self.project.title();
+                self.heading_text(&title, 1);
+                self.set_byline(self.column());
+            }
         }
         self.entries(entries, false);
         self.footnote_section();
@@ -198,31 +212,65 @@ impl<'a> Flow<'a> {
     fn title_page(&mut self) {
         let info = &self.project.document;
         let headings = &self.style.headings;
+        let look = |size: f32, font: &FontChoice| TextLook {
+            font: font.clone(),
+            size,
+            color: headings.color,
+            rise: 0.0,
+        };
         let title = self.project.title();
-        let mut lines = vec![(title, headings.title_size, headings.font.clone())];
+        let title_look = look(headings.title_size, &headings.font);
+        let mut lines = vec![(words(&title, &title_look), headings.title_size)];
         if let Some(subtitle) = &info.subtitle {
-            lines.push((
-                subtitle.clone(),
-                0.5 * headings.title_size,
-                headings.font.clone(),
-            ));
+            let size = 0.5 * headings.title_size;
+            lines.push((words(subtitle, &look(size, &headings.font)), size));
         }
-        if !info.authors.is_empty() {
-            lines.push((
-                info.authors.join(", "),
-                1.2 * self.style.text.size,
-                self.style.text.font.clone(),
-            ));
+        let name_look = look(1.2 * self.style.text.size, &self.style.text.font);
+        let affiliation_look = look(self.style.text.size, &self.style.text.font.italic());
+        for line in byline(&info.authors, &name_look, &affiliation_look) {
+            lines.push((line, name_look.size));
         }
         let page = self.centered_page(&lines, 0.3, None);
         self.slices.push(Slice::TitlePage(page));
     }
 
-    /// Items of lines centered across the page, the first `from_top` of the
-    /// way down, with `rule` under the first, as wide as its last line.
+    /// Whether the first note opens with a title of its own, a heading of
+    /// the first level, which the authors are set under.
+    fn opens_with_title(&self) -> bool {
+        self.document.notes.first().is_some_and(|note| {
+            note.note.blocks.first().is_some_and(|block| {
+                matches!(block.kind, BlockKind::Heading { level, .. }
+                    if usize::from(level) + note.place.heading_offset == 1)
+            })
+        })
+    }
+
+    /// The authors and their affiliations, set in `frame` aligned as titles
+    /// are, if they are still to be set.
+    fn set_byline(&mut self, frame: Frame) {
+        let project = self.project;
+        if std::mem::take(&mut self.byline_pending) && !project.document.authors.is_empty() {
+            let name_look = self.body_look();
+            let affiliation_look = TextLook {
+                font: name_look.font.italic(),
+                size: 0.9 * name_look.size,
+                ..name_look.clone()
+            };
+            let align = self.style.headings.levels[0].align;
+            let line_height = self.style.text.line_height;
+            for line in byline(&project.document.authors, &name_look, &affiliation_look) {
+                self.lines(&line, frame, 0.0, align, line_height, true);
+            }
+            self.space(self.style.headings.space_after);
+        }
+    }
+
+    /// Items of lines centered across the page, each with the size it is
+    /// spaced by, the first `from_top` of the way down, with `rule` under
+    /// the first, as wide as its last line.
     fn centered_page(
         &mut self,
-        lines: &[(String, f32, FontChoice)],
+        lines: &[(Vec<Piece>, f32)],
         from_top: f32,
         rule: Option<RuleStyle>,
     ) -> Vec<Item> {
@@ -230,17 +278,8 @@ impl<'a> Flow<'a> {
         let mut y = from_top * self.style.page.size.1;
         let mut items = Vec::new();
 
-        for (position, (text, size, font)) in lines.iter().enumerate() {
-            let look = TextLook {
-                font: font.clone(),
-                size: *size,
-                color: self.style.headings.color,
-                rise: 0.0,
-            };
-            for line in self
-                .setter
-                .set(&words(text, &look), frame.width, 0.0, Align::Center)
-            {
+        for (position, (pieces, size)) in lines.iter().enumerate() {
+            for line in self.setter.set(pieces, frame.width, 0.0, Align::Center) {
                 y += line.ascent;
                 // A centered line's width runs to its right end, so its
                 // text starts as far from the left as it ends from the right.
@@ -289,10 +328,15 @@ impl<'a> Flow<'a> {
                     };
                     match opens_page {
                         Some((label, size)) if self.style.page.title_pages => {
-                            let font = self.style.headings.font.clone();
+                            let look = TextLook {
+                                font: self.style.headings.font.clone(),
+                                size,
+                                color: self.style.headings.color,
+                                rise: 0.0,
+                            };
                             let rule = self.style.headings.rule;
                             let page =
-                                self.centered_page(&[(label.clone(), size, font)], 0.4, rule);
+                                self.centered_page(&[(words(&label, &look), size)], 0.4, rule);
                             self.slices.push(Slice::TitlePage(page));
                             // The chapter begins for the running heads.
                             if entry.division.role != Role::Part {
@@ -383,6 +427,9 @@ impl<'a> Flow<'a> {
                 let level = (usize::from(*level) + note.place.heading_offset).min(6);
                 let number = note.numbers.headings.get(&block.span.start);
                 self.note_heading(content, number.map(String::as_str), level, frame);
+                if level == 1 {
+                    self.set_byline(frame);
+                }
             }
             BlockKind::Paragraph { content } if lone_image(content).is_some() => {
                 let source = lone_image(content).unwrap_or_default();
@@ -1705,6 +1752,68 @@ fn lone_image(content: &[Inline]) -> Option<&str> {
     };
 
     image
+}
+
+/// The byline of `authors`: their names on one line, joined as a journal
+/// joins them, and under it each of their affiliations on a line of its own.
+/// When the authors have more than one affiliation among them, a raised
+/// number ties each name to its own.
+fn byline(
+    authors: &[Author],
+    name_look: &TextLook,
+    affiliation_look: &TextLook,
+) -> Vec<Vec<Piece>> {
+    let mut affiliations: Vec<&str> = Vec::new();
+    for affiliation in authors
+        .iter()
+        .filter_map(|author| author.affiliation.as_deref())
+    {
+        if !affiliations.contains(&affiliation) {
+            affiliations.push(affiliation);
+        }
+    }
+    let is_marked = affiliations.len() > 1;
+    let mark = |number: usize, look: &TextLook| {
+        Piece::Text(
+            number.to_string(),
+            TextLook {
+                size: 0.7 * look.size,
+                rise: 0.35 * look.size,
+                ..look.clone()
+            },
+        )
+    };
+    let count = authors.len();
+    let mut names = Vec::new();
+    for (k, author) in authors.iter().enumerate() {
+        let comma = if count > 2 && k + 1 < count { "," } else { "" };
+        names.extend(words(&format!("{}{comma}", author.name), name_look));
+        let number = author
+            .affiliation
+            .as_deref()
+            .and_then(|affiliation| affiliations.iter().position(|known| *known == affiliation));
+        if let Some(number) = number.filter(|_| is_marked) {
+            names.push(mark(number + 1, name_look));
+        }
+        if k + 1 < count {
+            names.push(Piece::Space);
+        }
+        if k + 2 == count {
+            names.extend(words("and", name_look));
+            names.push(Piece::Space);
+        }
+    }
+    let mut lines = vec![names];
+    for (k, affiliation) in affiliations.iter().enumerate() {
+        let mut line = Vec::new();
+        if is_marked {
+            line.push(mark(k + 1, affiliation_look));
+        }
+        line.extend(words(affiliation, affiliation_look));
+        lines.push(line);
+    }
+
+    lines
 }
 
 #[cfg(test)]

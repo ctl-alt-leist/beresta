@@ -138,7 +138,12 @@ pub fn lay_out(target: &Path, profile: Option<&str>) -> Result<LaidOut, BuildErr
         book,
         style,
         title,
-        authors: project.document.authors.clone(),
+        authors: project
+            .document
+            .authors
+            .iter()
+            .map(|author| author.name.clone())
+            .collect(),
         target: absolute,
     })
 }
