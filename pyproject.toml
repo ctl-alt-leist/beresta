@@ -3,6 +3,7 @@ name = "pinax"
 version = "0.1.0"
 description = "The pinax engine for Python: build, read, and inspect pinax projects"
 readme = "README.md"
+license = "MIT OR Apache-2.0"
 authors = [{ name = "Brian Leist" }]
 requires-python = ">=3.12"
 dependencies = []

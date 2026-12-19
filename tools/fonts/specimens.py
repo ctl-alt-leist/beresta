@@ -115,9 +115,7 @@ def page(entry: dict, scratch: Path, pinax: Path) -> tuple[Path, dict]:
     (project / ".pinax" / "profiles").mkdir()
 
     math_path = extract(entry["package"], entry["math"], fonts)
-    text_paths = [
-        extract(*source.split(":", 1), fonts) for source in entry["text"]
-    ]
+    text_paths = [extract(*source.split(":", 1), fonts) for source in entry["text"]]
     math = family(math_path)
     text = family(text_paths[0]) if text_paths else None
     shown_text = text or "Times New Roman"
