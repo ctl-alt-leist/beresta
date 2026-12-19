@@ -26,3 +26,4 @@ wheels/
 # `make apple`
 /platforms/apple/pinax.xcodeproj/
 /platforms/apple/Generated/
+/platforms/apple/Local.xcconfig

@@ -1,0 +1,8 @@
+// The team that signs the app is the writer's own, so it is kept out of git,
+// in Local.xcconfig beside this file:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// The id is the Personal Team's, or the Developer Program's, as Xcode ▸
+// Settings ▸ Accounts lists it.
+#include? "Local.xcconfig"
