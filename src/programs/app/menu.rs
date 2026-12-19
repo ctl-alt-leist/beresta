@@ -377,7 +377,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Separator,
                         Item("Sync Now", Choice::SyncNow),
                         Separator,
-                        Item("View Devices", Choice::ViewDevices),
+                        Item("Devices", Choice::ViewDevices),
                     ],
                 ),
                 Separator,

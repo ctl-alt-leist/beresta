@@ -1,6 +1,6 @@
 //! The devices of a vault: every device that has written to the vault's
 //! projects, as their histories know them, each with its last edit. Shown
-//! from File ▸ Sync ▸ View Devices as a card over the window, closed by
+//! from File ▸ Sync ▸ Devices as a card over the window, closed by
 //! Escape or a press beside it.
 
 use std::path::Path;
