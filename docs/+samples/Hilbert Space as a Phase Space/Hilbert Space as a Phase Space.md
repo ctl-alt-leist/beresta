@@ -2,21 +2,23 @@
 
 **Abstract:**
 
-Quantum mechanics is usually introduced as a break with classical mechanics, with complex amplitudes in place of
-positions and momenta and operators in place of functions. Much of that distance comes from the notation. A complex
-amplitude is two real numbers, and when a state is written in those real components, the Schrödinger equation becomes
-Hamilton's equations, exactly and for every Hamiltonian, with the expectation value of the energy as the Hamiltonian
-function. We review this reading of quantum mechanics in the language of geometric algebra, where the imaginary unit is
-a definite object, a bivector $\mathbf{J}$ that picks out one plane for each level of the system and turns all of them
-together. An energy eigenstate is then a plane, its energy is the rate at which the state turns in that plane, and the
-evolution as a whole is a rigid rotation, which explains at once why probabilities are conserved, why two nearby states
-never drift apart, and why the state itself cannot move chaotically even when its classical counterpart does. The phase
-that no experiment can detect is the rotation that turns every plane equally, and removing it leaves the curved space of
-rays, on which the uncertainty in energy is the speed of the state and the geometric phase is an enclosed area. Read in
-the other direction, the same construction is quantization: a linear classical phase space already has everything a
-Hilbert space needs except $\mathbf{J}$, and choosing it chooses the vacuum. Classical mechanics returns through the
-expectation values of position and momentum, which follow Newton's equations to the extent that the state stays narrow
-compared with the distance over which the force changes.
+Quantum mechanics is usually introduced as a break with classical mechanics, a theory of complex amplitudes and
+operators where the older one had positions, momenta, and functions of them. Nothing in that presentation suggests that
+the two theories should move by the same equations, and we show that they do. When each complex amplitude is written as
+two real numbers, the Schrödinger equation takes the form of Hamilton's equations, exactly and for every Hamiltonian,
+with the expectation value of the energy as the Hamiltonian function and the two parts of each amplitude in the roles of
+a coordinate and its momentum. The space of quantum states is therefore a phase space in its own right, with a geometry
+that was worked out only decades after the theory itself. We review that geometry in the language of geometric algebra,
+where the imaginary unit is a definite object, a bivector $\mathbf{J}$ that picks out one plane for each level of the
+system and turns all of them together. An energy eigenstate is then a plane, its energy is the rate at which the state
+turns in that plane, and the evolution as a whole is a rigid rotation, which explains at once why probabilities are
+conserved, why two nearby states never drift apart, and why the state itself cannot move chaotically even when its
+classical counterpart does. The phase that no experiment can detect is the rotation that turns every plane equally, and
+removing it leaves the curved space of rays, on which the uncertainty in energy is the speed of the state and the
+geometric phase is an enclosed area. Read in the other direction, the same construction is quantization: a linear
+classical phase space already has everything a Hilbert space needs except $\mathbf{J}$, and choosing it chooses the
+vacuum. Classical mechanics returns through the expectation values of position and momentum, which follow Newton's
+equations to the extent that the state stays narrow compared with the distance over which the force changes.
 
 ## Introduction
 
@@ -27,12 +29,14 @@ Hermitian matrix. The two descriptions look unalike, and the textbook route from
 functions by operators and Poisson brackets by commutators [@dirac-1930], presents the second as a departure from the
 first.
 
-The departure is smaller than it looks, because $n$ complex amplitudes are $2n$ real numbers, and those real numbers
-come already paired. Strocchi observed that the real and imaginary parts of the amplitudes obey Hamilton's equations
-[@strocchi-1966], and Kibble recast the observation as geometry, with the space of quantum states as a phase space in
-its own right and the Schrödinger equation as one of its Hamiltonian flows [@kibble-1979]. Heslot developed the analogy
-into a formulation of quantum mechanics as a classical theory with a restricted set of observables [@heslot-1985], and
-later work set out what the quantum phase space has that a general one lacks, a metric that carries the probabilities
+The departure is smaller than it looks, though nothing in the formalism announces this. An amplitude is not the position
+or the momentum of anything, and its real and imaginary parts are ordinarily handled as a single number, with no reason
+to regard them as two variables that drive one another. Strocchi showed that they can be regarded in just this way,
+since the two parts, written separately, obey Hamilton's equations [@strocchi-1966]. Kibble recast the result as
+geometry, with the space of quantum states as a phase space in its own right and the Schrödinger equation as one of its
+Hamiltonian flows [@kibble-1979]. Heslot developed the analogy into a formulation of quantum mechanics as a classical
+theory with a restricted set of observables [@heslot-1985], and later work set out what the quantum phase space has that
+a general one lacks, a metric that carries the probabilities
 [@cirelli-mania-pizzocchero-1990; @gibbons-1992; @ashtekar-schilling-1999; @brody-hughston-2001]. A space with a metric,
 a symplectic form, and a complex structure that fit together is called a *Kähler space*, and Hilbert space is the flat
 example.
@@ -88,10 +92,9 @@ $$
 
 The plane spanned by $\mathbf{e}_m$ and $\mathbf{e}_{\dot m}$ is the *conjugate plane* of the mode. Multiplying the
 state by $i$ turns its component in every conjugate plane through a quarter turn and moves nothing from one plane to
-another, and this is the sense in which the $2n$ real directions come already paired. The pair $(η^m, ξ^m)$ will turn
-out to play the part of a coordinate and its momentum. It is not a position and a momentum of anything in space, since
-the two numbers remain the parts of a probability amplitude, and what they share with $(q, p)$ is the role they take in
-the equations of motion.
+another, so the $2n$ real directions fall into pairs. We call the planes conjugate in anticipation of what the equations
+of motion will show, that $η^m$ and $ξ^m$ act on one another as a coordinate and its momentum do. At this stage they are
+only the two parts of a probability amplitude, and nothing yet singles out that role for them.
 
 When the pairing is not the point, we write all $2n$ components as one list, $\mathbf{ψ} = ψ^μ \, \mathbf{e}_μ$, with a
 Greek index running over every direction and summed when repeated. Sums over modes are written out.
