@@ -11,6 +11,7 @@ pub mod files;
 pub mod find;
 pub mod frame;
 pub mod keys;
+pub mod light;
 pub mod note;
 pub mod outline;
 pub mod pdf;

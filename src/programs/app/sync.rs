@@ -18,6 +18,10 @@ pub const INTERVAL: Duration = Duration::from_secs(60);
 pub struct Outcome {
     /// How many projects synced.
     pub synced: usize,
+    /// The revisions sent to the sync folder, from every project.
+    pub sent: usize,
+    /// The devices whose changes came in, each once.
+    pub received: Vec<String>,
     /// The paths written in the open vault, from its root.
     pub written: Vec<PathBuf>,
     /// The conflicts left to settle in the open vault, as paths from its
@@ -36,6 +40,12 @@ impl Outcome {
             match one {
                 projects::Outcome::Synced(report, left) => {
                     outcome.synced += 1;
+                    outcome.sent += report.sent;
+                    for device in &report.received {
+                        if !outcome.received.contains(device) {
+                            outcome.received.push(device.clone());
+                        }
+                    }
                     let within = |path: &str| {
                         root.join(path)
                             .strip_prefix(vault)
@@ -62,26 +72,56 @@ impl Outcome {
         outcome
     }
 
-    /// The quiet word the status bar shows for it: none when nothing
-    /// synced; the conflicts, when any are left; else that it synced.
+    /// Whether the sync did anything: sent this device's edits, or wrote
+    /// another's into the vault.
     #[must_use]
-    pub fn word(&self) -> Option<String> {
-        let conflicts = self.conflicts.len();
-        let has_synced = self.synced > 0 || !self.failures.is_empty();
-        let word = if conflicts > 0 {
-            let noun = if conflicts == 1 {
-                "conflict"
+    pub fn has_changed(&self) -> bool {
+        self.sent > 0 || !self.written.is_empty()
+    }
+
+    /// What the sync did, in words: what it brought, from whom, and what
+    /// it sent; or what is left to settle, or why it waits.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let count = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                format!("1 {one}")
             } else {
-                "conflicts"
+                format!("{n} {many}")
+            }
+        };
+        let mut parts = Vec::new();
+        if !self.written.is_empty() {
+            let from = if self.received.is_empty() {
+                String::new()
+            } else {
+                format!(" from {}", self.received.join(" and "))
             };
-            format!("sync: {conflicts} {noun}")
-        } else if !self.failures.is_empty() {
-            "sync: waiting".to_owned()
+            parts.push(format!(
+                "{}{from}",
+                count(self.written.len(), "file", "files")
+            ));
+        }
+        if self.sent > 0 {
+            parts.push("this device's edits sent".to_owned());
+        }
+        let summary = if !self.conflicts.is_empty() {
+            format!(
+                "{} to settle",
+                count(self.conflicts.len(), "conflict", "conflicts")
+            )
+        } else if let Some((root, why)) = self.failures.first() {
+            let name = root
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            format!("waiting: {name}, {why}")
+        } else if parts.is_empty() {
+            "synced, up to date".to_owned()
         } else {
-            "synced".to_owned()
+            format!("synced: {}", parts.join("; "))
         };
 
-        has_synced.then_some(word)
+        summary
     }
 }
 
@@ -240,9 +280,11 @@ mod tests {
     }
 
     #[test]
-    fn what_a_sync_came_to_is_told_for_the_open_vault_quietly() {
+    fn what_a_sync_came_to_is_told_for_the_open_vault_in_words() {
         let vault = Path::new("/Writing");
         let report = SyncReport {
+            sent: 2,
+            received: vec!["iPad".to_owned()],
             written: vec!["1. One.md".to_owned()],
             ..SyncReport::default()
         };
@@ -261,6 +303,7 @@ mod tests {
                 root: PathBuf::from("/Elsewhere/Other"),
                 outcome: projects::Outcome::Synced(
                     SyncReport {
+                        received: vec!["iPad".to_owned(), "Studio Mac".to_owned()],
                         written: vec!["x.md".to_owned()],
                         ..SyncReport::default()
                     },
@@ -276,18 +319,35 @@ mod tests {
         assert_eq!(outcome.synced, 2);
         assert_eq!(outcome.written, [PathBuf::from("Book/1. One.md")]);
         assert_eq!(outcome.conflicts, [PathBuf::from("Book/2. Two.md")]);
-        assert_eq!(outcome.word().as_deref(), Some("sync: 1 conflict"));
+        assert_eq!(outcome.sent, 2);
+        assert_eq!(outcome.received, ["iPad", "Studio Mac"], "each device once");
+        assert!(outcome.has_changed());
+        assert_eq!(outcome.summary(), "1 conflict to settle");
 
-        let quiet = Outcome::of(vault, &synced[1..]);
-        assert_eq!(quiet.word().as_deref(), Some("synced"));
-        assert_eq!(Outcome::default().word(), None);
+        let resolved = Outcome {
+            conflicts: Vec::new(),
+            ..Outcome::of(vault, &synced)
+        };
+        assert_eq!(
+            resolved.summary(),
+            "synced: 1 file from iPad and Studio Mac; this device's edits sent"
+        );
+        // The other vault's file is not this one's.
+        let elsewhere = Outcome::of(vault, &synced[1..]);
+        assert!(!elsewhere.has_changed());
+        assert_eq!(elsewhere.summary(), "synced, up to date");
+        let sent = Outcome {
+            sent: 1,
+            ..Outcome::default()
+        };
+        assert!(sent.has_changed());
         let failed = Outcome::of(
             vault,
             &[Sync {
                 root: vault.join("Book"),
-                outcome: projects::Outcome::Failed("no".to_owned()),
+                outcome: projects::Outcome::Failed("no folder".to_owned()),
             }],
         );
-        assert_eq!(failed.word().as_deref(), Some("sync: waiting"));
+        assert_eq!(failed.summary(), "waiting: Book, no folder");
     }
 }

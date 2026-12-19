@@ -100,6 +100,8 @@ pub struct App {
     is_syncing: bool,
     /// When the next sync is due; none for as soon as the loop is free.
     next_sync: Option<Instant>,
+    /// When the sync light next changes, to draw it then.
+    light_due: Option<Instant>,
     /// The menu bar, once the app is running.
     #[cfg(target_os = "macos")]
     menus: Option<crate::menu::Menus>,
@@ -148,6 +150,7 @@ impl App {
             is_exporting: false,
             is_syncing: false,
             next_sync: None,
+            light_due: None,
             #[cfg(target_os = "macos")]
             menus: None,
             watcher: None,
@@ -295,6 +298,11 @@ impl App {
             (&mut self.mode, &self.proxy, self.is_syncing)
         {
             workspace.save();
+            // A sync not on the minute's schedule was asked for: by opening
+            // the vault, Sync Now, or a change of when it syncs.
+            workspace
+                .light
+                .begin(Instant::now(), self.next_sync.is_none());
             let vault = workspace.vault.root.clone();
             let proxy = proxy.clone();
             self.is_syncing = true;
@@ -1212,7 +1220,7 @@ impl ApplicationHandler<Wake> for App {
                 if let Mode::Workspace(workspace) = &mut self.mode
                     && workspace.vault.root == vault
                 {
-                    workspace.sync_word = outcome.word();
+                    workspace.light.end(Instant::now(), &outcome);
                     self.request_redraw();
                 }
             }
@@ -1243,7 +1251,16 @@ impl ApplicationHandler<Wake> for App {
             if let Mode::Workspace(workspace) = &self.mode {
                 let save_due = workspace.note.as_ref().and_then(|pane| pane.save_due);
                 let sync_due = self.next_sync.filter(|_| !self.is_syncing);
-                let due = save_due.into_iter().chain(sync_due).min();
+                // The light changes on its own: amber, then the green's fade.
+                if self.light_due.is_some_and(|due| now >= due) {
+                    self.request_redraw();
+                }
+                self.light_due = workspace.light.next_change(now);
+                let due = save_due
+                    .into_iter()
+                    .chain(sync_due)
+                    .chain(self.light_due)
+                    .min();
                 flow = due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
             }
         }

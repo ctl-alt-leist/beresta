@@ -42,6 +42,11 @@ pub const STATUS: f32 = 24.0;
 
 /// The status bar's text size.
 const STATUS_SIZE: f32 = 11.0;
+/// The sync light: a dot, its size, and the slot at the status bar's right
+/// end where the pointer finds it.
+const LIGHT: &str = "●";
+const LIGHT_SIZE: f32 = 12.0;
+const LIGHT_SLOT: f32 = 28.0;
 
 /// The zoom steps, as multiples of the note's own size: the earlier
 /// editor's.
@@ -236,6 +241,9 @@ pub enum Control {
     Citations,
     /// The status bar's name of the profile, which offers the others.
     Profile,
+    /// The sync light, which tells what the last sync did while the
+    /// pointer is on it.
+    Sync,
 }
 
 /// How long apart, and how far, two presses may be to count as one double
@@ -332,9 +340,8 @@ pub struct Workspace {
     /// How citations print while editing, once chosen here; until then,
     /// as each note's profile says.
     pub citations: Option<CitationStyle>,
-    /// The quiet word of the last sync, for the status bar: that it synced,
-    /// is waiting, or left conflicts; none when nothing in the vault syncs.
-    pub sync_word: Option<String>,
+    /// The sync light at the end of the status bar.
+    pub light: crate::light::SyncLight,
     /// How the vault and this device sync, as last read.
     pub syncs: crate::sync::Syncs,
     /// The profile notes are set, paged, and exported through, once chosen
@@ -380,7 +387,7 @@ impl Workspace {
             paged: None,
             citations: None,
             profile: None,
-            sync_word: None,
+            light: crate::light::SyncLight::default(),
             syncs: crate::sync::Syncs::of(root),
             clicks: None,
             is_dragging: false,
@@ -771,6 +778,10 @@ impl Workspace {
             .is_some_and(|pane| !pane.profiles.is_empty());
         let on_profile =
             in_status && has_profiles && x >= profile_left && x < profile_left + PROFILE_SLOT;
+        let (desk_left, _, desk_width, _) = self.desk();
+        let on_light = y >= self.size.1 - STATUS
+            && x >= desk_left + desk_width - LIGHT_SLOT
+            && self.light.shown(Instant::now()).is_some();
         if on_vault {
             Some(Control::Vault)
         } else if self.sidebar_button().contains((x, y)) {
@@ -781,6 +792,8 @@ impl Workspace {
             Some(Control::Citations)
         } else if on_profile {
             Some(Control::Profile)
+        } else if on_light {
+            Some(Control::Sync)
         } else {
             None
         }
@@ -1078,6 +1091,7 @@ impl Workspace {
             Control::View => self.toggle_pages(),
             Control::Citations => self.toggle_citations(),
             Control::Profile => self.offer_profiles(point),
+            Control::Sync => {}
         }
     }
 
@@ -2118,8 +2132,21 @@ impl Workspace {
                 state.to_owned(),
             ]
         });
-        let right: Vec<String> = right.into_iter().chain(self.sync_word.clone()).collect();
-        let mut x = left + width - 12.0;
+        let lit = self.light.shown(Instant::now());
+        let (light, mut x) = self.light_items(lit, left + width - 12.0, baseline);
+        items.extend(light);
+        // On the light, what the last sync did takes the place of the
+        // note's counts.
+        let is_on_light = lit.is_some() && self.hovered == Some(Control::Sync);
+        let told = is_on_light
+            .then(|| self.light.summary().map(str::to_owned))
+            .flatten();
+        let word = lit.and_then(|(lamp, _)| lamp.word());
+        let right: Vec<String> = if is_on_light {
+            told.into_iter().collect()
+        } else {
+            right.into_iter().chain(word).collect()
+        };
         for text in right.iter().rev() {
             let text_width = self.ui.width(text, look);
             x -= text_width;
@@ -2183,6 +2210,30 @@ impl Workspace {
         }
 
         items
+    }
+
+    /// The sync light's dot, as `lit` says, its right edge at `right` on
+    /// the status bar's `baseline`, and where what is left of it may end.
+    fn light_items(
+        &mut self,
+        lit: Option<(crate::light::Lamp, f32)>,
+        right: f32,
+        baseline: f32,
+    ) -> (Vec<Item>, f32) {
+        let mut items = Vec::new();
+        let mut x = right;
+        if let Some((lamp, strength)) = lit {
+            let look = LabelLook {
+                size: LIGHT_SIZE,
+                ..LabelLook::PLAIN.in_color(crate::light::faded(lamp.color(), PAPER, strength))
+            };
+            let width = self.ui.width(LIGHT, look);
+            x -= width;
+            items.extend(self.ui.label(LIGHT, look, (x, baseline), width + 1.0));
+            x -= 7.0;
+        }
+
+        (items, x)
     }
 
     /// Saves when the writer has paused long enough by `now`; true when
@@ -2635,34 +2686,66 @@ mod tests {
     }
 
     #[test]
-    fn the_last_sync_is_a_quiet_word_at_the_end_of_the_status_bar() {
+    fn the_sync_light_ends_the_status_bar_and_tells_what_the_sync_did_on_hover() {
         let (root, mut workspace) =
             workspace(&["Book/.pinax/profiles/article.toml", "Book/1. One.md"]);
         workspace.open(&root.path().join("Book/1. One.md"));
-        let status = |workspace: &mut Workspace| -> Vec<String> {
-            workspace
-                .status_bar()
-                .iter()
-                .filter_map(|item| match item {
-                    Item::Text { run, .. } => Some(run.text.to_string()),
-                    _ => None,
-                })
-                .collect()
+        let status =
+            |workspace: &mut Workspace| -> Vec<(String, pinax::document::layout::units::Color)> {
+                workspace
+                    .status_bar()
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Text { run, .. } => Some((run.text.to_string(), run.color)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+        let has_light = |texts: &[(String, pinax::document::layout::units::Color)]| {
+            texts.iter().any(|(text, _)| text == LIGHT)
         };
-        assert!(
-            !status(&mut workspace)
-                .iter()
-                .any(|text| text.starts_with("sync"))
+        assert!(!has_light(&status(&mut workspace)), "dark before any sync");
+        let (left, _, width, _) = workspace.desk();
+        let on_light = (left + width - 10.0, workspace.size.1 - 0.5 * STATUS);
+        assert_eq!(
+            workspace.control_at(on_light),
+            None,
+            "and nothing to point at"
         );
-        workspace.sync_word = Some("sync: 1 conflict".to_owned());
+
+        // Conflicts: a red light, and the count beside it.
+        let now = Instant::now();
+        workspace.light.begin(now, false);
+        workspace.light.end(
+            now,
+            &crate::sync::Outcome {
+                synced: 1,
+                sent: 1,
+                written: vec![PathBuf::from("Book/1. One.md")],
+                received: vec!["iPad".to_owned()],
+                conflicts: vec![PathBuf::from("Book/1. One.md")],
+                ..crate::sync::Outcome::default()
+            },
+        );
         let texts = status(&mut workspace);
         // The right side is laid from the window's edge inward, so the
         // rightmost text comes first.
+        assert_eq!(texts[0], (LIGHT.to_owned(), crate::light::RED), "{texts:?}");
+        assert_eq!(texts[1].0, "1 conflict");
+
+        // On the light, what the sync did takes the place of the counts.
+        assert_eq!(workspace.control_at(on_light), Some(Control::Sync));
+        workspace.hover(on_light);
+        let texts = status(&mut workspace);
+        assert_eq!(texts[1].0, "1 conflict to settle", "{texts:?}");
+        assert!(!texts.iter().any(|(text, _)| text.ends_with("words")));
+        // Pressing it does nothing; the light only tells.
+        workspace.press(on_light, false);
         assert_eq!(
-            texts.first().map(String::as_str),
-            Some("sync: 1 conflict"),
-            "{texts:?}"
+            workspace.note_path(),
+            Some(root.path().join("Book/1. One.md"))
         );
+        assert!(workspace.context_menu.is_none());
     }
 
     #[test]

@@ -53,9 +53,8 @@ pub struct Frame {
 pub struct Synced {
     /// How many projects came to this device for the first time.
     pub joined: u32,
-    /// The quiet word the status bar ends with: `synced`, `sync: waiting`,
-    /// or the conflicts left to settle; none when nothing syncs.
-    pub word: Option<String>,
+    /// What the sync did, in words, as the light tells it.
+    pub summary: String,
 }
 
 /// The workspace over one vault, as the shell drives it.
@@ -140,12 +139,25 @@ impl Shell {
     /// # Errors
     ///
     /// The settings, the record, or the sync folder cannot be read.
-    pub fn sync(&self, folder: &str) -> Result<Synced, ShellError> {
+    pub fn sync(&self, folder: &str, is_asked: bool) -> Result<Synced, ShellError> {
         let settings = Settings::load().map_err(|error| ShellError::Sync {
             reason: error.to_string(),
         })?;
 
-        self.sync_with(folder, settings)
+        self.sync_with(folder, is_asked, settings)
+    }
+
+    /// How many seconds until the sync light changes, so the view is drawn
+    /// again then; none while it holds.
+    #[must_use]
+    pub fn next_redraw_in(&self) -> Option<f64> {
+        let now = Instant::now();
+
+        self.lock()
+            .workspace
+            .light
+            .next_change(now)
+            .map(|at| at.saturating_duration_since(now).as_secs_f64())
     }
 
     /// Saves the open note.
@@ -210,9 +222,17 @@ impl Shell {
 impl Shell {
     /// Syncs as [`Shell::sync`] does, with `settings` for all but the sync
     /// folder and the projects folder, which are `folder` and the vault.
-    fn sync_with(&self, folder: &str, settings: Settings) -> Result<Synced, ShellError> {
-        let vault = self.lock().workspace.vault.root.clone();
-        self.lock().workspace.save();
+    fn sync_with(
+        &self,
+        folder: &str,
+        is_asked: bool,
+        settings: Settings,
+    ) -> Result<Synced, ShellError> {
+        let mut inner = self.lock();
+        let vault = inner.workspace.vault.root.clone();
+        inner.workspace.save();
+        inner.workspace.light.begin(Instant::now(), is_asked);
+        drop(inner);
         let failed = |error: HistoryError| ShellError::Sync {
             reason: error.to_string(),
         };
@@ -231,15 +251,14 @@ impl Shell {
             .iter()
             .map(|path| vault.join(path))
             .collect();
-        let word = outcome.word();
         let mut inner = self.lock();
         inner.workspace.take_in(&changed);
-        inner.workspace.sync_word.clone_from(&word);
+        inner.workspace.light.end(Instant::now(), &outcome);
         drop(inner);
 
         Ok(Synced {
             joined: u32::try_from(joined.len()).unwrap_or(u32::MAX),
-            word,
+            summary: outcome.summary(),
         })
     }
 
@@ -273,6 +292,7 @@ pub fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pinax_app::light::Lamp;
 
     #[test]
     fn the_shell_opens_a_note_takes_typing_and_saves_it() {
@@ -328,15 +348,14 @@ mod tests {
         };
         let shell = Shell::new(&ipad_vault.to_string_lossy(), 600.0, 400.0, 2.0);
         let synced = shell
-            .sync_with(&cloud.to_string_lossy(), ipad_settings())
+            .sync_with(&cloud.to_string_lossy(), false, ipad_settings())
             .expect("synced");
         assert_eq!(synced.joined, 1);
-        assert_eq!(synced.word.as_deref(), Some("synced"));
-        assert_eq!(
-            shell.lock().workspace.sync_word.as_deref(),
-            Some("synced"),
-            "the status bar says so"
-        );
+        assert_eq!(synced.summary, "synced: 1 file from Mac");
+        let lit = shell.lock().workspace.light.shown(Instant::now());
+        assert_eq!(lit, Some((Lamp::Done, 1.0)), "the light is green");
+        let redraw = shell.next_redraw_in().expect("the green fades");
+        assert!(redraw > 4.0 && redraw <= 5.0, "{redraw}");
         // The shell was given the vault as the temporary folder names it,
         // which on a Mac, as on an iPad, is under /var; it knows it by its
         // real path.
@@ -353,7 +372,7 @@ mod tests {
         std::fs::write(book.join("Fibers.md"), "Fibers, edited.\n").expect("written");
         let _ = projects::sync_all(&mac_settings, &mac);
         let synced = shell
-            .sync_with(&cloud.to_string_lossy(), ipad_settings())
+            .sync_with(&cloud.to_string_lossy(), false, ipad_settings())
             .expect("synced");
         assert_eq!(synced.joined, 0);
         let text = shell

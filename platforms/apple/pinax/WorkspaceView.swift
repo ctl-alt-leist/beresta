@@ -21,6 +21,8 @@ final class ShellView: UIView {
     private let syncFolder: URL?
     private var shell: Shell?
     private var syncing: Syncing?
+    /// Draws again when the sync light next changes.
+    private var lightTimer: Timer?
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
 
@@ -89,6 +91,12 @@ final class ShellView: UIView {
                 let frame = try shell.frame()
                 layer.contents = image(of: frame)
                 layer.contentsScale = window?.screen.scale ?? 2
+                lightTimer?.invalidate()
+                if let wait = shell.nextRedrawIn() {
+                    lightTimer = Timer.scheduledTimer(withTimeInterval: wait + 0.01, repeats: false) {
+                        [weak self] _ in self?.redraw()
+                    }
+                }
             } catch {
                 print("pinax: \(error)")
                 layer.contents = nil

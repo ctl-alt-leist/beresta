@@ -43,24 +43,30 @@ final class Syncing {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
-    /// Syncs now, and each minute after.
+    /// Syncs now, as the writer opening or returning to Pinax asks, and
+    /// each minute after, quietly.
     private func start() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
-            self?.syncNow()
+            self?.syncNow(isAsked: false)
         }
-        syncNow()
+        syncNow(isAsked: true)
     }
 
-    /// Syncs, unless a sync is under way.
-    func syncNow() {
+    /// Syncs, unless a sync is under way; `isAsked` lights the light even
+    /// when nothing changes.
+    func syncNow(isAsked: Bool) {
         if !isSyncing {
             isSyncing = true
             let shell = shell
             let folder = folder
+            // The light turns amber if the sync is still running then.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                self?.synced()
+            }
             queue.async { [weak self] in
                 Cloud.bringDown(folder)
-                let result = Result { try shell.sync(folder: folder.path) }
+                let result = Result { try shell.sync(folder: folder.path, isAsked: isAsked) }
                 if case .failure(let error) = result {
                     print("pinax: \(error)")
                 }
