@@ -271,6 +271,50 @@ fn a_deletion_reaches_the_other_device_and_empties_its_directory() {
 }
 
 #[test]
+fn each_device_is_told_with_its_last_edit_this_one_first() {
+    let world = world();
+    world.desk.write("1. Fibers.md", NOTE);
+    world.desk.sync(&world.storage);
+    world.pad.sync(&world.storage);
+    world.pad.write("2. Links.md", "Links.\n");
+    world.pad.sync(&world.storage);
+    world.desk.write("1. Fibers.md", "Fibers, again.\n");
+    // The desk takes the pad's edit into its own: a merge, not an edit.
+    world.desk.sync(&world.storage);
+
+    let devices = world.desk.history().devices().expect("read");
+    let told: Vec<(&str, bool)> = devices
+        .iter()
+        .map(|activity| (activity.name.as_str(), activity.is_this))
+        .collect();
+    assert_eq!(told, [("desk", true), ("pad", false)]);
+    let last = |n: usize| devices[n].last.as_ref().expect("an edit").changes.clone();
+    assert_eq!(last(0), [("1. Fibers.md".to_owned(), Change::Changed)]);
+    assert_eq!(last(1), [("2. Links.md".to_owned(), Change::Added)]);
+    assert!(devices[0].revisions > devices[1].revisions);
+    // A device renamed since it last wrote its log is told by its new name.
+    let renamed = History::open_as(
+        &world.desk.root,
+        pinax::history::Device {
+            id: "desk-id".to_owned(),
+            name: "desk, renamed".to_owned(),
+        },
+        Settings::default(),
+    )
+    .expect("opens");
+    assert_eq!(renamed.devices().expect("read")[0].name, "desk, renamed");
+
+    // Seen from the pad, the pad comes first, and a device that has made
+    // nothing is still told.
+    let fresh = History::open_as(&world.pad.root, named("new pad"), Settings::default())
+        .expect("opens")
+        .devices()
+        .expect("read");
+    assert_eq!(fresh[0].name, "new pad");
+    assert_eq!(fresh[0].last, None);
+}
+
+#[test]
 fn a_copied_project_becomes_a_project_of_its_own() {
     let world = world();
     world.desk.write("1. Fibers.md", NOTE);

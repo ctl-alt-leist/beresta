@@ -5,6 +5,7 @@
 
 pub mod completing;
 pub mod context_menu;
+pub mod devices;
 pub mod export;
 pub mod files;
 pub mod find;

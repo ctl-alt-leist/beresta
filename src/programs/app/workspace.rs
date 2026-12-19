@@ -289,6 +289,8 @@ pub struct Workspace {
     pressed: Option<Region>,
     /// The quick open panel, while it is open.
     pub quick_open: Option<QuickOpen>,
+    /// The devices card, while it is open.
+    pub devices: Option<crate::devices::Devices>,
     /// What went wrong last, shown in the status bar until the next file
     /// opens.
     pub message: Option<String>,
@@ -359,6 +361,7 @@ impl Workspace {
             size,
             pressed: None,
             quick_open: None,
+            devices: None,
             message: None,
             zoom_step: DEFAULT_ZOOM,
             hovered: None,
@@ -958,6 +961,12 @@ impl Workspace {
         }
     }
 
+    /// Opens the devices card: every device that has written to the
+    /// vault's projects, with its last edit.
+    pub fn show_devices(&mut self) {
+        self.devices = Some(crate::devices::Devices::gather(&self.vault.root));
+    }
+
     /// Opens the quick open panel over the vault's notes.
     pub fn show_quick_open(&mut self) {
         self.quick_open = Some(QuickOpen::new(&self.vault));
@@ -1000,7 +1009,15 @@ impl Workspace {
         if !is_on_renaming && menu.is_none() {
             self.commit_rename();
         }
-        let is_taken = menu.is_some() || is_on_renaming;
+        // The devices card takes every press: one beside it closes it.
+        let is_on_devices = self
+            .devices
+            .as_ref()
+            .map(|card| card.contains(point, self.size));
+        if is_on_devices == Some(false) {
+            self.devices = None;
+        }
+        let is_taken = menu.is_some() || is_on_renaming || is_on_devices.is_some();
         let panel = self
             .quick_open
             .as_ref()
@@ -2010,6 +2027,9 @@ impl Workspace {
         items.extend(self.composing_items());
         if let Some(panel) = self.quick_open.as_ref() {
             items.extend(panel.items(&mut self.ui, self.size));
+        }
+        if let Some(card) = self.devices.as_ref() {
+            items.extend(card.items(&mut self.ui, self.size));
         }
         if let Some(menu) = self.context_menu.as_ref() {
             items.extend(menu.items(&mut self.ui));
@@ -3095,6 +3115,28 @@ mod tests {
                 .message
                 .as_deref()
                 .is_some_and(|text| text.starts_with("drawing.gif"))
+        );
+    }
+
+    #[test]
+    fn the_devices_card_takes_a_press_on_it_and_closes_at_one_beside_it() {
+        let (root, mut workspace) = workspace(&["Book/Fibers.md", "Book/Field.md"]);
+        workspace.open(&root.path().join("Book/Fibers.md"));
+        workspace.show_devices();
+        let card = workspace.devices.as_ref().expect("the card");
+        assert!(card.seen.is_empty(), "no project here keeps a history");
+        let (left, top, width, _) = card.frame(workspace.size);
+        assert!(workspace.press((left + 0.5 * width, top + 20.0), false));
+        assert!(workspace.devices.is_some());
+        // A press on a note's row beside the card closes it, and does not
+        // open the note.
+        let beside = row_named(&workspace, "Field");
+        assert!(workspace.press(beside, false));
+        assert!(workspace.devices.is_none());
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("Book/Fibers.md")),
+            "the press that closed it did nothing else"
         );
     }
 

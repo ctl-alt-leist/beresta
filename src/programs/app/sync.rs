@@ -100,6 +100,18 @@ pub fn run(vault: &Path) -> Outcome {
     outcome
 }
 
+/// When the open vault syncs: the three choices of File ▸ Sync.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// Its projects do not sync.
+    Off,
+    /// They sync while the app is open.
+    WhileOpen,
+    /// They sync as soon as anything changes, the app open or not; the
+    /// background sync is this device's, so every synced project shares it.
+    InBackground,
+}
+
 /// How a vault and this device sync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Syncs {
@@ -119,6 +131,41 @@ impl Syncs {
             is_in_background: agent_file().is_some_and(|file| file.is_file()),
         }
     }
+
+    /// Which of the three choices this is.
+    #[must_use]
+    pub fn when(self) -> When {
+        match (self.is_vault_synced, self.is_in_background) {
+            (false, _) => When::Off,
+            (true, false) => When::WhileOpen,
+            (true, true) => When::InBackground,
+        }
+    }
+}
+
+/// Has the vault at `vault` sync `when` says; returns how many projects it
+/// holds. While Open stops the background sync, In Background starts it, and
+/// Off stops it once no project on this device syncs.
+///
+/// # Errors
+///
+/// The settings, the record of synced projects, or the background sync
+/// cannot be read or changed.
+pub fn set_when(vault: &Path, when: When, syncs: Syncs) -> Result<usize, String> {
+    let count = set_vault_synced(vault, when != When::Off)?;
+    let is_idle = Settings::load()
+        .and_then(|settings| projects::Synced::load(&settings))
+        .is_ok_and(|synced| synced.projects.is_empty());
+    let is_in_background = match when {
+        When::Off => syncs.is_in_background && !is_idle,
+        When::WhileOpen => false,
+        When::InBackground => count > 0,
+    };
+    if is_in_background != syncs.is_in_background {
+        set_in_background(is_in_background)?;
+    }
+
+    Ok(count)
 }
 
 /// Has every project in the vault at `vault` sync, or stop syncing;
@@ -179,6 +226,18 @@ mod tests {
         SyncReport,
         merge::{Conflict, ConflictKind},
     };
+
+    #[test]
+    fn the_three_choices_are_read_from_the_vault_and_the_device() {
+        let syncs = |is_vault_synced, is_in_background| Syncs {
+            is_vault_synced,
+            is_in_background,
+        };
+        assert_eq!(syncs(false, false).when(), When::Off);
+        assert_eq!(syncs(false, true).when(), When::Off);
+        assert_eq!(syncs(true, false).when(), When::WhileOpen);
+        assert_eq!(syncs(true, true).when(), When::InBackground);
+    }
 
     #[test]
     fn what_a_sync_came_to_is_told_for_the_open_vault_quietly() {

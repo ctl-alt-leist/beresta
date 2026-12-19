@@ -67,6 +67,10 @@ fn snapshot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a command-line flag of its own"
+)]
 struct Request {
     /// A folder to open as the vault, or a note to open in its vault.
     target: Option<PathBuf>,
@@ -88,6 +92,8 @@ struct Request {
     has_outline: bool,
     /// Whether the project is read first, in place of the note.
     is_reading: bool,
+    /// Whether the devices card is shown first.
+    has_devices: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -107,6 +113,8 @@ impl Request {
                 request.has_outline = true;
             } else if argument == "--read" {
                 request.is_reading = true;
+            } else if argument == "--devices" {
+                request.has_devices = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -206,6 +214,9 @@ fn main() -> ExitCode {
             if request.is_reading {
                 workspace.toggle_reading();
             }
+            if request.has_devices {
+                workspace.show_devices();
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -276,6 +287,7 @@ mod tests {
             "[@",
             "--entry",
             "[@page",
+            "--devices",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -292,6 +304,7 @@ mod tests {
                 is_paged: false,
                 has_outline: false,
                 is_reading: false,
+                has_devices: true,
                 hover: Some(("[@page".to_owned(), true)),
             }
         );

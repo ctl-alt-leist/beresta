@@ -310,37 +310,25 @@ impl App {
         self.next_sync = Some(Instant::now() + sync::INTERVAL);
     }
 
-    /// Has the open vault's projects sync, or stop: they sync through the
-    /// device's sync folder, iCloud Drive's unless set, wherever they are
-    /// later moved.
-    fn toggle_vault_sync(&mut self) {
+    /// Has the open vault's projects sync `when` says: through the device's
+    /// sync folder, iCloud Drive's unless set, wherever they are later moved.
+    fn set_sync(&mut self, when: sync::When) {
         if let Mode::Workspace(workspace) = &mut self.mode {
             let vault = workspace.vault.root.clone();
-            let is_synced = !workspace.syncs.is_vault_synced;
-            workspace.message = Some(match sync::set_vault_synced(&vault, is_synced) {
-                Ok(0) => format!("{} holds no project to sync", name_of(&vault)),
-                Ok(_) if is_synced => {
+            let name = name_of(&vault);
+            workspace.message = Some(match sync::set_when(&vault, when, workspace.syncs) {
+                Ok(0) if when != sync::When::Off => format!("{name} holds no project to sync"),
+                Ok(_) => {
                     self.next_sync = None;
-                    format!("{} syncs", name_of(&vault))
+                    match when {
+                        sync::When::Off => format!("{name} no longer syncs"),
+                        sync::When::WhileOpen => format!("{name} syncs while pinax is open"),
+                        sync::When::InBackground => format!("{name} syncs in the background"),
+                    }
                 }
-                Ok(_) => format!("{} no longer syncs", name_of(&vault)),
-                Err(error) => format!("Cannot sync: {error}"),
+                Err(error) => format!("Cannot change how {name} syncs: {error}"),
             });
             workspace.syncs = sync::Syncs::of(&vault);
-        }
-    }
-
-    /// Has this device sync in the background, as soon as anything
-    /// changes, whether or not the app is open; or stop.
-    fn toggle_background_sync(&mut self) {
-        if let Mode::Workspace(workspace) = &mut self.mode {
-            let is_on = !workspace.syncs.is_in_background;
-            workspace.message = Some(match sync::set_in_background(is_on) {
-                Ok(()) if is_on => "Syncing in the background".to_owned(),
-                Ok(()) => "No longer syncing in the background".to_owned(),
-                Err(error) => format!("Cannot change the background sync: {error}"),
-            });
-            workspace.syncs = sync::Syncs::of(&workspace.vault.root);
         }
     }
 
@@ -697,7 +685,13 @@ impl App {
                     Key::Character(text) if command => text.to_lowercase(),
                     _ => String::new(),
                 };
-                if workspace.quick_open.is_some() {
+                if workspace.devices.is_some() {
+                    // The card takes every key; Escape closes it.
+                    if event.key == Key::Named(NamedKey::Escape) {
+                        workspace.devices = None;
+                    }
+                    true
+                } else if workspace.quick_open.is_some() {
                     quick_open_key(workspace, event);
                     true
                 } else if workspace.context_menu.is_some() && !command {
@@ -826,12 +820,14 @@ impl App {
                 self.next_sync = None;
                 true
             }
-            Deed::SyncVault => {
-                self.toggle_vault_sync();
+            Deed::Sync(when) => {
+                self.set_sync(when);
                 true
             }
-            Deed::SyncInBackground => {
-                self.toggle_background_sync();
+            Deed::ViewDevices => {
+                if let Mode::Workspace(workspace) = &mut self.mode {
+                    workspace.show_devices();
+                }
                 true
             }
             Deed::File(action) => match &mut self.mode {

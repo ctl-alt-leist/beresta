@@ -11,6 +11,7 @@ use pinax::editor::jumps::Landmark;
 
 use pinax_app::export::Scope;
 use pinax_app::files::FileAction;
+use pinax_app::sync::When;
 use pinax_app::workspace::{Desk, Panel, Shown, View};
 use winit::keyboard::{Key, ModifiersState};
 
@@ -89,10 +90,10 @@ pub enum Deed {
     Export(Scope),
     /// Syncs the vault's projects now.
     SyncNow,
-    /// Has the vault's projects sync, or stop.
-    SyncVault,
-    /// Has this device sync in the background, or stop.
-    SyncInBackground,
+    /// Has the vault's projects sync when the choice says.
+    Sync(When),
+    /// Shows the devices that have written to the vault.
+    ViewDevices,
     /// Saves and quits.
     Quit,
 }
@@ -138,10 +139,10 @@ pub enum Choice {
     Export(Scope),
     /// Syncs the vault's projects now.
     SyncNow,
-    /// Has the vault's projects sync, or stop.
-    SyncVault,
-    /// Has this device sync in the background, or stop.
-    SyncInBackground,
+    /// Has the vault's projects sync when the choice says.
+    Sync(When),
+    /// Shows the devices that have written to the vault.
+    ViewDevices,
     /// Saves the note.
     Save,
     /// Undoes.
@@ -226,8 +227,8 @@ impl Choice {
             Self::File(action) => Deed::File(action),
             Self::Export(scope) => Deed::Export(scope),
             Self::SyncNow => Deed::SyncNow,
-            Self::SyncVault => Deed::SyncVault,
-            Self::SyncInBackground => Deed::SyncInBackground,
+            Self::Sync(when) => Deed::Sync(when),
+            Self::ViewDevices => Deed::ViewDevices,
             Self::Save => press("s", COMMAND),
             Self::Undo => press("z", COMMAND),
             Self::Redo => press("z", COMMAND | shift),
@@ -301,8 +302,7 @@ impl Choice {
             Self::Citations(style) => Some(shown.citations == style),
             Self::Spelling => Some(shown.is_spelling),
             Self::Profile(n) => Some(shown.profile == Some(n)),
-            Self::SyncVault => Some(shown.syncs.is_vault_synced),
-            Self::SyncInBackground => Some(shown.syncs.is_in_background),
+            Self::Sync(when) => Some(shown.syncs.when() == when),
             _ => None,
         }
     }
@@ -371,10 +371,13 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Menu(
                     "Sync",
                     vec![
+                        Mark("Off", Choice::Sync(When::Off)),
+                        Mark("While Open", Choice::Sync(When::WhileOpen)),
+                        Mark("In Background", Choice::Sync(When::InBackground)),
+                        Separator,
                         Item("Sync Now", Choice::SyncNow),
                         Separator,
-                        Mark("Sync This Vault", Choice::SyncVault),
-                        Mark("Sync in the Background", Choice::SyncInBackground),
+                        Item("View Devices", Choice::ViewDevices),
                     ],
                 ),
                 Separator,
@@ -923,8 +926,13 @@ mod tests {
             .map(|(text, _, _)| *text)
             .collect();
         assert_eq!(marks, ["Outline", "Reader", "By Number"]);
-        assert_eq!(Choice::SyncVault.is_marked(shown), Some(true));
-        assert_eq!(Choice::SyncInBackground.is_marked(shown), Some(false));
+        assert_eq!(Choice::Sync(When::WhileOpen).is_marked(shown), Some(true));
+        assert_eq!(Choice::Sync(When::Off).is_marked(shown), Some(false));
+        assert_eq!(
+            Choice::Sync(When::InBackground).is_marked(shown),
+            Some(false)
+        );
+        assert_eq!(Choice::ViewDevices.is_marked(shown), None);
         assert_eq!(Choice::Profile(1).is_marked(shown), Some(true));
         assert_eq!(Choice::Profile(0).is_marked(shown), Some(false));
         let unmarked: Vec<_> = menus

@@ -208,6 +208,30 @@ pub struct Listed {
     pub device_name: String,
 }
 
+/// One device's part in a project's history, as this device knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activity {
+    /// The device's id.
+    pub device: String,
+    /// Its name, as its log gives it.
+    pub name: String,
+    /// Whether it is the device reading the history.
+    pub is_this: bool,
+    /// How many revisions it made, merges among them.
+    pub revisions: usize,
+    /// Its last edit: the latest revision it made that is not a merge.
+    pub last: Option<Edit>,
+}
+
+/// An edit: when it was recorded, and what it did, path by path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    /// When, in seconds since 1970, UTC.
+    pub time: u64,
+    /// The paths it touched, and how.
+    pub changes: Vec<(String, Change)>,
+}
+
 /// What one revision did to one path, against its first parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -496,6 +520,81 @@ impl History {
         });
 
         Ok(listed)
+    }
+
+    /// Every device known to the history, this one first and then the one
+    /// that edited last: what each has made, and its last edit.
+    ///
+    /// # Errors
+    ///
+    /// The logs, a revision, or a snapshot cannot be read.
+    pub fn devices(&self) -> Result<Vec<Activity>, HistoryError> {
+        let revisions = self.revisions()?;
+        let mut devices: Vec<String> = self.store.devices()?;
+        devices.extend(
+            revisions
+                .iter()
+                .map(|listed| listed.revision.device.clone()),
+        );
+        devices.push(self.device.id.clone());
+        devices.sort();
+        devices.dedup();
+        let mut activities = devices
+            .into_iter()
+            .map(|device| {
+                let made: Vec<&Listed> = revisions
+                    .iter()
+                    .filter(|listed| listed.revision.device == device)
+                    .collect();
+                let is_this = device == self.device.id;
+                let logged = self.store.log(&device)?.device_name().map(str::to_owned);
+                let name = if is_this {
+                    self.device.name.clone()
+                } else {
+                    logged
+                        .or_else(|| made.first().map(|listed| listed.device_name.clone()))
+                        .unwrap_or_else(|| device.clone())
+                };
+                // The latest edit by time; of two in one second, the one
+                // after the other, which has the more ancestors.
+                let edits: Vec<&&Listed> = made
+                    .iter()
+                    .filter(|listed| listed.revision.parents.len() < 2)
+                    .collect();
+                let latest = edits.iter().map(|listed| listed.revision.time).max();
+                let last = edits
+                    .into_iter()
+                    .filter(|listed| Some(listed.revision.time) == latest)
+                    .map(|listed| {
+                        ancestors(&self.store, listed.name).map(|before| (before.len(), *listed))
+                    })
+                    .collect::<Result<Vec<_>, HistoryError>>()?
+                    .into_iter()
+                    .max_by_key(|(before, _)| *before)
+                    .map(|(_, listed)| {
+                        self.changes(listed.name).map(|changes| Edit {
+                            time: listed.revision.time,
+                            changes,
+                        })
+                    })
+                    .transpose()?;
+                Ok(Activity {
+                    revisions: made.len(),
+                    device,
+                    name,
+                    is_this,
+                    last,
+                })
+            })
+            .collect::<Result<Vec<_>, HistoryError>>()?;
+        activities.sort_by_key(|activity| {
+            (
+                !activity.is_this,
+                std::cmp::Reverse(activity.last.as_ref().map(|edit| edit.time)),
+            )
+        });
+
+        Ok(activities)
     }
 
     /// The revision a writer means by `text`: a name they gave one, or the
