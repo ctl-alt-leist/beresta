@@ -1,4 +1,4 @@
-# The Xcode project for pinax on the iPad, made by XcodeGen: `make apple`
+# The Xcode project for Pinax on the iPad, made by XcodeGen: `make apple`
 # writes pinax.xcodeproj from this file, which is the one kept in git.
 name: pinax
 options:
@@ -32,10 +32,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.pinax.app
-        PRODUCT_NAME: pinax
+        PRODUCT_NAME: Pinax
         TARGETED_DEVICE_FAMILY: "2"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: pinax
+        INFOPLIST_KEY_CFBundleDisplayName: Pinax
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: >-
           UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown

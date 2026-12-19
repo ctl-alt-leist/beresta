@@ -3,13 +3,16 @@
 //! takes back each frame as pixels to show. The workspace, its drawing, and
 //! everything it reads are the Mac's own, from the `pinax_app` library.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use pinax::document::render::screen::Painter;
+use pinax::history::identity::Device;
+use pinax::history::{HistoryError, Settings, projects};
 use pinax_app::frame::{Offscreen, draw_workspace};
 use pinax_app::note::Action;
+use pinax_app::sync::Outcome;
 use pinax_app::view::DESK;
 use pinax_app::workspace::Workspace;
 use vello::Scene;
@@ -19,6 +22,12 @@ uniffi::setup_scaffolding!();
 /// Why the shell could not do what it was asked.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ShellError {
+    /// The vault could not sync.
+    #[error("cannot sync: {reason}")]
+    Sync {
+        /// Why.
+        reason: String,
+    },
     /// A frame could not be drawn.
     #[error("cannot draw: {reason}")]
     Frame {
@@ -37,6 +46,16 @@ pub struct Frame {
     pub height: u32,
     /// Its pixels.
     pub pixels: Vec<u8>,
+}
+
+/// What a sync came to.
+#[derive(Debug, uniffi::Record)]
+pub struct Synced {
+    /// How many projects came to this device for the first time.
+    pub joined: u32,
+    /// The quiet word the status bar ends with: `synced`, `sync: waiting`,
+    /// or the conflicts left to settle; none when nothing syncs.
+    pub word: Option<String>,
 }
 
 /// The workspace over one vault, as the shell drives it.
@@ -58,13 +77,18 @@ struct Inner {
 #[uniffi::export]
 impl Shell {
     /// The workspace over the vault at `vault`, in a view `width` by
-    /// `height` points, at `scale` pixels to the point.
+    /// `height` points, at `scale` pixels to the point. The vault is known
+    /// by its real path, as a sync names what it wrote: the iPad's own
+    /// folders are under `/var`, which is `/private/var`.
     #[uniffi::constructor]
     #[must_use]
     pub fn new(vault: &str, width: f32, height: f32, scale: f64) -> Arc<Self> {
+        let vault = Path::new(vault);
+        let real = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+
         Arc::new(Self {
             inner: Mutex::new(Inner {
-                workspace: Workspace::new(Path::new(vault), (width, height)),
+                workspace: Workspace::new(&real, (width, height)),
                 scene: Scene::new(),
                 painter: Painter::new(),
                 offscreen: None,
@@ -104,6 +128,24 @@ impl Shell {
         if let Some(pane) = self.lock().workspace.note.as_mut() {
             pane.key(Action::Type(text), Instant::now());
         }
+    }
+
+    /// Syncs the vault through the sync folder at `folder`: every project
+    /// there that this device has never had is brought into the vault, at
+    /// the place the device that synced it last keeps it, and every project
+    /// the vault syncs is synced. What it wrote is shown at once. The
+    /// workspace is not held while it syncs, so a frame may be drawn
+    /// meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// The settings, the record, or the sync folder cannot be read.
+    pub fn sync(&self, folder: &str) -> Result<Synced, ShellError> {
+        let settings = Settings::load().map_err(|error| ShellError::Sync {
+            reason: error.to_string(),
+        })?;
+
+        self.sync_with(folder, settings)
     }
 
     /// Saves the open note.
@@ -166,6 +208,41 @@ impl Shell {
 }
 
 impl Shell {
+    /// Syncs as [`Shell::sync`] does, with `settings` for all but the sync
+    /// folder and the projects folder, which are `folder` and the vault.
+    fn sync_with(&self, folder: &str, settings: Settings) -> Result<Synced, ShellError> {
+        let vault = self.lock().workspace.vault.root.clone();
+        self.lock().workspace.save();
+        let failed = |error: HistoryError| ShellError::Sync {
+            reason: error.to_string(),
+        };
+        let settings = Settings {
+            folder: Some(PathBuf::from(folder)),
+            projects: Some(vault.clone()),
+            ..settings
+        };
+        let device = Device::this();
+        let joined = projects::join(&settings, &device).map_err(failed)?;
+        let outcome = Outcome::of(&vault, &projects::sync_all(&settings, &device));
+        // What a sync wrote is told from the vault's root; a project that
+        // came is among it, by its files.
+        let changed: Vec<PathBuf> = outcome
+            .written
+            .iter()
+            .map(|path| vault.join(path))
+            .collect();
+        let word = outcome.word();
+        let mut inner = self.lock();
+        inner.workspace.take_in(&changed);
+        inner.workspace.sync_word.clone_from(&word);
+        drop(inner);
+
+        Ok(Synced {
+            joined: u32::try_from(joined.len()).unwrap_or(u32::MAX),
+            word,
+        })
+    }
+
     /// The shell's state; a panic while it was held, which the workspace
     /// never raises on purpose, leaves it as it was.
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -220,6 +297,72 @@ mod tests {
         );
         assert!(shell.title().contains("Note"));
         assert_eq!(version(), pinax::VERSION);
+    }
+
+    #[test]
+    fn a_sync_brings_the_macs_projects_and_its_edits_to_the_vault() {
+        let place = tempfile::tempdir().expect("a folder");
+        let cloud = place.path().join("Pinax");
+        let mac_home = place.path().join("Mac");
+        let ipad_vault = place.path().join("iPad");
+        let book = mac_home.join("Writing/Book");
+        std::fs::create_dir_all(book.join(".pinax")).expect("made");
+        std::fs::create_dir_all(&ipad_vault).expect("made");
+        std::fs::write(book.join("Fibers.md"), "Fibers.\n").expect("written");
+        let mac = Device {
+            id: "mac-id".to_owned(),
+            name: "Mac".to_owned(),
+        };
+        let mac_settings = Settings {
+            folder: Some(cloud.clone()),
+            projects: Some(mac_home.clone()),
+            record: Some(place.path().join("mac-projects.toml")),
+            ..Settings::default()
+        };
+        projects::start(&mac_settings, &mac, &book).expect("started");
+        let _ = projects::sync_all(&mac_settings, &mac);
+
+        let ipad_settings = || Settings {
+            record: Some(place.path().join("ipad-projects.toml")),
+            ..Settings::default()
+        };
+        let shell = Shell::new(&ipad_vault.to_string_lossy(), 600.0, 400.0, 2.0);
+        let synced = shell
+            .sync_with(&cloud.to_string_lossy(), ipad_settings())
+            .expect("synced");
+        assert_eq!(synced.joined, 1);
+        assert_eq!(synced.word.as_deref(), Some("synced"));
+        assert_eq!(
+            shell.lock().workspace.sync_word.as_deref(),
+            Some("synced"),
+            "the status bar says so"
+        );
+        // The shell was given the vault as the temporary folder names it,
+        // which on a Mac, as on an iPad, is under /var; it knows it by its
+        // real path.
+        let real = ipad_vault.canonicalize().expect("real");
+        let note = real.join("Writing/Book/Fibers.md");
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "Fibers.\n");
+        assert!(
+            shell.lock().workspace.vault.find(&note).is_some(),
+            "the sidebar shows the project"
+        );
+
+        // An edit on the Mac reaches the note open on the iPad.
+        shell.open(&note.to_string_lossy());
+        std::fs::write(book.join("Fibers.md"), "Fibers, edited.\n").expect("written");
+        let _ = projects::sync_all(&mac_settings, &mac);
+        let synced = shell
+            .sync_with(&cloud.to_string_lossy(), ipad_settings())
+            .expect("synced");
+        assert_eq!(synced.joined, 0);
+        let text = shell
+            .lock()
+            .workspace
+            .note
+            .as_ref()
+            .map(|pane| pane.editor.text().to_owned());
+        assert_eq!(text.as_deref(), Some("Fibers, edited."));
     }
 
     #[test]

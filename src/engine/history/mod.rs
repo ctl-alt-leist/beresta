@@ -76,7 +76,7 @@ pub const SETTINGS_FILE: &str = "sync.toml";
 #[serde(default)]
 pub struct Settings {
     /// The folder every project syncs through, each in a folder named by
-    /// its id; unset, iCloud Drive's `pinax` folder, when iCloud Drive is
+    /// its id; unset, iCloud Drive's `Pinax` folder, when iCloud Drive is
     /// here.
     pub folder: Option<PathBuf>,
     /// The folder a project arrives in from another device, at its place
@@ -163,7 +163,8 @@ impl Settings {
     }
 }
 
-/// The `pinax` folder of iCloud Drive, when this device has iCloud Drive.
+/// The `Pinax` folder of iCloud Drive, when this device has iCloud Drive,
+/// capitalized as iCloud Drive's own folders are.
 #[must_use]
 pub fn icloud_folder() -> Option<PathBuf> {
     let drive = std::env::var_os("HOME")
@@ -172,7 +173,7 @@ pub fn icloud_folder() -> Option<PathBuf> {
 
     drive
         .filter(|drive| cfg!(target_os = "macos") && drive.is_dir())
-        .map(|drive| drive.join("pinax"))
+        .map(|drive| drive.join("Pinax"))
 }
 
 /// `path` with a leading `~` read as the home folder.
@@ -1183,11 +1184,15 @@ mod tests {
     #[test]
     fn a_folder_in_the_settings_is_written_from_home_and_read_back_whole() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
-        let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/pinax");
+        let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/Pinax");
         assert_eq!(
             to_home(&drive),
-            Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/pinax")
+            Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/Pinax")
         );
+        // iCloud Drive's own folders are capitalized, and so is pinax's.
+        if let Some(folder) = icloud_folder() {
+            assert_eq!(folder.file_name(), Some(std::ffi::OsStr::new("Pinax")));
+        }
         assert_eq!(from_home(&to_home(&drive)), drive);
         assert_eq!(
             to_home(Path::new("/Volumes/Shared")),

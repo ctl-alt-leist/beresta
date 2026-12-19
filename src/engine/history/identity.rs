@@ -172,8 +172,12 @@ fn kept_machine_id() -> String {
 /// The name the machine is shown by: the Mac's computer name, or else its
 /// host name.
 fn machine_name() -> String {
+    // An iPad runs no commands, and iPadOS tells an app only that it is an
+    // iPad.
     let computer = if cfg!(target_os = "macos") {
         command("scutil", &["--get", "ComputerName"])
+    } else if cfg!(target_os = "ios") {
+        Some("iPad".to_owned())
     } else {
         None
     };

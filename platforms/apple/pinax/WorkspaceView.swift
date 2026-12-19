@@ -7,9 +7,10 @@ import UIKit
 
 struct WorkspaceView: UIViewRepresentable {
     let vault: URL
+    let syncFolder: URL?
 
     func makeUIView(context: Context) -> ShellView {
-        ShellView(vault: vault)
+        ShellView(vault: vault, syncFolder: syncFolder)
     }
 
     func updateUIView(_ view: ShellView, context: Context) {}
@@ -17,12 +18,15 @@ struct WorkspaceView: UIViewRepresentable {
 
 final class ShellView: UIView {
     private let vault: URL
+    private let syncFolder: URL?
     private var shell: Shell?
+    private var syncing: Syncing?
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
 
-    init(vault: URL) {
+    init(vault: URL, syncFolder: URL?) {
         self.vault = vault
+        self.syncFolder = syncFolder
         super.init(frame: .zero)
         backgroundColor = .systemBackground
         layer.contentsGravity = .topLeft
@@ -43,12 +47,18 @@ final class ShellView: UIView {
             if let shell {
                 shell.resize(width: Float(size.width), height: Float(size.height), scale: scale)
             } else {
-                shell = Shell(
+                let made = Shell(
                     vault: vault.path,
                     width: Float(size.width),
                     height: Float(size.height),
                     scale: scale
                 )
+                shell = made
+                if let syncFolder {
+                    syncing = Syncing(shell: made, folder: syncFolder) { [weak self] in
+                        self?.redraw()
+                    }
+                }
             }
             redraw()
         }

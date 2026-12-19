@@ -41,7 +41,7 @@ pub fn state_folder() -> Option<PathBuf> {
 /// The configuration folder: as `PINAX_CONFIG_DIR` says; or else
 /// `$XDG_CONFIG_HOME/pinax`; or else `~/.config/pinax`. On iPadOS, whose
 /// home is the app's own folder, it is the app's `Documents`, which the
-/// Files app shows as On My iPad › pinax, so the writer can put a profile,
+/// Files app shows as On My iPad › Pinax, so the writer can put a profile,
 /// a list of words, or a font there as on the Mac.
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
