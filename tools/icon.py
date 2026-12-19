@@ -1,19 +1,26 @@
-"""The app's icon: a partial-derivative sign written on graph paper, the pen
-still on the page, drawn as one square picture.
+"""The app's icon: a partial-derivative sign written on a sheet of graph paper
+lying crooked on a walnut desk, seen from a shallow angle, the pen still on the
+page where the stroke ends.
+
+The desk and the sheet are planes tilted away from the viewer and seen in
+perspective. Their lines, the grain, the sheet's edges, its grid and its
+margin, are projected point by point and stay vectors; the sign, a letter of a
+font, is drawn flat and warped onto the sheet as a picture. The pen stands up
+off the page, so it is drawn as it is seen.
 
 The square is the icon on both devices, each system rounding its corners: the
 iPad's asset catalog holds it, and so does the Mac's `AppIcon.icon`, the form
 macOS 26 takes an app's icon in, which the installer compiles with `actool`
 (macOS sets an icon of the older kind on a light plate of its own). The
 window's icon, and Linux's, is the square within the rounded outline, with its
-shadow, as `icon.png`. Run with `uv run python tools/icon.py`; it writes the
-picture's source, `src/programs/app/icon/icon.svg`, and from it the rest.
-Rendering goes through Quick Look, which draws SVG as Safari does, and
-ImageMagick.
+shadow, as `icon.png`. Run with `uv run python tools/icon.py`. Rendering goes
+through Quick Look, which draws SVG as Safari does, and ImageMagick.
 """
 
 import json
-from math import sin
+from base64 import b64encode
+from dataclasses import dataclass
+from math import cos, radians, sin
 from pathlib import Path
 from shutil import copy
 from subprocess import run
@@ -26,18 +33,82 @@ CATALOG = ROOT / "platforms/apple/pinax/Assets.xcassets"
 SIZE = 1024
 
 # The desk, the paper, the ink, and the pen.
-WALNUT = ("#6b4429", "#4a2c19", "#33200f")
-PAPER = ("#fbf7ec", "#efe7d2")
-GRID = "#8fa9d1"
-MARGIN = "#d77a76"
+WALNUT = ("#3a2414", "#5a3920", "#6e4a2e")
+PAPER = ("#fdfaf1", "#efe6d0")
+GRID = "#8caad6"
+MARGIN = "#d9534f"
 INK = "#1c2c5e"
 BARREL = ("#3a4c7e", "#1d2a4f", "#0e1630")
 GOLD = ("#f6dc8e", "#c9973a", "#7d5718")
 
-# Where the nib touches the page, and the angle the pen rises at toward the
-# upper right, in degrees above the horizontal.
-TIP = (559, 492)
+# The view: the planes lean back by TILT, seen from DISTANCE in front of the
+# icon, looking at VANISH.
+TILT = 62
+DISTANCE = 2980
+VANISH = (512, 205)
+
+# The pen rises toward the upper right at RISE degrees above the horizontal.
 RISE = 38
+
+
+# ============================================================================
+# The view
+# ============================================================================
+
+
+@dataclass(frozen=True)
+class Plane:
+    """A rectangle lying in the tilted plane: where it sits before the tilt,
+    and how far it is turned within the plane, in degrees, about its center."""
+
+    left: float
+    top: float
+    width: float
+    height: float
+    turn: float
+
+    def center(self) -> tuple[float, float]:
+        return (self.left + 0.5 * self.width, self.top + 0.5 * self.height)
+
+    def project(self, x: float, y: float) -> tuple[float, float, float]:
+        """Where the point (x, y) of the rectangle, measured from its top
+        left, is seen, and how much nearer than the icon's plane it has
+        come, as the factor it is magnified by."""
+        cx, cy = self.center()
+        dx = self.left + x - cx
+        dy = self.top + y - cy
+        turn = radians(self.turn)
+        tilt = radians(TILT)
+        across = dx * cos(turn) - dy * sin(turn)
+        down = dx * sin(turn) + dy * cos(turn)
+        near = down * sin(tilt)
+        point = (cx + across, cy + down * cos(tilt))
+        scale = DISTANCE / (DISTANCE - near)
+        seen = (
+            VANISH[0] + scale * (point[0] - VANISH[0]),
+            VANISH[1] + scale * (point[1] - VANISH[1]),
+        )
+
+        return (seen[0], seen[1], scale)
+
+    def outline(self, x: float, y: float, width: float, height: float) -> str:
+        """The points of a rectangle within this one, as seen."""
+        corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+        points = [self.project(*corner) for corner in corners]
+
+        return " ".join(f"{px:.1f},{py:.1f}" for px, py, _ in points)
+
+
+DESK = Plane(-745, -1740, 2515, 3480, -6)
+SHEET = Plane(147, 149, 671, 795, -30)
+
+# The grid's pitch on the sheet, the margin rule's distance from its left
+# edge, and the sign: where its box begins, its size, and where on the sheet
+# its stroke ends, under the nib.
+PITCH = 57
+MARGIN_AT = 122
+GLYPH = (150, 12, 720)
+STROKE_END = (458, 366)
 
 
 # ============================================================================
@@ -46,69 +117,74 @@ RISE = 38
 
 
 def grain() -> str:
-    """Faint lines along the desk's wood, wavering a little."""
+    """Lines along the desk's wood, wavering a little, receding with it."""
     lines = []
-    for n in range(46):
-        y = -40 + 24 * n + 9 * sin(1.7 * n)
-        amplitude = 6 + 5 * sin(0.9 * n)
-        points = " ".join(
-            f"{x},{y + amplitude * sin(x / (140 + 13 * (n % 5)) + n):.1f}"
-            for x in range(-40, SIZE + 80, 40)
-        )
-        opacity = 0.05 + 0.05 * (n % 3)
-        shade = "#000" if n % 2 else "#d9a878"
+    for n in range(150):
+        y = 20 + 23 * n + 6 * sin(1.7 * n)
+        amplitude = 9 + 7 * sin(0.9 * n)
+        points = [
+            DESK.project(x, y + amplitude * sin(x / (190 + 17 * (n % 5)) + n))
+            for x in range(0, int(DESK.width) + 40, 40)
+        ]
+        scale = sum(point[2] for point in points) / len(points)
+        drawn = " ".join(f"{px:.1f},{py:.1f}" for px, py, _ in points)
+        opacity = 0.03 + 0.03 * (n % 3)
+        shade = "#000" if n % 2 else "#e0b081"
         lines.append(
-            f'<polyline points="{points}" fill="none" stroke="{shade}" '
-            f'stroke-width="{2 + n % 4}" stroke-opacity="{opacity:.2f}"/>'
+            f'<polyline points="{drawn}" fill="none" stroke="{shade}" '
+            f'stroke-width="{(1.5 + 1.5 * (n % 3)) * scale**2:.2f}" stroke-opacity="{opacity:.2f}"/>'
         )
+
     return "\n    ".join(lines)
 
 
-def paper() -> str:
-    """The sheet of graph paper: its shadow, the sheet, its grid, and the
-    margin rule, turned a little on the desk."""
-    left, top, width, height = 150, 250, 700, 560
-    step = 28
-    verticals = "".join(
-        f'<line x1="{left + x}" y1="{top}" x2="{left + x}" y2="{top + height}"/>'
-        for x in range(step, width, step)
-    )
-    horizontals = "".join(
-        f'<line x1="{left}" y1="{top + y}" x2="{left + width}" y2="{top + y}"/>'
-        for y in range(step, height, step)
-    )
-    margin = left + 3 * step + 10
-    sheet = f'x="{left}" y="{top}" width="{width}" height="{height}" rx="4"'
+def paper(ink: str) -> str:
+    """The sheet: its shadow on the desk, the sheet, its grid and margin rule,
+    and the sign written on it, `ink` being the warped picture of it."""
+    width, height = SHEET.width, SHEET.height
+    shadow = Plane(SHEET.left - 17, SHEET.top + 32, width, height, SHEET.turn)
+    rules = []
+    for x in range(PITCH, int(width), PITCH):
+        (x1, y1, _), (x2, y2, _) = SHEET.project(x, 0), SHEET.project(x, height)
+        rules.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>')
+    for y in range(PITCH, int(height), PITCH):
+        (x1, y1, _), (x2, y2, _) = SHEET.project(0, y), SHEET.project(width, y)
+        rules.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>')
+    margin = SHEET.outline(MARGIN_AT, 0, 6, height)
 
-    return f"""<g transform="rotate(-9 512 530)">
-    <rect {sheet} fill="#000" opacity="0.45" filter="url(#paper-shadow)" transform="translate(10 18)"/>
-    <rect {sheet} fill="url(#paper)"/>
-    <g stroke="{GRID}" stroke-width="2" stroke-opacity="0.55">{verticals}{horizontals}</g>
-    <line x1="{margin}" y1="{top}" x2="{margin}" y2="{top + height}" stroke="{MARGIN}" stroke-width="3"/>
-    <line x1="{margin + 7}" y1="{top}" x2="{margin + 7}" y2="{top + height}" stroke="{MARGIN}" stroke-width="2" stroke-opacity="0.7"/>
-  </g>"""
+    return f"""<polygon points="{shadow.outline(0, 0, width, height)}" fill="#140a00" opacity="0.5"
+    filter="url(#paper-shadow)"/>
+  <polygon points="{SHEET.outline(0, 0, width, height)}" fill="url(#paper)"/>
+  <g stroke="{GRID}" stroke-width="2" stroke-opacity="0.6">{"".join(rules)}</g>
+  <polygon points="{margin}" fill="{MARGIN}" fill-opacity="0.65"/>
+  <image href="{ink}" x="0" y="0" width="{SIZE}" height="{SIZE}"/>"""
 
 
-def letter() -> str:
-    """The partial-derivative sign, in ink, its stroke ending where the nib
-    rests."""
-    return (
-        f'<text x="355" y="680" fill="{INK}" '
-        f'font-family="Baskerville, Times New Roman, serif" font-style="italic" '
-        f'font-size="480" transform="rotate(-9 512 530)">∂</text>'
-    )
+def flat_letter() -> str:
+    """The sign alone on a square as large as the sheet is tall, black on
+    white, to be warped onto the sheet."""
+    side = int(SHEET.height)
+    x, top, size = GLYPH
+
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="0 0 {side} {side}">
+  <rect width="{side}" height="{side}" fill="#fff"/>
+  <text x="{x}" y="{top + 0.8 * size:.0f}" fill="#000"
+    font-family="Baskerville, Times New Roman, serif" font-style="italic"
+    font-size="{size}">∂</text>
+</svg>
+"""
 
 
-def pen(shadow: bool) -> str:
+def pen(tip: tuple[float, float], shadow: bool) -> str:
     """The fountain pen, drawn along its own axis from the nib's point
     outward, then laid with its point at the tip and its barrel rising to
-    the upper right. As a shadow, it is the same outline in black, set down
-    and to the left of the pen and blurred."""
+    the upper right. As a shadow, it is the same outline in black, flattened
+    onto the paper below and to the left, and blurred."""
     nib = "M 0 0 C 30 -6, 80 -20, 128 -24 L 128 24 C 80 20, 30 6, 0 0 Z"
     section = "M 124 -26 L 214 -30 L 214 30 L 124 26 Z"
     ring = "M 210 -33 L 236 -33 L 236 33 L 210 33 Z"
     barrel = "M 232 -36 L 1000 -40 L 1000 40 L 232 36 Z"
-    place = f"translate({TIP[0]} {TIP[1]}) rotate({-RISE})"
+    place = f"translate({tip[0]:.1f} {tip[1]:.1f}) rotate({-RISE})"
     outline = "".join(f'<path d="{d}"/>' for d in (nib, section, ring, barrel))
     drawn = f"""<g transform="{place}">
     <path d="{barrel}" fill="url(#barrel)"/>
@@ -121,8 +197,8 @@ def pen(shadow: bool) -> str:
     <path d="M 96 -12 C 104 -4, 104 4, 96 12" fill="none" stroke="#7d5718" stroke-width="2" stroke-opacity="0.8"/>
     <path d="M 290 -36 L 290 36" stroke="#000" stroke-opacity="0.25" stroke-width="2"/>
   </g>"""
-    cast = f"""<g transform="translate(-26 30) {place}" fill="#000" opacity="0.4"
-     filter="url(#pen-shadow)">{outline}</g>"""
+    cast = f"""<g transform="translate({tip[0]:.1f} {tip[1]:.1f}) rotate({-RISE + 14}) scale(1 0.55)"
+     fill="#000" opacity="0.35" filter="url(#pen-shadow)">{outline}</g>"""
 
     return cast if shadow else drawn
 
@@ -130,10 +206,14 @@ def pen(shadow: bool) -> str:
 def defs() -> str:
     """The gradients and the blurs the picture is drawn with."""
     return f"""<defs>
-    <radialGradient id="desk" cx="0.42" cy="0.36" r="0.85">
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="{WALNUT[0]}"/>
-      <stop offset="0.6" stop-color="{WALNUT[1]}"/>
+      <stop offset="0.4" stop-color="{WALNUT[1]}"/>
       <stop offset="1" stop-color="{WALNUT[2]}"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="0.5" cy="0.6" r="0.6">
+      <stop offset="0" stop-color="#ffd6a0" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#ffd6a0" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="{PAPER[0]}"/>
@@ -162,7 +242,7 @@ def defs() -> str:
       <stop offset="1" stop-color="{GOLD[2]}"/>
     </linearGradient>
     <filter id="paper-shadow" x="-0.2" y="-0.2" width="1.4" height="1.4">
-      <feGaussianBlur stdDeviation="16"/>
+      <feGaussianBlur stdDeviation="18"/>
     </filter>
     <filter id="pen-shadow" x="-0.3" y="-0.3" width="1.6" height="1.6">
       <feGaussianBlur stdDeviation="12"/>
@@ -170,20 +250,62 @@ def defs() -> str:
   </defs>"""
 
 
-def picture() -> str:
-    """The whole square, as SVG."""
+def picture(ink: str) -> str:
+    """The whole square, as SVG, with `ink` the sign as a data URI."""
+    tip = SHEET.project(*STROKE_END)
+
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" viewBox="0 0 {SIZE} {SIZE}">
   {defs()}
   <rect width="{SIZE}" height="{SIZE}" fill="url(#desk)"/>
   <g>
     {grain()}
   </g>
-  {paper()}
-  {letter()}
-  {pen(shadow=True)}
-  {pen(shadow=False)}
+  <rect width="{SIZE}" height="{SIZE}" fill="url(#lamp)"/>
+  {paper(ink)}
+  {pen(tip, shadow=True)}
+  {pen(tip, shadow=False)}
 </svg>
 """
+
+
+def warped_letter(scratch: Path) -> str:
+    """The sign drawn flat, its ink cut out of the white and warped onto the
+    sheet as seen, as a PNG data URI the size of the icon."""
+    side = int(SHEET.height)
+    flat = scratch / "letter.svg"
+    flat.write_text(flat_letter())
+    drawn = scratch / "letter.png"
+    render(flat, drawn, side)
+    corners = [(0, 0), (side, 0), (side, side), (0, side)]
+    pairs = " ".join(
+        f"{x},{y} {seen[0]:.2f},{seen[1]:.2f}"
+        for (x, y), seen in ((corner, SHEET.project(*corner)) for corner in corners)
+    )
+    warped = scratch / "ink.png"
+    run(
+        [
+            "magick",
+            str(drawn),
+            "-colorspace",
+            "gray",
+            "-negate",
+            "-background",
+            INK,
+            "-alpha",
+            "shape",
+            "-virtual-pixel",
+            "transparent",
+            "-define",
+            f"distort:viewport={SIZE}x{SIZE}+0+0",
+            "-distort",
+            "Perspective",
+            pairs,
+            str(warped),
+        ],
+        check=True,
+    )
+
+    return "data:image/png;base64," + b64encode(warped.read_bytes()).decode()
 
 
 # ============================================================================
@@ -191,17 +313,17 @@ def picture() -> str:
 # ============================================================================
 
 
-def render(source: Path, out: Path) -> None:
-    """Draws `source` as a PNG of the full size, through Quick Look."""
+def render(source: Path, out: Path, size: int = SIZE) -> None:
+    """Draws `source`, a square, as a PNG `size` across, through Quick Look."""
     with TemporaryDirectory() as scratch:
         run(
-            ["qlmanage", "-t", "-s", str(SIZE), "-o", scratch, str(source)],
+            ["qlmanage", "-t", "-s", str(size), "-o", scratch, str(source)],
             check=True,
             capture_output=True,
         )
         drawn = Path(scratch) / f"{source.name}.png"
         run(
-            ["magick", str(drawn), "-resize", f"{SIZE}x{SIZE}!", "-alpha", "off", str(out)],
+            ["magick", str(drawn), "-resize", f"{size}x{size}!", "-alpha", "off", str(out)],
             check=True,
         )
 
@@ -307,9 +429,9 @@ def catalog(square: Path) -> None:
 
 
 def main() -> None:
-    source = ICON / "icon.svg"
-    source.write_text(picture())
     with TemporaryDirectory() as scratch:
+        source = Path(scratch) / "icon.svg"
+        source.write_text(picture(warped_letter(Path(scratch))))
         square = Path(scratch) / "square.png"
         render(source, square)
         catalog(square)
