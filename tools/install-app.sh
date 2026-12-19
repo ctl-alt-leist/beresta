@@ -39,7 +39,12 @@ install_macos() {
     mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
     cp "$BUILT" "$BUNDLE/Contents/MacOS/$EXECUTABLE"
     cp "$COMMAND" "$BUNDLE/Contents/MacOS/pinax"
-    cp "$ICON_DIR/icon.icns" "$BUNDLE/Contents/Resources/$NAME.icns"
+    # The icon, compiled to the asset catalog macOS 26 reads and an icon set
+    # for the systems before it.
+    # actool takes its paths from where it was started, not from here.
+    xcrun actool "$PWD/$ICON_DIR/AppIcon.icon" --compile "$PWD/$BUNDLE/Contents/Resources" \
+        --platform macosx --minimum-deployment-target 11.0 --app-icon AppIcon \
+        --output-partial-info-plist "$PWD/target/release/bundle/icon.plist" > /dev/null
     cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,7 +59,9 @@ install_macos() {
     <key>CFBundleExecutable</key>
     <string>$EXECUTABLE</string>
     <key>CFBundleIconFile</key>
-    <string>$NAME</string>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

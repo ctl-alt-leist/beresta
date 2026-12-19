@@ -1,12 +1,15 @@
 """The app's icon: a partial-derivative sign written on graph paper, the pen
 still on the page, drawn as one square picture.
 
-The square is the iPad's icon as it is, iPadOS rounding its corners; the Mac's
-is the same square set within the rounded outline macOS gives an app, with its
-shadow. Run with `uv run python tools/icon.py`; it writes the picture's source,
-`src/programs/app/icon/icon.svg`, and from it the Mac's `icon.png` and
-`icon.icns` and the iPad's asset catalog. Rendering goes through Quick Look,
-which draws SVG as Safari does, and ImageMagick.
+The square is the icon on both devices, each system rounding its corners: the
+iPad's asset catalog holds it, and so does the Mac's `AppIcon.icon`, the form
+macOS 26 takes an app's icon in, which the installer compiles with `actool`
+(macOS sets an icon of the older kind on a light plate of its own). The
+window's icon, and Linux's, is the square within the rounded outline, with its
+shadow, as `icon.png`. Run with `uv run python tools/icon.py`; it writes the
+picture's source, `src/programs/app/icon/icon.svg`, and from it the rest.
+Rendering goes through Quick Look, which draws SVG as Safari does, and
+ImageMagick.
 """
 
 import json
@@ -204,7 +207,7 @@ def render(source: Path, out: Path) -> None:
 
 
 def mac_icon(square: Path, out: Path) -> None:
-    """The square within the Mac's app outline: 824 of 1024 across, its
+    """The square within the older Mac app outline: 824 of 1024 across, its
     corners rounded at 185, over a soft shadow, as macOS's own icons are."""
     inner = 824
     radius = 185
@@ -266,20 +269,24 @@ def mac_icon(square: Path, out: Path) -> None:
         )
 
 
-def icns(png: Path, out: Path) -> None:
-    """The Mac's icon set, every size from the one picture."""
-    with TemporaryDirectory() as scratch:
-        iconset = Path(scratch) / "icon.iconset"
-        iconset.mkdir()
-        for points in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                pixels = points * scale
-                name = f"icon_{points}x{points}{'@2x' if scale == 2 else ''}.png"
-                run(
-                    ["magick", str(png), "-resize", f"{pixels}x{pixels}", str(iconset / name)],
-                    check=True,
-                )
-        run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
+def mac_document(square: Path) -> None:
+    """The Mac's icon as macOS 26 takes it: the square as one layer, without
+    the glass, which macOS masks and shades itself."""
+    document = ICON / "AppIcon.icon"
+    (document / "Assets").mkdir(parents=True, exist_ok=True)
+    copy(square, document / "Assets/square.png")
+    contents = {
+        "fill": "automatic",
+        "groups": [
+            {
+                "layers": [{"glass": False, "image-name": "square.png", "name": "square"}],
+                "shadow": {"kind": "neutral", "opacity": 0.5},
+                "translucency": {"enabled": False, "value": 0.5},
+            }
+        ],
+        "supported-platforms": {"squares": "shared"},
+    }
+    (document / "icon.json").write_text(json.dumps(contents, indent=2) + "\n")
 
 
 def catalog(square: Path) -> None:
@@ -306,8 +313,8 @@ def main() -> None:
         square = Path(scratch) / "square.png"
         render(source, square)
         catalog(square)
+        mac_document(square)
         mac_icon(square, ICON / "icon.png")
-    icns(ICON / "icon.png", ICON / "icon.icns")
 
 
 if __name__ == "__main__":
