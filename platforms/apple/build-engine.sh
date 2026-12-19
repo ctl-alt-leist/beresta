@@ -24,6 +24,10 @@ else
     flags=()
 fi
 
+# The C the engine compiles targets the app's oldest iPadOS, as Xcode's own
+# builds do.
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+
 # rustup's toolchain carries the iPad's targets, whatever cargo the PATH
 # finds first.
 cargo=("$HOME/.cargo/bin/rustup" run stable cargo)

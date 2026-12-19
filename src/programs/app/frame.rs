@@ -8,7 +8,6 @@ use pinax::document::render::screen::{PAPER, Painter, paint};
 use thiserror::Error;
 use vello::kurbo::Affine;
 use vello::peniko::ImageBrush;
-use vello::util::RenderContext;
 use vello::wgpu;
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene};
 
@@ -111,8 +110,8 @@ pub enum FrameError {
 /// What renders scenes into pixels, without a window: one device and one
 /// renderer for every frame, and a texture kept while the size holds.
 pub struct Offscreen {
-    context: RenderContext,
-    device: usize,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     renderer: Renderer,
     target: Option<(u32, u32, wgpu::Texture)>,
 }
@@ -124,11 +123,19 @@ impl Offscreen {
     ///
     /// There is no GPU device, or Vello cannot start.
     pub fn new() -> Result<Self, FrameError> {
-        let mut context = RenderContext::new();
-        let device = pollster::block_on(context.device(None))
-            .ok_or_else(|| FrameError::Device("no adapter".to_owned()))?;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .map_err(|error| FrameError::Device(error.to_string()))?;
+        // The device asks for the limits the adapter has, not wgpu's
+        // defaults, which the iPad's simulator falls short of.
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .map_err(|error| FrameError::Device(error.to_string()))?;
         let renderer = Renderer::new(
-            &context.devices[device].device,
+            &device,
             RendererOptions {
                 use_cpu: false,
                 antialiasing_support: AaSupport::area_only(),
@@ -139,8 +146,8 @@ impl Offscreen {
         .map_err(|error| FrameError::Device(error.to_string()))?;
 
         Ok(Self {
-            context,
             device,
+            queue,
             renderer,
             target: None,
         })
@@ -159,8 +166,8 @@ impl Offscreen {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, FrameError> {
-        let device = &self.context.devices[self.device].device;
-        let queue = &self.context.devices[self.device].queue;
+        let device = &self.device;
+        let queue = &self.queue;
         let is_kept = self
             .target
             .as_ref()

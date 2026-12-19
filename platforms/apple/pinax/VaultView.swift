@@ -57,10 +57,13 @@ struct VaultView: View {
 enum Vault {
     private static let key = "vault"
 
-    /// The folder chosen before, its access begun, if it can still be had.
+    /// The folder chosen before, its access begun, if it can still be had;
+    /// in development, the folder `PINAX_VAULT` names.
     static func remembered() -> URL? {
         var url: URL?
-        if let bookmark = UserDefaults.standard.data(forKey: key) {
+        if let path = ProcessInfo.processInfo.environment["PINAX_VAULT"] {
+            url = URL(fileURLWithPath: path, isDirectory: true)
+        } else if let bookmark = UserDefaults.standard.data(forKey: key) {
             var isStale = false
             url = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &isStale)
             if let found = url, found.startAccessingSecurityScopedResource() {

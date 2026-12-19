@@ -80,6 +80,7 @@ final class ShellView: UIView {
                 layer.contents = image(of: frame)
                 layer.contentsScale = window?.screen.scale ?? 2
             } catch {
+                print("pinax: \(error)")
                 layer.contents = nil
             }
         }
