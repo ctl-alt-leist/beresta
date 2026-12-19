@@ -94,6 +94,8 @@ struct Request {
     is_reading: bool,
     /// Whether the devices card is shown first.
     has_devices: bool,
+    /// Whether the menu of profiles is open first.
+    has_profiles: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -115,6 +117,8 @@ impl Request {
                 request.is_reading = true;
             } else if argument == "--devices" {
                 request.has_devices = true;
+            } else if argument == "--profiles" {
+                request.has_profiles = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -217,6 +221,9 @@ fn main() -> ExitCode {
             if request.has_devices {
                 workspace.show_devices();
             }
+            if request.has_profiles {
+                workspace.show_profiles();
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -288,6 +295,7 @@ mod tests {
             "--entry",
             "[@page",
             "--devices",
+            "--profiles",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -305,6 +313,7 @@ mod tests {
                 has_outline: false,
                 is_reading: false,
                 has_devices: true,
+                has_profiles: true,
                 hover: Some(("[@page".to_owned(), true)),
             }
         );

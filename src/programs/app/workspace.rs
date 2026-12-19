@@ -981,6 +981,13 @@ impl Workspace {
         self.devices = Some(crate::devices::Devices::gather(&self.vault.root));
     }
 
+    /// Opens the menu of the open note's profiles, as a click on the
+    /// profile's name in the status bar opens it.
+    pub fn show_profiles(&mut self) {
+        let left = self.sidebar.width() + 12.0 + VIEW_SLOT + CITE_SLOT;
+        self.offer_profiles((left, self.size.1 - 0.5 * STATUS));
+    }
+
     /// Opens the quick open panel over the vault's notes.
     pub fn show_quick_open(&mut self) {
         self.quick_open = Some(QuickOpen::new(&self.vault));
