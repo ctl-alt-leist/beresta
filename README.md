@@ -29,8 +29,9 @@ that prints.
 - **History and sync are built in.** Each project keeps its own history on every device and syncs over a folder, an S3
   bucket, or WebDAV, with no server to run. See [History and Sync](docs/8.%20History%20and%20Sync.md).
 
-A sample article, written and set in Pinax, is in
-[docs/+samples](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md).
+A sample article written and set in Pinax, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
+[source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
+[PDF](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.pdf) Pinax made of it.
 
 ## Where it is going
 
