@@ -10,7 +10,8 @@ seed = 1729
 lines = ["МЫШЛЮ", "ТѢМЬ ЖЕ", "ПИШУ"]
 height = 0.18           # a capital's height
 leading = 0.26          # baseline to baseline
-origin = [0.17, 0.27]    # the first baseline's start, from the sheet's left and top
+place = [0.38, 0.27]    # the block's start: its share of the room to its left, and its
+                        # first baseline from the top
 tracking = 0.3          # space after each letter, in letter heights
 space = 0.55            # a word space, in letter heights
 groove = 0.0105         # half the width of a scratch
@@ -26,12 +27,14 @@ cells = 520             # mesh cells across the sheet
 inset = 0.035           # room around the sheet for its ragged edge
 ragged = 0.007          # how far the edges wander
 nicks = 9               # small tears along the edges
+thickness = 0.045       # the bark's thickness, in drawing units
+edge = "#7a3d28"        # the color of its cut edge
 
 [bend]
-curl = 0.42             # the rise of the sheet's ends, curling along the grain
-sag = 0.1               # a slight bow across the grain
-twist = 0.12            # the corners lifting unevenly
-lift = 0.16             # the ends turning up a little more sharply
+curl = 0.315            # the rise of the sheet's ends, curling along the grain
+sag = 0.075             # a slight bow across the grain
+twist = 0.09            # the corners lifting unevenly
+lift = 0.12             # the ends turning up a little more sharply
 
 [bark]
 # The inner face of fresh birch bark, from its darkest to its lightest; taken from a

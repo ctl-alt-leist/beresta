@@ -7,6 +7,7 @@
 /// box. The command, crates, and paths stay lowercase.
 pub const TITLE: &str = "Beresta";
 
+pub mod backdrop;
 pub mod completing;
 pub mod context_menu;
 pub mod devices;

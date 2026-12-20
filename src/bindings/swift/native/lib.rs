@@ -638,7 +638,7 @@ impl Shell {
         let shell = Self {
             inner: Mutex::new(Inner {
                 workspace,
-                painter: Painter::new(),
+                painter: beresta_app::backdrop::painter(),
                 scale,
                 remembered,
             }),

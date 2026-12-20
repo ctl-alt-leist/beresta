@@ -309,7 +309,10 @@ mod tests {
                         reason = "a point within the window"
                     )]
                     let desk = (left as usize + 20, 290);
-                    assert_eq!(at(desk.0, desk.1), (PAPER.red, PAPER.green, PAPER.blue));
+                    assert_eq!(
+                        at(desk.0, desk.1),
+                        (view::DESK.red, view::DESK.green, view::DESK.blue)
+                    );
                 }
                 let smaller = offscreen
                     .render(&scene, view::DESK, 120, 80)
