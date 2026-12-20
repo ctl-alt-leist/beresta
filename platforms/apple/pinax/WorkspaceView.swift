@@ -1,25 +1,22 @@
 // The workspace, drawn by the engine: each frame comes back as pixels and is
 // shown as the view's image; a tap and a drag are handed back as the Mac's
-// press and scroll.
+// press and scroll, a pinch as its zoom, a key and a menu item as its own.
 
-import SwiftUI
 import UIKit
 
-struct WorkspaceView: UIViewRepresentable {
-    let vault: URL
-    let syncFolder: URL?
-
-    func makeUIView(context: Context) -> ShellView {
-        ShellView(vault: vault, syncFolder: syncFolder)
-    }
-
-    func updateUIView(_ view: ShellView, context: Context) {}
-}
-
 final class ShellView: UIView {
-    private let vault: URL
+    /// The workspace in the window, which the menus act on.
+    private(set) weak static var current: ShellView?
+
+    private let projects: URL
+    private var vault: URL
     private let syncFolder: URL?
+    /// Asks the writer for a folder to open as the vault, beginning at the
+    /// one given.
+    private let pickVault: (URL?) -> Void
     private var shell: Shell?
+    /// The zoom step a pinch began at.
+    private var pinchStart: UInt32 = 0
     private var syncing: Syncing?
     /// Draws again when the sync light next changes.
     private var lightTimer: Timer?
@@ -39,15 +36,21 @@ final class ShellView: UIView {
         self?.redraw()
     }
 
-    init(vault: URL, syncFolder: URL?) {
+    init(projects: URL, vault: URL, syncFolder: URL?, pickVault: @escaping (URL?) -> Void) {
+        self.projects = projects
         self.vault = vault
         self.syncFolder = syncFolder
+        self.pickVault = pickVault
         super.init(frame: .zero)
         backgroundColor = .systemBackground
         layer.contentsGravity = .topLeft
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panned)))
+        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
+        Self.current = self
     }
+
+    override var canBecomeFirstResponder: Bool { true }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
@@ -63,10 +66,12 @@ final class ShellView: UIView {
                 shell.resize(width: Float(size.width), height: Float(size.height), scale: scale)
             } else {
                 let made = Shell(
+                    projects: projects.path,
                     vault: vault.path,
                     width: Float(size.width),
                     height: Float(size.height),
-                    scale: scale
+                    scale: scale,
+                    pasteboard: SystemPasteboard()
                 )
                 shell = made
                 if let syncFolder {
@@ -82,7 +87,132 @@ final class ShellView: UIView {
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
         shell?.tap(x: Float(point.x), y: Float(point.y))
+        answer()
         redraw()
+    }
+
+    @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .began {
+            momentum.stop()
+            pinchStart = shell?.zoomStep() ?? 0
+        }
+        shell?.pinch(start: pinchStart, scale: Float(gesture.scale))
+        redraw()
+    }
+
+    /// A key on a keyboard: the workspace's, or the system's when the
+    /// workspace does nothing with it.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled: Set<UIPress> = []
+        for press in presses {
+            if let key = press.key, shell?.key(press: Keys.press(of: key)) == true {
+                answer()
+                redraw()
+            } else {
+                unhandled.insert(press)
+            }
+        }
+        if !unhandled.isEmpty {
+            super.pressesBegan(unhandled, with: event)
+        }
+    }
+
+    /// A menu item chosen.
+    @objc func choose(_ sender: UICommand) {
+        if let choice = (sender.propertyList as? NSNumber)?.uint32Value, let shell {
+            switch shell.choose(choice: choice) {
+            case .syncNow:
+                syncing?.syncNow(isAsked: true)
+            case .exportDocument:
+                export(isDocument: true)
+            case .exportNote:
+                export(isDocument: false)
+            case .nothing:
+                break
+            }
+            answer()
+            redraw()
+        }
+    }
+
+    /// Marks the menu items that choose what is shown.
+    override func validate(_ command: UICommand) {
+        super.validate(command)
+        if command.action == #selector(choose(_:)),
+           let choice = (command.propertyList as? NSNumber)?.uint32Value,
+           let isMarked = shell?.isMarked(choice: choice) {
+            command.state = isMarked ? .on : .off
+        }
+    }
+
+    /// The open note's project's profiles, for their menu.
+    func profiles() -> [ProfileLine] {
+        shell?.profiles() ?? []
+    }
+
+    /// Sets the notes through the profile in place `n` of their menu.
+    func chooseProfile(_ n: Int) {
+        shell?.chooseProfile(n: UInt32(n))
+        redraw()
+    }
+
+    /// Opens the folder at `url` as the vault.
+    func openVault(_ url: URL) {
+        vault = url
+        shell?.openVault(vault: url.path)
+        redraw()
+    }
+
+    /// Does what the workspace asked of the shell: a folder chosen, an
+    /// address opened, a file shown in Files.
+    private func answer() {
+        if let wants = shell?.wants() {
+            if wants.vault {
+                pickVault(shell.map { URL(fileURLWithPath: $0.vault(), isDirectory: true) })
+            }
+            if let address = wants.address, let url = URL(string: address) {
+                UIApplication.shared.open(url)
+            }
+            if let reveal = wants.reveal {
+                let folder = URL(fileURLWithPath: reveal).deletingLastPathComponent().path
+                let encoded = folder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder
+                if let url = URL(string: "shareddocuments://" + encoded) {
+                    UIApplication.shared.open(url)
+                }
+            }
+        }
+    }
+
+    /// Builds the open note's document, or the note, to a PDF away from the
+    /// main thread, and offers it to share or save.
+    private func export(isDocument: Bool) {
+        if let shell {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let result = Result { try shell.export(isDocument: isDocument) }
+                DispatchQueue.main.async {
+                    self?.offer(result)
+                }
+            }
+        }
+    }
+
+    /// Offers the PDF exported to share or save, or says why there is none.
+    private func offer(_ result: Result<String, Error>) {
+        let controller: UIViewController
+        switch result {
+        case .success(let path):
+            controller = UIActivityViewController(
+                activityItems: [URL(fileURLWithPath: path)],
+                applicationActivities: nil
+            )
+        case .failure(let error):
+            let alert = UIAlertController(title: "Export", message: "\(error)", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            controller = alert
+        }
+        controller.popoverPresentationController?.sourceView = self
+        controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: 0, width: 1, height: 1)
+        window?.rootViewController?.present(controller, animated: true)
     }
 
     @objc private func panned(_ gesture: UIPanGestureRecognizer) {
@@ -240,5 +370,16 @@ final class Momentum {
         } else {
             scroll(point, distance)
         }
+    }
+}
+
+/// The iPad's pasteboard, as the engine reaches it.
+final class SystemPasteboard: Pasteboard {
+    func text() -> String? {
+        UIPasteboard.general.string
+    }
+
+    func setText(text: String) {
+        UIPasteboard.general.string = text
     }
 }

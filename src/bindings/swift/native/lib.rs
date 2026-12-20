@@ -1,7 +1,8 @@
 //! The pinax workspace for the iPad's Swift shell, through UniFFI. The shell
-//! hands the workspace what the writer does, a tap, a scroll, typed text, and
-//! takes back each frame as pixels to show. The workspace, its drawing, and
-//! everything it reads are the Mac's own, from the `pinax_app` library.
+//! hands the workspace what the writer does, a tap, a scroll, a key, a menu
+//! item chosen, and takes back each frame as pixels to show. The workspace,
+//! its drawing, its keys, its menus, and everything it reads are the Mac's
+//! own, from the `pinax_app` library.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,11 +11,17 @@ use std::time::Instant;
 use pinax::document::render::screen::Painter;
 use pinax::history::identity::Device;
 use pinax::history::{HistoryError, Settings, projects};
+use pinax_app::export::{self, Scope};
+use pinax_app::files::FileAction;
 use pinax_app::frame::{Offscreen, draw_workspace};
+use pinax_app::input::{Chosen, Clipboard};
+use pinax_app::keys::{self, Modifiers, NamedKey};
+use pinax_app::menus::{Choice, Deed, Entry, Press, layout};
 use pinax_app::note::Action;
-use pinax_app::sync::Outcome;
+use pinax_app::state::{self, Remembered};
+use pinax_app::sync::{Outcome, When};
 use pinax_app::view::DESK;
-use pinax_app::workspace::Workspace;
+use pinax_app::workspace::{self, Workspace};
 use vello::Scene;
 
 uniffi::setup_scaffolding!();
@@ -34,6 +41,192 @@ pub enum ShellError {
         /// Why.
         reason: String,
     },
+    /// A PDF could not be exported.
+    #[error("{reason}")]
+    Export {
+        /// Why.
+        reason: String,
+    },
+}
+
+/// The iPad's pasteboard, which the shell reaches for copy, cut, and paste.
+#[uniffi::export(with_foreign)]
+pub trait Pasteboard: Send + Sync {
+    /// The text on the pasteboard, if it holds text.
+    fn text(&self) -> Option<String>;
+
+    /// Puts `text` on the pasteboard.
+    fn set_text(&self, text: String);
+}
+
+/// The pasteboard as the workspace reaches a clipboard.
+struct Board<'a>(&'a dyn Pasteboard);
+
+impl Clipboard for Board<'_> {
+    fn text(&mut self) -> Option<String> {
+        self.0.text()
+    }
+
+    fn set_text(&mut self, text: String) -> bool {
+        self.0.set_text(text);
+        true
+    }
+}
+
+/// A key pressed, or the key a menu item shows.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each modifier is held or not apart from the others"
+)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct KeyPress {
+    /// The key: its character without modifiers, as `a` or `=`, or its
+    /// name, as `Enter`, `Escape`, `Backspace`, `Delete`, `Tab`, `Space`,
+    /// `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End`,
+    /// `PageUp`, or `PageDown`.
+    pub key: String,
+    /// The text it types, if any.
+    pub text: Option<String>,
+    /// Whether ⇧ is held.
+    pub shift: bool,
+    /// Whether ⌃ is held.
+    pub control: bool,
+    /// Whether ⌥ is held.
+    pub alt: bool,
+    /// Whether ⌘ is held.
+    pub command: bool,
+}
+
+/// The named keys, by the names the shell gives them.
+const NAMED: [(&str, NamedKey); 14] = [
+    ("Enter", NamedKey::Enter),
+    ("Escape", NamedKey::Escape),
+    ("Backspace", NamedKey::Backspace),
+    ("Delete", NamedKey::Delete),
+    ("Tab", NamedKey::Tab),
+    ("Space", NamedKey::Space),
+    ("ArrowLeft", NamedKey::ArrowLeft),
+    ("ArrowRight", NamedKey::ArrowRight),
+    ("ArrowUp", NamedKey::ArrowUp),
+    ("ArrowDown", NamedKey::ArrowDown),
+    ("Home", NamedKey::Home),
+    ("End", NamedKey::End),
+    ("PageUp", NamedKey::PageUp),
+    ("PageDown", NamedKey::PageDown),
+];
+
+impl KeyPress {
+    /// The press as the workspace reads it.
+    fn press(&self) -> Press {
+        let named = NAMED
+            .iter()
+            .find(|(name, _)| *name == self.key)
+            .map(|(_, named)| keys::Key::Named(*named));
+        let mut characters = self.key.chars();
+        let is_one = characters.next().is_some() && characters.next().is_none();
+        let key = match named {
+            Some(key) => key,
+            None if is_one => keys::Key::Character(self.key.clone()),
+            None => keys::Key::Other,
+        };
+
+        Press {
+            key,
+            text: self.text.clone(),
+            modifiers: Modifiers {
+                shift: self.shift,
+                control: self.control,
+                alt: self.alt,
+                command: self.command,
+            },
+        }
+    }
+
+    /// The key a menu item shows, as the shell draws it.
+    fn shown(press: &Press) -> Option<Self> {
+        let key = match &press.key {
+            keys::Key::Character(text) => Some(text.clone()),
+            keys::Key::Named(named) => NAMED
+                .iter()
+                .find(|(_, known)| known == named)
+                .map(|(name, _)| (*name).to_owned()),
+            keys::Key::Other => None,
+        };
+
+        key.map(|key| Self {
+            key,
+            text: None,
+            shift: press.modifiers.shift,
+            control: press.modifiers.control,
+            alt: press.modifiers.alt,
+            command: press.modifiers.command,
+        })
+    }
+}
+
+/// What a line of a menu is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MenuKind {
+    /// An item that does something when chosen.
+    Item,
+    /// An item marked while what it chooses is shown.
+    Mark,
+    /// A line between groups of items.
+    Separator,
+    /// The place of the open note's project's profiles, which
+    /// [`Shell::profiles`] lists.
+    Profiles,
+}
+
+/// One line of the menus, which the shell gathers into menus by their
+/// paths, in order.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MenuLine {
+    /// The titles of the menus it is in, from the menu bar's down.
+    pub path: Vec<String>,
+    /// What it says; empty for a separator or the profiles.
+    pub title: String,
+    /// What it is.
+    pub kind: MenuKind,
+    /// The choice it makes, for [`Shell::choose`] and [`Shell::is_marked`].
+    pub choice: u32,
+    /// The key it shows, if any.
+    pub shortcut: Option<KeyPress>,
+}
+
+/// One of the open note's project's profiles, as its menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileLine {
+    /// What it is called.
+    pub title: String,
+    /// Where it is kept, the heading it is listed under.
+    pub heading: String,
+    /// Whether it is the profile in force.
+    pub is_marked: bool,
+}
+
+/// What a menu choice leaves to the shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Errand {
+    /// Nothing.
+    Nothing,
+    /// Sync now.
+    SyncNow,
+    /// Export the open note's whole document as a PDF.
+    ExportDocument,
+    /// Export the open note alone as a PDF.
+    ExportNote,
+}
+
+/// What the workspace has asked of the shell since it was last asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct Wants {
+    /// A folder to open as the vault, which the writer is to choose.
+    pub vault: bool,
+    /// An address to open, a web page or a mail.
+    pub address: Option<String>,
+    /// A file to show where Files keeps it.
+    pub reveal: Option<String>,
 }
 
 /// One frame: its size in pixels, and its pixels, rows of RGBA bytes from
@@ -61,6 +254,14 @@ pub struct Synced {
 #[derive(uniffi::Object)]
 pub struct Shell {
     inner: Mutex<Inner>,
+    /// The projects folder a sync fills, whatever folder is open as the
+    /// vault.
+    projects: PathBuf,
+    /// The menu items' choices, by the numbers their lines carry.
+    choices: Vec<Choice>,
+    pasteboard: Arc<dyn Pasteboard>,
+    /// Where what is remembered is kept; none where there is nowhere.
+    state_folder: Option<PathBuf>,
     /// What turns a frame's scene into pixels, apart from the workspace, so
     /// a tap or a scroll waits only for the scene to be drawn, never for
     /// the GPU.
@@ -78,31 +279,38 @@ struct Inner {
     painter: Painter,
     /// Pixels to the point.
     scale: f64,
+    /// What is remembered for the next launch.
+    remembered: Remembered,
 }
 
 #[uniffi::export]
 impl Shell {
     /// The workspace over the vault at `vault`, in a view `width` by
-    /// `height` points, at `scale` pixels to the point. The vault is known
-    /// by its real path, as a sync names what it wrote: the iPad's own
-    /// folders are under `/var`, which is `/private/var`.
+    /// `height` points, at `scale` pixels to the point, opened as the
+    /// writer left it; the first time, zoomed so the note fills the view.
+    /// A sync fills `projects`, which holds the vault or is it. Folders are
+    /// known by their real paths, as a sync names what it wrote: the iPad's
+    /// own folders are under `/var`, which is `/private/var`.
     #[uniffi::constructor]
     #[must_use]
-    pub fn new(vault: &str, width: f32, height: f32, scale: f64) -> Arc<Self> {
-        let vault = Path::new(vault);
-        let real = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+    pub fn new(
+        projects: &str,
+        vault: &str,
+        width: f32,
+        height: f32,
+        scale: f64,
+        pasteboard: Arc<dyn Pasteboard>,
+    ) -> Arc<Self> {
+        workspace::write_defaults();
 
-        Arc::new(Self {
-            inner: Mutex::new(Inner {
-                workspace: Workspace::new(&real, (width, height)),
-                painter: Painter::new(),
-                scale,
-            }),
-            render: Mutex::new(Render {
-                scene: Scene::new(),
-                offscreen: None,
-            }),
-        })
+        Arc::new(Self::with_state(
+            projects,
+            vault,
+            (width, height),
+            scale,
+            pasteboard,
+            state::folder(),
+        ))
     }
 
     /// The view is now `width` by `height` points, at `scale` pixels to the
@@ -113,9 +321,37 @@ impl Shell {
         inner.scale = scale;
     }
 
+    /// Opens the folder at `vault` as the vault, as the writer last left
+    /// it there, the note open now saved first.
+    pub fn open_vault(&self, vault: &str) {
+        let mut inner = self.lock();
+        inner.workspace.save();
+        let size = inner.workspace.size;
+        let zoom_step = Some(inner.workspace.zoom_step);
+        let remembered = Remembered {
+            zoom_step,
+            ..inner.remembered.clone()
+        };
+        inner.workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        drop(inner);
+        self.remember();
+    }
+
+    /// The folder open as the vault.
+    #[must_use]
+    pub fn vault(&self) -> String {
+        self.lock()
+            .workspace
+            .vault
+            .root
+            .to_string_lossy()
+            .into_owned()
+    }
+
     /// Opens the note at `path`.
     pub fn open(&self, path: &str) {
         self.lock().workspace.open(Path::new(path));
+        self.remember();
     }
 
     /// A tap at (`x`, `y`), in points: a press, and its release.
@@ -123,6 +359,152 @@ impl Shell {
         let mut inner = self.lock();
         inner.workspace.press((x, y), false);
         inner.workspace.release();
+        drop(inner);
+        self.remember();
+    }
+
+    /// A key pressed on a keyboard; false when it does nothing.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI hands records to Rust by value"
+    )]
+    pub fn key(&self, press: KeyPress) -> bool {
+        let handled = self
+            .lock()
+            .workspace
+            .key(&press.press(), &mut Board(self.pasteboard.as_ref()));
+        self.remember();
+
+        handled
+    }
+
+    /// Whether the menu item that makes choice `choice` is marked: none
+    /// for an item that does something instead.
+    #[must_use]
+    pub fn is_marked(&self, choice: u32) -> Option<bool> {
+        let shown = self.lock().workspace.shown();
+
+        self.choice(choice)
+            .and_then(|choice| choice.is_marked(shown))
+    }
+
+    /// Does what the menu item that makes choice `choice` asks, and says
+    /// what is left to the shell.
+    pub fn choose(&self, choice: u32) -> Errand {
+        let chosen = self.choice(choice).map(|choice| {
+            self.lock()
+                .workspace
+                .choose(choice, &mut Board(self.pasteboard.as_ref()))
+        });
+        self.remember();
+
+        match chosen {
+            Some(Chosen::Shell(Deed::SyncNow)) => Errand::SyncNow,
+            Some(Chosen::Shell(Deed::Export(Scope::Document))) => Errand::ExportDocument,
+            Some(Chosen::Shell(Deed::Export(Scope::Note))) => Errand::ExportNote,
+            _ => Errand::Nothing,
+        }
+    }
+
+    /// The open note's project's profiles, as their menu lists them.
+    #[must_use]
+    pub fn profiles(&self) -> Vec<ProfileLine> {
+        let inner = self.lock();
+        let shown = inner.workspace.shown();
+
+        inner.workspace.note.as_ref().map_or_else(Vec::new, |pane| {
+            pane.profiles
+                .iter()
+                .enumerate()
+                .map(|(n, listed)| ProfileLine {
+                    title: listed.title.clone(),
+                    heading: listed.collection.title().to_owned(),
+                    is_marked: shown.profile == Some(n),
+                })
+                .collect()
+        })
+    }
+
+    /// Sets the notes through the profile in place `n` of
+    /// [`Shell::profiles`].
+    pub fn choose_profile(&self, n: u32) {
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        let _ = self
+            .lock()
+            .workspace
+            .choose(Choice::Profile(n), &mut Board(self.pasteboard.as_ref()));
+    }
+
+    /// What the workspace has asked of the shell since it was last asked,
+    /// each asked once.
+    #[must_use]
+    pub fn wants(&self) -> Wants {
+        let mut inner = self.lock();
+        let workspace = &mut inner.workspace;
+
+        Wants {
+            vault: std::mem::take(&mut workspace.wants_vault),
+            address: workspace.wants_address.take(),
+            reveal: workspace
+                .wants_reveal
+                .take()
+                .map(|path| path.to_string_lossy().into_owned()),
+        }
+    }
+
+    /// The zoom step, a place in the steps there are.
+    #[must_use]
+    pub fn zoom_step(&self) -> u32 {
+        u32::try_from(self.lock().workspace.zoom_step).unwrap_or(0)
+    }
+
+    /// A pinch begun at zoom step `start`, now `scale` times as large as
+    /// it began: the zoom moves to the step nearest.
+    pub fn pinch(&self, start: u32, scale: f32) {
+        let start = usize::try_from(start).unwrap_or(0);
+        let zoom = pinax_app::workspace::ZOOM_STEPS
+            .get(start)
+            .copied()
+            .unwrap_or(1.0);
+        let step = Workspace::nearest_zoom_step(zoom * scale);
+        let mut inner = self.lock();
+        if step != inner.workspace.zoom_step {
+            inner.workspace.zoom_to(step);
+        }
+        drop(inner);
+        self.remember();
+    }
+
+    /// Builds the open note's whole document, or the note alone, to a PDF
+    /// beside it, through the profile in force, and gives the PDF's path.
+    /// The workspace is not held while it builds.
+    ///
+    /// # Errors
+    ///
+    /// No note is open, the note is in no project, or the build fails.
+    pub fn export(&self, is_document: bool) -> Result<String, ShellError> {
+        let scope = if is_document {
+            Scope::Document
+        } else {
+            Scope::Note
+        };
+        let mut inner = self.lock();
+        inner.workspace.save();
+        let note = inner.workspace.note_path();
+        let profile = inner
+            .workspace
+            .note
+            .as_ref()
+            .and_then(|pane| pane.profile_in_force().map(str::to_owned));
+        drop(inner);
+        let failed = |reason: String| ShellError::Export { reason };
+        let note =
+            note.ok_or_else(|| failed("Open a note to export it, or its document".to_owned()))?;
+        let target = export::target(&note, scope).map_err(failed)?;
+        let built = pinax::build::build(&target, profile.as_deref())
+            .map_err(|error| failed(format!("Export failed: {error}")))?;
+
+        Ok(built.output.to_string_lossy().into_owned())
     }
 
     /// A scroll by `amount` points, downward when positive, over the point
@@ -172,6 +554,7 @@ impl Shell {
     /// Saves the open note.
     pub fn save(&self) {
         self.lock().workspace.save();
+        self.remember();
     }
 
     /// What the view's title shows: the open note, or the vault.
@@ -235,6 +618,72 @@ impl Shell {
 }
 
 impl Shell {
+    /// The shell as [`Shell::new`] makes it, keeping what it remembers in
+    /// `state_folder`.
+    fn with_state(
+        projects: &str,
+        vault: &str,
+        size: (f32, f32),
+        scale: f64,
+        pasteboard: Arc<dyn Pasteboard>,
+        state_folder: Option<PathBuf>,
+    ) -> Self {
+        let remembered = state_folder
+            .as_deref()
+            .map_or_else(Remembered::default, Remembered::load);
+        let mut workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        if remembered.zoom_step.is_none() {
+            workspace.zoom_to(workspace.filling_zoom_step());
+        }
+        let shell = Self {
+            inner: Mutex::new(Inner {
+                workspace,
+                painter: Painter::new(),
+                scale,
+                remembered,
+            }),
+            projects: real(projects),
+            choices: offered(),
+            pasteboard,
+            state_folder,
+            render: Mutex::new(Render {
+                scene: Scene::new(),
+                offscreen: None,
+            }),
+        };
+        shell.remember();
+
+        shell
+    }
+
+    /// The choice numbered `choice`, if there is one.
+    fn choice(&self, choice: u32) -> Option<Choice> {
+        usize::try_from(choice)
+            .ok()
+            .and_then(|n| self.choices.get(n).copied())
+    }
+
+    /// Keeps the vault's note, the zoom, and whether misspelled words are
+    /// marked, for the next launch, when they have changed.
+    fn remember(&self) {
+        let mut inner = self.lock();
+        let workspace = &inner.workspace;
+        let root = workspace.vault.root.clone();
+        let mut remembered = inner.remembered.clone();
+        if let Some(note) = workspace.note_path() {
+            remembered.notes.insert(root.clone(), note);
+        }
+        remembered.vault = Some(root);
+        remembered.zoom_step = Some(workspace.zoom_step);
+        remembered.spelling = Some(workspace.spelling.is_on);
+        if remembered != inner.remembered {
+            if let Some(folder) = &self.state_folder {
+                remembered.save(folder);
+            }
+            inner.remembered = remembered;
+        }
+    }
+
     /// Syncs as [`Shell::sync`] does, with `settings` for all but the sync
     /// folder and the projects folder, which are `folder` and the vault.
     fn sync_with(
@@ -244,7 +693,7 @@ impl Shell {
         settings: Settings,
     ) -> Result<Synced, ShellError> {
         let mut inner = self.lock();
-        let vault = inner.workspace.vault.root.clone();
+        let vault = self.projects.clone();
         inner.workspace.save();
         inner.workspace.light.begin(Instant::now(), is_asked);
         drop(inner);
@@ -259,14 +708,15 @@ impl Shell {
         let device = Device::this();
         let joined = projects::join(&settings, &device).map_err(failed)?;
         let outcome = Outcome::of(&vault, &projects::sync_all(&settings, &device));
-        // What a sync wrote is told from the vault's root; a project that
-        // came is among it, by its files.
+        // What a sync wrote is told from the projects folder; a project
+        // that came is among it, by its files. The vault takes in only what
+        // is within it.
+        let mut inner = self.lock();
         let changed: Vec<PathBuf> = outcome
             .written
             .iter()
             .map(|path| vault.join(path))
             .collect();
-        let mut inner = self.lock();
         inner.workspace.take_in(&changed);
         inner.workspace.light.end(Instant::now(), &outcome);
         drop(inner);
@@ -297,6 +747,121 @@ fn pixels(size: (f32, f32), scale: f64) -> (u32, u32) {
     (across(size.0), across(size.1))
 }
 
+/// `path` by its real path, or as it is when it cannot be found.
+fn real(path: &str) -> PathBuf {
+    let path = Path::new(path);
+
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether the iPad offers `choice`: not what sizes a window or chooses
+/// when to sync, which the iPad decides itself, nor the Trash, which
+/// iPadOS does not offer here.
+fn is_offered(choice: Choice) -> bool {
+    !matches!(
+        choice,
+        Choice::Size(_)
+            | Choice::Quit
+            | Choice::Sync(When::Off | When::WhileOpen | When::InBackground)
+            | Choice::File(FileAction::Trash)
+    )
+}
+
+/// The choices the iPad's menus offer, numbered in the order the menus
+/// list them.
+fn offered() -> Vec<Choice> {
+    fn gather(entries: &[Entry], choices: &mut Vec<Choice>) {
+        for entry in entries {
+            match entry {
+                Entry::Item(_, choice) | Entry::Mark(_, choice) if is_offered(*choice) => {
+                    choices.push(*choice);
+                }
+                Entry::Menu(_, inner) => gather(inner, choices),
+                _ => {}
+            }
+        }
+    }
+    let mut choices = Vec::new();
+    for (_, entries) in layout() {
+        gather(&entries, &mut choices);
+    }
+
+    choices
+}
+
+/// The lines of `entries`, in the menus `path` names, the choices numbered
+/// by their places in `choices`, added to `lines`. A menu with nothing
+/// the iPad offers is left out, and so is a separator with nothing on one
+/// side of it.
+fn lines_of(path: &[String], entries: &[Entry], choices: &[Choice], lines: &mut Vec<MenuLine>) {
+    let start = lines.len();
+    let line = |title: &str, kind, choice: u32, shortcut| MenuLine {
+        path: path.to_vec(),
+        title: title.to_owned(),
+        kind,
+        choice,
+        shortcut,
+    };
+    for entry in entries {
+        match entry {
+            Entry::Item(title, choice) | Entry::Mark(title, choice) => {
+                let number = choices.iter().position(|known| known == choice);
+                if let Some(number) = number.and_then(|n| u32::try_from(n).ok()) {
+                    let kind = if matches!(entry, Entry::Mark(..)) {
+                        MenuKind::Mark
+                    } else {
+                        MenuKind::Item
+                    };
+                    let title = if *choice == Choice::File(FileAction::Reveal) {
+                        "Show Note in Files"
+                    } else {
+                        title
+                    };
+                    let shortcut = choice.deed().shown_key().and_then(KeyPress::shown);
+                    lines.push(line(title, kind, number, shortcut));
+                }
+            }
+            Entry::Menu(title, inner) => {
+                let mut within = path.to_vec();
+                within.push((*title).to_owned());
+                lines_of(&within, inner, choices, lines);
+            }
+            Entry::Separator => {
+                let follows_item = lines.len() > start
+                    && lines
+                        .last()
+                        .is_some_and(|last| last.kind != MenuKind::Separator);
+                if follows_item {
+                    lines.push(line("", MenuKind::Separator, 0, None));
+                }
+            }
+            Entry::Profiles => lines.push(line("", MenuKind::Profiles, 0, None)),
+        }
+    }
+    if lines
+        .last()
+        .is_some_and(|last| last.kind == MenuKind::Separator && last.path == path)
+    {
+        lines.pop();
+    }
+}
+
+/// The menus, line by line, as the iPad offers them: the Mac's, less what
+/// sizes a window or chooses when to sync, which the iPad decides itself,
+/// and the Trash, which iPadOS does not offer here. Their choices are
+/// numbered for [`Shell::choose`].
+#[uniffi::export]
+#[must_use]
+pub fn menus() -> Vec<MenuLine> {
+    let choices = offered();
+    let mut lines = Vec::new();
+    for (title, entries) in layout() {
+        lines_of(&[title.to_owned()], &entries, &choices, &mut lines);
+    }
+
+    lines
+}
+
 /// The version of pinax the shell is built from.
 #[uniffi::export]
 #[must_use]
@@ -309,12 +874,35 @@ mod tests {
     use super::*;
     use pinax_app::light::Lamp;
 
+    /// A pasteboard of its own, for a test.
+    #[derive(Default)]
+    struct Held(Mutex<Option<String>>);
+
+    impl Pasteboard for Held {
+        fn text(&self) -> Option<String> {
+            self.0.lock().ok().and_then(|held| held.clone())
+        }
+
+        fn set_text(&self, text: String) {
+            if let Ok(mut held) = self.0.lock() {
+                *held = Some(text);
+            }
+        }
+    }
+
+    /// A shell over `vault`, which a sync also fills, remembering nothing.
+    fn shell(vault: &Path, size: (f32, f32)) -> Shell {
+        let vault = vault.to_string_lossy();
+
+        Shell::with_state(&vault, &vault, size, 2.0, Arc::new(Held::default()), None)
+    }
+
     #[test]
     fn the_shell_opens_a_note_takes_typing_and_saves_it() {
         let vault = tempfile::tempdir().expect("a folder");
         let note = vault.path().join("Note.md");
         std::fs::write(&note, "Text.\n").expect("written");
-        let shell = Shell::new(&vault.path().to_string_lossy(), 600.0, 400.0, 2.0);
+        let shell = shell(vault.path(), (600.0, 400.0));
         assert_eq!(shell.note(), None);
 
         shell.open(&note.to_string_lossy());
@@ -361,7 +949,7 @@ mod tests {
             record: Some(place.path().join("ipad-projects.toml")),
             ..Settings::default()
         };
-        let shell = Shell::new(&ipad_vault.to_string_lossy(), 600.0, 400.0, 2.0);
+        let shell = shell(&ipad_vault, (600.0, 400.0));
         let synced = shell
             .sync_with(&cloud.to_string_lossy(), false, ipad_settings())
             .expect("synced");
@@ -400,11 +988,188 @@ mod tests {
     }
 
     #[test]
+    fn the_ipad_offers_the_macs_menus_less_what_it_decides_itself() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let note = vault.path().join("Note.md");
+        std::fs::write(&note, "Text.\n").expect("written");
+        let shell = shell(vault.path(), (600.0, 400.0));
+        shell.open(&note.to_string_lossy());
+        let lines = menus();
+        let titles: Vec<&str> = lines.iter().map(|line| line.title.as_str()).collect();
+        for kept in [
+            "Open Vault…",
+            "Reader",
+            "Zoom In",
+            "Sync Now",
+            "Show Note in Files",
+        ] {
+            assert!(titles.contains(&kept), "{kept}");
+        }
+        for left in [
+            "Fit the Document",
+            "While Open",
+            "Move Note to Trash",
+            "Show Note in Finder",
+        ] {
+            assert!(!titles.contains(&left), "{left}");
+        }
+        assert!(lines.iter().all(|line| line.path[0] != "Window"));
+        let reader = lines
+            .iter()
+            .find(|line| line.title == "Reader")
+            .expect("Reader");
+        assert_eq!(reader.path, ["View", "Document"]);
+        assert_eq!(reader.kind, MenuKind::Mark);
+        let shortcut = reader.shortcut.as_ref().expect("a key");
+        assert_eq!((shortcut.key.as_str(), shortcut.command), ("r", true));
+        // No menu opens or closes on a separator, nor has two in a row.
+        for pair in lines.windows(2) {
+            let both = pair.iter().all(|line| line.kind == MenuKind::Separator);
+            assert!(!(both && pair[0].path == pair[1].path), "{pair:?}");
+        }
+        let sync = lines.iter().filter(|line| line.path == ["File", "Sync"]);
+        assert_eq!(
+            sync.clone().next().map(|line| line.kind),
+            Some(MenuKind::Item)
+        );
+
+        assert_eq!(shell.is_marked(reader.choice), Some(false));
+        assert_eq!(shell.choose(reader.choice), Errand::Nothing);
+        assert_eq!(shell.is_marked(reader.choice), Some(true));
+        let sync_now = lines
+            .iter()
+            .find(|line| line.title == "Sync Now")
+            .expect("Sync Now");
+        assert_eq!(shell.choose(sync_now.choice), Errand::SyncNow);
+        let vault_line = lines
+            .iter()
+            .find(|line| line.title == "Open Vault…")
+            .expect("it");
+        assert_eq!(shell.wants(), Wants::default());
+        shell.choose(vault_line.choice);
+        assert!(shell.wants().vault, "the shell is asked for a folder");
+        assert_eq!(shell.wants(), Wants::default(), "and asked once");
+    }
+
+    #[test]
+    fn a_menu_neither_opens_nor_closes_on_a_separator_when_items_are_left_out() {
+        let entries = [
+            Entry::Separator,
+            Entry::Item("Save", Choice::Save),
+            Entry::Separator,
+            Entry::Item(
+                "Fill the Screen",
+                Choice::Size(pinax_app::menus::Fit::Screen),
+            ),
+        ];
+        let mut lines = Vec::new();
+        lines_of(&["File".to_owned()], &entries, &offered(), &mut lines);
+        let kinds: Vec<MenuKind> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, [MenuKind::Item]);
+    }
+
+    #[test]
+    fn keys_from_the_ipads_keyboard_edit_and_copy_to_its_pasteboard() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let note = vault.path().join("Note.md");
+        std::fs::write(&note, "Text.\n").expect("written");
+        let shell = shell(vault.path(), (600.0, 400.0));
+        shell.open(&note.to_string_lossy());
+        let press = |key: &str, text: Option<&str>, command: bool| KeyPress {
+            key: key.to_owned(),
+            text: text.map(str::to_owned),
+            shift: false,
+            control: false,
+            alt: false,
+            command,
+        };
+        assert!(shell.key(press("a", None, true)));
+        assert!(shell.key(press("c", None, true)));
+        assert_eq!(shell.pasteboard.text().as_deref(), Some("Text."));
+        assert!(shell.key(press("End", None, false)));
+        assert!(shell.key(press("!", Some("!"), false)));
+        assert!(shell.key(press("Backspace", None, false)));
+        assert!(shell.key(press("?", Some("?"), false)));
+        shell.save();
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "Text.?\n");
+    }
+
+    #[test]
+    fn the_zoom_follows_a_pinch_and_is_remembered_with_the_note() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let state = tempfile::tempdir().expect("a folder");
+        std::fs::write(vault.path().join("Note.md"), "Text.\n").expect("written");
+        let note = vault.path().canonicalize().expect("real").join("Note.md");
+        let open = || {
+            let path = vault.path().to_string_lossy();
+            let held = Arc::new(Held::default());
+            let size = (1200.0, 800.0);
+            Shell::with_state(&path, &path, size, 2.0, held, Some(state.path().to_owned()))
+        };
+        let shell = open();
+        shell.open(&note.to_string_lossy());
+        shell.pinch(4, 1.2);
+        assert_eq!(shell.zoom_step(), 6);
+        shell.pinch(4, 0.1);
+        assert_eq!(shell.zoom_step(), 0);
+        shell.pinch(6, 1.0);
+        drop(shell);
+
+        let again = open();
+        assert_eq!(again.zoom_step(), 6);
+        assert_eq!(again.note().as_deref(), Some(&*note.to_string_lossy()));
+    }
+
+    #[test]
+    fn a_first_launch_zooms_the_note_to_fill_the_view() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let state = tempfile::tempdir().expect("a folder");
+        let note = vault.path().join("Note.md");
+        std::fs::write(&note, "Text.\n").expect("written");
+        let mut remembered = Remembered::default();
+        let real_vault = vault.path().canonicalize().expect("real");
+        remembered
+            .notes
+            .insert(real_vault.clone(), real_vault.join("Note.md"));
+        remembered.save(state.path());
+        let path = vault.path().to_string_lossy();
+        let shell = Shell::with_state(
+            &path,
+            &path,
+            (2400.0, 800.0),
+            2.0,
+            Arc::new(Held::default()),
+            Some(state.path().to_owned()),
+        );
+        let step = usize::try_from(shell.zoom_step()).expect("a step");
+        assert_eq!(step, shell.lock().workspace.filling_zoom_step());
+        assert!(step > pinax_app::workspace::DEFAULT_ZOOM, "{step}");
+    }
+
+    #[test]
+    fn another_vault_opens_while_a_sync_still_fills_the_projects() {
+        let projects = tempfile::tempdir().expect("a folder");
+        let book = projects.path().join("Book");
+        std::fs::create_dir_all(&book).expect("made");
+        std::fs::write(book.join("One.md"), "One.\n").expect("written");
+        let shell = shell(projects.path(), (600.0, 400.0));
+        shell.open_vault(&book.to_string_lossy());
+        assert_eq!(
+            shell.vault(),
+            book.canonicalize().expect("real").to_string_lossy()
+        );
+        assert_eq!(
+            shell.projects,
+            projects.path().canonicalize().expect("real")
+        );
+    }
+
+    #[test]
     fn a_drag_scrolls_the_note_under_it() {
         let vault = tempfile::tempdir().expect("a folder");
         let note = vault.path().join("Long.md");
         std::fs::write(&note, "A paragraph of the note.\n\n".repeat(200)).expect("written");
-        let shell = Shell::new(&vault.path().to_string_lossy(), 600.0, 400.0, 2.0);
+        let shell = shell(vault.path(), (600.0, 400.0));
         shell.open(&note.to_string_lossy());
         let (x, before) = shell.lock().workspace.column_origin();
         shell.scroll(x + 10.0, 200.0, 120.0);
@@ -418,7 +1183,7 @@ mod tests {
         assert_eq!(pixels((0.0, 10.4), 1.0), (1, 10));
 
         let vault = tempfile::tempdir().expect("a folder");
-        let shell = Shell::new(&vault.path().to_string_lossy(), 300.0, 200.0, 2.0);
+        let shell = shell(vault.path(), (300.0, 200.0));
         shell.resize(150.0, 100.0, 2.0);
         match shell.frame() {
             Ok(frame) => {
