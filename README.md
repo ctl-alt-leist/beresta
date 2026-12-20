@@ -41,7 +41,7 @@ Old East Slavic, in early Cyrillic letters:
 
 A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
 [source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
-[PDF](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.pdf) Beresta made of it.
+[PDF](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space.pdf) Beresta made of it.
 
 ## Where it is going
 
