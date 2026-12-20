@@ -1,7 +1,7 @@
 //! The pinax app's workspace, apart from any window: the vault and its
 //! file tree, the note being edited, the reader, the pages, and the
 //! panels, each saying what it draws as items. A shell gives it a window,
-//! keys, and a clipboard: the macOS app in `main.rs`, and later the iPad's.
+//! keys, and a clipboard: the macOS app in `main.rs`, and the iPad's in Swift.
 
 pub mod completing;
 pub mod context_menu;
@@ -10,8 +10,10 @@ pub mod export;
 pub mod files;
 pub mod find;
 pub mod frame;
+pub mod input;
 pub mod keys;
 pub mod light;
+pub mod menus;
 pub mod note;
 pub mod outline;
 pub mod pdf;

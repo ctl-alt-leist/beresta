@@ -356,6 +356,21 @@ pub struct Workspace {
     is_pressing_note: bool,
 }
 
+/// Writes pinax's defaults, its profiles, its lexicon, and its fonts, into
+/// the writer's configuration folder, where they can read them; one that
+/// cannot be written is still read from pinax itself.
+pub fn write_defaults() {
+    if let Some(profiles) = pinax::config::profiles() {
+        drop(pinax::defaults::write_profiles(&profiles));
+    }
+    if let Some(lexicon) = pinax::config::lexicon() {
+        drop(pinax::defaults::write_lexicon(&lexicon));
+    }
+    if let Some(fonts) = pinax::config::fonts() {
+        drop(pinax::defaults::write_fonts(&fonts));
+    }
+}
+
 impl Workspace {
     /// The vault at `root` open in a window `size` big, with no note open.
     #[must_use]
@@ -396,6 +411,58 @@ impl Workspace {
             is_dragging: false,
             is_pressing_note: false,
         }
+    }
+
+    /// The vault at `root` opened as the writer left it, in a window `size`
+    /// big: at the zoom `remembered` keeps, or the usual one; marking
+    /// misspelled words or not, against the writer's lexicon; and with
+    /// `note` open, or else the note last open there.
+    #[must_use]
+    pub fn reopened(
+        root: &Path,
+        size: (f32, f32),
+        remembered: &crate::state::Remembered,
+        note: Option<&Path>,
+    ) -> Self {
+        let mut workspace = Self::new(root, size);
+        workspace.zoom_to(remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
+        workspace.spelling = Spelling::new(pinax::config::lexicon());
+        workspace.spelling.is_on = remembered.spelling.unwrap_or(true);
+        let note = note
+            .map(Path::to_owned)
+            .or_else(|| remembered.note_in(root));
+        if let Some(note) = note {
+            workspace.open(&note);
+        }
+
+        workspace
+    }
+
+    /// The largest zoom step at which the open note is set as wide as it
+    /// prints and still fits the desk; the usual step with no note open.
+    #[must_use]
+    pub fn filling_zoom_step(&self) -> usize {
+        let width = self.desk().2;
+
+        self.note.as_ref().map_or(DEFAULT_ZOOM, |pane| {
+            let widest = width / (pane.measure() + 2.0 * GUTTER);
+            ZOOM_STEPS
+                .iter()
+                .rposition(|zoom| *zoom <= widest)
+                .unwrap_or(0)
+        })
+    }
+
+    /// The zoom step nearest `zoom`, as a pinch asks for.
+    #[must_use]
+    pub fn nearest_zoom_step(zoom: f32) -> usize {
+        let distance = |step: &f32| (step.ln() - zoom.max(f32::MIN_POSITIVE).ln()).abs();
+
+        ZOOM_STEPS
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+            .map_or(DEFAULT_ZOOM, |(step, _)| step)
     }
 
     /// Opens the file at `path`: a note for editing, the note open before
@@ -3428,6 +3495,27 @@ mod tests {
     }
 
     #[test]
+    fn a_pinch_or_a_wide_desk_finds_the_zoom_step_to_take() {
+        assert_eq!(Workspace::nearest_zoom_step(1.0), DEFAULT_ZOOM);
+        assert_eq!(Workspace::nearest_zoom_step(1.16), 6);
+        assert_eq!(Workspace::nearest_zoom_step(9.0), ZOOM_STEPS.len() - 1);
+        assert_eq!(Workspace::nearest_zoom_step(0.0), 0);
+
+        let (root, mut workspace) = workspace(&["One.md"]);
+        assert_eq!(workspace.filling_zoom_step(), DEFAULT_ZOOM, "no note");
+        workspace.open(&root.path().join("One.md"));
+        let measure = workspace.note.as_ref().expect("a note").measure();
+        // A desk exactly as wide as the note at the step 1.35 fills.
+        let wide = 1.35 * (measure + 2.0 * GUTTER) + workspace.sidebar.width();
+        workspace.resize((wide, 800.0));
+        assert_eq!(ZOOM_STEPS[workspace.filling_zoom_step()], 1.35);
+        workspace.resize((wide - 1.0, 800.0));
+        assert_eq!(ZOOM_STEPS[workspace.filling_zoom_step()], 1.2);
+        workspace.resize((10.0, 800.0));
+        assert_eq!(workspace.filling_zoom_step(), 0);
+    }
+
+    #[test]
     fn a_change_in_a_folder_not_read_leaves_the_tree_and_a_new_folder_is_shown() {
         let (root, mut workspace) = workspace(&["One.md", "Elsewhere/x.md"]);
         let link = root.path().join("Linked");
@@ -3452,6 +3540,29 @@ mod tests {
         std::fs::write(&arrived, "Fibers.").expect("written");
         assert!(workspace.take_in(std::slice::from_ref(&arrived)));
         assert!(workspace.vault.find(&arrived).is_some());
+    }
+
+    #[test]
+    fn a_vault_reopens_as_the_writer_left_it() {
+        let (root, _) = workspace(&["One.md", "Two.md"]);
+        let mut remembered = crate::state::Remembered::default();
+        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None);
+        assert_eq!(reopened.zoom_step, DEFAULT_ZOOM);
+        assert!(reopened.spelling.is_on);
+        assert!(reopened.note.is_none());
+
+        remembered.zoom_step = Some(2);
+        remembered.spelling = Some(false);
+        remembered
+            .notes
+            .insert(root.path().to_owned(), root.path().join("Two.md"));
+        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None);
+        assert_eq!(reopened.zoom_step, 2);
+        assert!(!reopened.spelling.is_on);
+        assert_eq!(reopened.note_path(), Some(root.path().join("Two.md")));
+        let one = root.path().join("One.md");
+        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, Some(&one));
+        assert_eq!(reopened.note_path(), Some(one));
     }
 
     #[test]

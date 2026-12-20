@@ -19,18 +19,16 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::gpu::Gpu;
-use crate::menu::{Choice, Deed, Fit, Press};
 use crate::watch::{self, Watcher};
 use pinax_app::export::{self, Scope};
-use pinax_app::files::FileAction;
+use pinax_app::input::{self, Chosen, Clipboard};
 use pinax_app::keys;
-use pinax_app::note::{self, Action};
-use pinax_app::spelling::Spelling;
+use pinax_app::menus::{Choice, Deed, Fit, Press};
 use pinax_app::state::{self, Remembered};
 use pinax_app::sync;
 use pinax_app::ui::{self, LabelLook, MUTED, Ui};
 use pinax_app::view::{self, DESK, LINE, PageView};
-use pinax_app::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace};
+use pinax_app::workspace::{self, Workspace};
 
 /// What wakes the event loop besides the window: files changed on disk, as
 /// the watcher hands them over, or an item chosen from the menu bar.
@@ -84,9 +82,8 @@ pub struct App {
     /// Where the pointer is, in logical pixels.
     pointer: (f64, f64),
     pointer_down: bool,
-    /// The system clipboard, opened on first use; none where the system
-    /// has none to give.
-    clipboard: Option<arboard::Clipboard>,
+    /// The system clipboard.
+    clipboard: Desktop,
     /// What is remembered, and where; none where there is nowhere to keep
     /// it.
     remembered: Remembered,
@@ -142,7 +139,7 @@ impl App {
             modifiers: ModifiersState::default(),
             pointer: (0.0, 0.0),
             pointer_down: false,
-            clipboard: None,
+            clipboard: Desktop::default(),
             remembered,
             state_folder,
             window: None,
@@ -233,10 +230,8 @@ impl App {
         if let Mode::Workspace(workspace) = &mut self.mode {
             workspace.save();
         }
-        let mut workspace = Workspace::new(root, points(self.window_size));
         // A vault opened syncs at once.
         self.next_sync = None;
-        workspace.zoom_to(self.remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         let global = pinax::config::lexicon();
         // Words learned before the lexicon was a folder move into it.
         let olds = [self.state_folder.clone(), pinax::config::folder()];
@@ -251,25 +246,8 @@ impl App {
                 pinax_app::spelling::move_learned(&old, global);
             }
         }
-        // pinax's defaults are written out where the writer can read them;
-        // one that cannot be written is still read from the app itself.
-        if let Some(profiles) = pinax::config::profiles() {
-            drop(pinax::defaults::write_profiles(&profiles));
-        }
-        if let Some(lexicon) = &global {
-            drop(pinax::defaults::write_lexicon(lexicon));
-        }
-        if let Some(fonts) = pinax::config::fonts() {
-            drop(pinax::defaults::write_fonts(&fonts));
-        }
-        workspace.spelling = Spelling::new(global);
-        workspace.spelling.is_on = self.remembered.spelling.unwrap_or(true);
-        let note = note
-            .map(Path::to_owned)
-            .or_else(|| self.remembered.note_in(root));
-        if let Some(note) = note {
-            workspace.open(&note);
-        }
+        workspace::write_defaults();
+        let workspace = Workspace::reopened(root, points(self.window_size), &self.remembered, note);
         self.mode = Mode::Workspace(Box::new(workspace));
         self.remember();
         self.update_title();
@@ -598,192 +576,87 @@ impl App {
     }
 
     fn key_beneath(&mut self, event: &Press) -> bool {
-        let modifiers = event.modifiers;
-        let command = modifiers.super_key() || modifiers.control_key();
-        let is_open_key =
-            command && matches!(&event.key, Key::Character(text) if text.eq_ignore_ascii_case("o"));
         let handled = match &mut self.mode {
-            Mode::Pages { view, .. } => page_key(view, &event.key, modifiers),
+            Mode::Pages { view, .. } => input::page_key(view, event),
             Mode::Welcome(_) => {
-                let is_enter = event.key == Key::Named(NamedKey::Enter);
+                let command = event.modifiers.command || event.modifiers.control;
+                let is_open_key = command
+                    && matches!(&event.key, keys::Key::Character(text) if text.eq_ignore_ascii_case("o"));
+                let is_enter = event.key == keys::Key::Named(keys::NamedKey::Enter);
                 if is_open_key || is_enter {
                     self.choose_vault();
                 }
                 is_open_key || is_enter
             }
-            Mode::Workspace(workspace) => {
-                let is_sidebar_key =
-                    command && matches!(&event.key, Key::Character(text) if text == "\\");
-                let is_quick_open_key = command
-                    && !modifiers.shift_key()
-                    && matches!(&event.key, Key::Character(text) if text == "o" || text == "p");
-                let letter = match &event.key {
-                    Key::Character(text) if command => text.to_lowercase(),
-                    _ => String::new(),
-                };
-                if workspace.devices.is_some() {
-                    // The card takes every key; Escape closes it.
-                    if event.key == Key::Named(NamedKey::Escape) {
-                        workspace.devices = None;
-                    }
-                    true
-                } else if workspace.quick_open.is_some() {
-                    quick_open_key(workspace, event);
-                    true
-                } else if workspace.context_menu.is_some() && !command {
-                    // A key closes the context menu and does nothing more.
-                    workspace.context_menu = None;
-                    true
-                } else if workspace.sidebar.renaming.is_some() && !command {
-                    rename_key(workspace, event);
-                    true
-                } else if letter == "n" {
-                    workspace.make_new_here(modifiers.shift_key());
-                    true
-                } else if letter == "f" {
-                    if modifiers.shift_key() {
-                        workspace.show_search();
-                    } else {
-                        workspace.show_find();
-                    }
-                    true
-                } else if letter == "p" && modifiers.shift_key() {
-                    workspace.toggle_pages();
-                    true
-                } else if letter == "h" && modifiers.shift_key() {
-                    workspace.toggle_outline();
-                    true
-                } else if letter == "g" && workspace.find.is_some() {
-                    workspace.step_find(!modifiers.shift_key());
-                    true
-                } else if workspace.focus == Focus::Find && !command {
-                    find_key(workspace, event, modifiers.shift_key());
-                    true
-                } else if workspace.focus == Focus::Search && !command {
-                    search_key(workspace, event);
-                    true
-                } else if is_open_key && modifiers.shift_key() {
-                    self.choose_vault();
-                    true
-                } else if is_quick_open_key {
-                    workspace.show_quick_open();
-                    true
-                } else if is_sidebar_key {
-                    workspace.toggle_sidebar();
-                    true
-                } else if let Some(step) = zoom_key(workspace.zoom_step, &event.key, command) {
-                    workspace.zoom_to(step);
-                    self.remembered.zoom_step = Some(workspace.zoom_step);
-                    self.remember();
-                    true
-                } else if letter == "r" && !modifiers.shift_key() {
-                    workspace.toggle_reading();
-                    true
-                } else if workspace.reading.is_some() {
-                    reading_key(workspace, &event.key, command)
-                } else if let Some(paged) = workspace.paged.as_mut() {
-                    page_key(&mut paged.view, &event.key, modifiers)
-                } else {
-                    let height = workspace.visible_height();
-                    let clipboard = &mut self.clipboard;
-                    workspace.note.as_mut().is_some_and(|pane| {
-                        let handled = note_key(pane, event, modifiers, clipboard);
-                        pane.reveal_cursor(height);
-                        handled
-                    })
-                }
-            }
+            Mode::Workspace(workspace) => workspace.key(event, &mut self.clipboard),
         };
+        self.after_workspace();
         self.update_title();
 
         handled
     }
 
+    /// After the workspace has taken a key or a choice: a folder it asked
+    /// for is asked of the writer, and a zoom or a choice of marking
+    /// misspelled words it made is remembered.
+    fn after_workspace(&mut self) {
+        let mut wants_vault = false;
+        let mut is_changed = false;
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            wants_vault = std::mem::take(&mut workspace.wants_vault);
+            let zoom_step = Some(workspace.zoom_step);
+            let spelling = Some(workspace.spelling.is_on);
+            is_changed =
+                self.remembered.zoom_step != zoom_step || self.remembered.spelling != spelling;
+            if is_changed {
+                self.remembered.zoom_step = zoom_step;
+                self.remembered.spelling = spelling;
+            }
+        }
+        if is_changed {
+            self.remember();
+        }
+        if wants_vault {
+            self.choose_vault();
+        }
+    }
+
     /// Does what a menu item asks; false when nothing changed.
     fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) -> bool {
         let before = self.open_note();
-        let changed = match choice.deed() {
-            Deed::Press(press) => self.key(&press),
-            Deed::Run(command) => match &mut self.mode {
-                Mode::Workspace(workspace) => {
-                    let height = workspace.visible_height();
-                    workspace.note.as_mut().is_some_and(|pane| {
-                        let handled = pane.key(Action::Run(command), Instant::now());
-                        pane.reveal_cursor(height);
-                        handled
-                    })
-                }
-                _ => false,
-            },
-            Deed::Profile(n) => match &mut self.mode {
-                Mode::Workspace(workspace) => {
-                    let name = workspace
-                        .note
-                        .as_ref()
-                        .and_then(|pane| pane.profiles.get(n).map(|listed| listed.name.clone()));
-                    if let Some(name) = name {
-                        workspace.choose_profile(name);
-                    }
-                    true
-                }
-                _ => false,
-            },
-            Deed::ToggleSpelling => match &mut self.mode {
-                Mode::Workspace(workspace) => {
-                    workspace.spelling.is_on = !workspace.spelling.is_on;
-                    self.remembered.spelling = Some(workspace.spelling.is_on);
-                    self.remember();
-                    true
-                }
-                _ => false,
-            },
-            Deed::Show(view) => match &mut self.mode {
-                Mode::Workspace(workspace) => {
-                    workspace.show(view);
-                    true
-                }
-                _ => false,
-            },
-            Deed::Fit { fit, .. } => {
+        let chosen = match &mut self.mode {
+            Mode::Workspace(workspace) => workspace.choose(choice, &mut self.clipboard),
+            _ => Chosen::Shell(choice.deed()),
+        };
+        self.after_workspace();
+        let changed = match chosen {
+            Chosen::Done(changed) => changed,
+            Chosen::Shell(Deed::Fit { fit, .. }) => {
                 self.fit_window(fit);
                 true
             }
-            Deed::Export(scope) => {
+            Chosen::Shell(Deed::Export(scope)) => {
                 self.export(scope);
                 true
             }
-            Deed::SyncNow => {
+            Chosen::Shell(Deed::SyncNow) => {
                 self.next_sync = None;
                 true
             }
-            Deed::Sync(when) => {
+            Chosen::Shell(Deed::Sync(when)) => {
                 self.set_sync(when);
                 true
             }
-            Deed::ViewDevices => {
-                if let Mode::Workspace(workspace) = &mut self.mode {
-                    workspace.show_devices();
-                }
-                true
-            }
-            Deed::File(action) => match &mut self.mode {
-                Mode::Workspace(workspace) => {
-                    if action == FileAction::Rename {
-                        workspace.rename_open();
-                    } else if let Some(path) = workspace.note_path() {
-                        workspace.act(action, &path);
-                    }
-                    true
-                }
-                _ => false,
-            },
-            Deed::Quit => {
+            Chosen::Shell(Deed::Quit) => {
                 if let Mode::Workspace(workspace) = &mut self.mode {
                     workspace.save();
                 }
                 event_loop.exit();
                 false
             }
+            // Outside the workspace, only a key does anything.
+            Chosen::Shell(Deed::Press(press)) => self.key(&press),
+            Chosen::Shell(_) => false,
         };
         self.after(before.as_deref());
 
@@ -841,22 +714,6 @@ fn open_address(address: &str) {
     };
     // The browser reports its own failures; the app has nothing to add.
     drop(std::process::Command::new(opener).arg(address).spawn());
-}
-
-/// The zoom step a key moves to from `step`: ⌘= or ⌘+ a step in, ⌘- a
-/// step out, ⌘0 back to the note's own size. None for any other key.
-fn zoom_key(step: usize, key: &Key, command: bool) -> Option<usize> {
-    let text = match key {
-        Key::Character(text) if command => text.as_str(),
-        _ => "",
-    };
-
-    match text {
-        "=" | "+" => Some(step + 1),
-        "-" => Some(step.saturating_sub(1)),
-        "0" => Some(DEFAULT_ZOOM),
-        _ => None,
-    }
 }
 
 /// The welcome screen's button, in a window `window_size` big: its
@@ -920,103 +777,30 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
     items
 }
 
-/// What a key does with the quick open panel up: it types into its field,
-/// moves the choice, opens the note chosen, or closes the panel.
-fn quick_open_key(workspace: &mut Workspace, event: &Press) {
-    let printable = event
-        .text
-        .as_deref()
-        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
-    match (&event.key, workspace.quick_open.as_mut()) {
-        (Key::Named(NamedKey::Escape), _) => workspace.quick_open = None,
-        (Key::Named(NamedKey::Enter), Some(panel)) => {
-            let selected = panel.selected;
-            workspace.choose_quick_open(selected);
+/// The desktop's clipboard, opened on first use; none where the system
+/// has none to give.
+#[derive(Default)]
+struct Desktop(Option<arboard::Clipboard>);
+
+impl Desktop {
+    fn opened(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.0.is_none() {
+            self.0 = arboard::Clipboard::new().ok();
         }
-        (Key::Named(NamedKey::ArrowDown), Some(panel)) => panel.step(1),
-        (Key::Named(NamedKey::ArrowUp), Some(panel)) => panel.step(-1),
-        (Key::Named(NamedKey::Backspace), Some(panel)) => panel.backspace(),
-        (_, Some(panel)) => {
-            if let Some(text) = printable {
-                panel.type_text(text);
-            }
-        }
-        (_, None) => {}
+
+        self.0.as_mut()
     }
 }
 
-/// The change a key makes to a field: printable text typed, or
-/// Backspace; none for any other key.
-fn field_change(event: &Press) -> Option<FieldChange> {
-    let printable = event
-        .text
-        .as_deref()
-        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
-
-    match (&event.key, printable) {
-        (Key::Named(NamedKey::Backspace), _) => Some(FieldChange::Backspace),
-        (_, Some(text)) => Some(FieldChange::Type(text.to_owned())),
-        _ => None,
+impl Clipboard for Desktop {
+    fn text(&mut self) -> Option<String> {
+        self.opened()
+            .and_then(|clipboard| clipboard.get_text().ok())
     }
-}
 
-/// A key while the find bar has the keyboard: Enter steps to the next
-/// match, or the one before with Shift; Escape closes the bar.
-fn find_key(workspace: &mut Workspace, event: &Press, shift: bool) {
-    match &event.key {
-        Key::Named(NamedKey::Escape) => workspace.close_find(),
-        Key::Named(NamedKey::Enter) => workspace.step_find(!shift),
-        _ => {
-            if let Some(change) = field_change(event) {
-                workspace.edit_find(&change);
-            }
-        }
-    }
-}
-
-/// A key while the vault search has the keyboard: the arrows choose a
-/// hit, Enter opens it, Escape closes the search.
-/// What a key does while a file's new name is written: Enter gives it the
-/// name, Escape leaves it its own, and the rest write.
-fn rename_key(workspace: &mut Workspace, event: &Press) {
-    match &event.key {
-        Key::Named(NamedKey::Enter) => workspace.commit_rename(),
-        Key::Named(NamedKey::Escape) => workspace.cancel_rename(),
-        _ => {
-            if let Some(change) = field_change(event) {
-                workspace.edit_rename(&change);
-            }
-        }
-    }
-}
-
-fn search_key(workspace: &mut Workspace, event: &Press) {
-    match &event.key {
-        Key::Named(NamedKey::Escape) => workspace.close_search(),
-        Key::Named(NamedKey::Enter) => {
-            let chosen = workspace
-                .search
-                .as_ref()
-                .and_then(|panel| panel.chosen().cloned());
-            if let Some(hit) = chosen {
-                workspace.open_hit(&hit);
-            }
-        }
-        Key::Named(NamedKey::ArrowDown) => {
-            if let Some(panel) = workspace.search.as_mut() {
-                panel.step(1);
-            }
-        }
-        Key::Named(NamedKey::ArrowUp) => {
-            if let Some(panel) = workspace.search.as_mut() {
-                panel.step(-1);
-            }
-        }
-        _ => {
-            if let Some(change) = field_change(event) {
-                workspace.edit_search(&change);
-            }
-        }
+    fn set_text(&mut self, text: String) -> bool {
+        self.opened()
+            .is_some_and(|clipboard| clipboard.set_text(text).is_ok())
     }
 }
 
@@ -1058,82 +842,6 @@ pub fn pinax_modifiers(modifiers: ModifiersState) -> keys::Modifiers {
         alt: modifiers.alt_key(),
         command: modifiers.super_key(),
     }
-}
-
-/// What a key does to a note, reaching the clipboard for copy, cut, and
-/// paste; false when it does nothing.
-fn note_key(
-    pane: &mut note::NotePane,
-    event: &Press,
-    modifiers: ModifiersState,
-    clipboard: &mut Option<arboard::Clipboard>,
-) -> bool {
-    let now = Instant::now();
-    let action = note::action(
-        &pinax_key(&event.key),
-        event.text.as_deref(),
-        pinax_modifiers(modifiers),
-    );
-    if clipboard.is_none() {
-        *clipboard = arboard::Clipboard::new().ok();
-    }
-
-    match (action, clipboard.as_mut()) {
-        (Action::Copy, Some(clipboard)) => clipboard.set_text(pane.editor.copy()).is_ok(),
-        (Action::Cut, Some(clipboard)) => clipboard.set_text(pane.cut(now)).is_ok(),
-        (Action::Paste, Some(clipboard)) => {
-            let pasted = clipboard.get_text().ok();
-            if let Some(text) = &pasted {
-                pane.paste(text, now);
-            }
-            pasted.is_some()
-        }
-        (action, _) => pane.key(action, now),
-    }
-}
-
-/// What a key does in the paged view; false when it does nothing.
-fn page_key(view: &mut PageView, key: &Key, modifiers: ModifiersState) -> bool {
-    let command = modifiers.super_key() || modifiers.control_key();
-    let page = view.window.1 / view.zoom - 2.0 * LINE;
-    let mut handled = true;
-    match (key, command) {
-        (Key::Character(text), true) if text == "=" || text == "+" => view.zoom_step(true),
-        (Key::Character(text), true) if text == "-" => view.zoom_step(false),
-        (Key::Named(NamedKey::ArrowDown), false) => view.scroll_by(LINE),
-        (Key::Named(NamedKey::ArrowUp), false) => view.scroll_by(-LINE),
-        (Key::Named(NamedKey::PageDown | NamedKey::Space), false) => view.scroll_by(page),
-        (Key::Named(NamedKey::PageUp), false) => view.scroll_by(-page),
-        (Key::Named(NamedKey::Home), _) => view.scroll = 0.0,
-        (Key::Named(NamedKey::End), _) => view.scroll = view.max_scroll(),
-        _ => handled = false,
-    }
-
-    handled
-}
-
-/// What a key does in the reader, which nothing is typed into: Escape
-/// leaves it, and the arrows, the page keys, and the space scroll it. Every
-/// other key without ⌘ is taken and does nothing, so none reaches the note
-/// beneath.
-fn reading_key(workspace: &mut Workspace, key: &Key, command: bool) -> bool {
-    let height = workspace.visible_height();
-    let page = height - 2.0 * LINE;
-    if *key == Key::Named(NamedKey::Escape) {
-        workspace.toggle_reading();
-    } else if let Some(reading) = workspace.reading.as_mut() {
-        match key {
-            Key::Named(NamedKey::ArrowDown) => reading.scroll_by(LINE, height),
-            Key::Named(NamedKey::ArrowUp) => reading.scroll_by(-LINE, height),
-            Key::Named(NamedKey::PageDown | NamedKey::Space) => reading.scroll_by(page, height),
-            Key::Named(NamedKey::PageUp) => reading.scroll_by(-page, height),
-            Key::Named(NamedKey::Home) => reading.scroll = 0.0,
-            Key::Named(NamedKey::End) => reading.scroll_by(f64::MAX, height),
-            _ => {}
-        }
-    }
-
-    !command
 }
 
 impl ApplicationHandler<Wake> for App {
@@ -1346,9 +1054,9 @@ impl ApplicationHandler<Wake> for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let press = Press {
-                    key: event.logical_key.clone(),
+                    key: pinax_key(&event.logical_key),
                     text: event.text.as_deref().map(str::to_owned),
-                    modifiers: self.modifiers,
+                    modifiers: pinax_modifiers(self.modifiers),
                 };
                 if event.state == ElementState::Pressed && self.key(&press) {
                     self.request_redraw();
@@ -1376,21 +1084,4 @@ fn name_of(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_zoom_keys_step_in_out_and_back() {
-        let key = |text: &str| Key::Character(text.into());
-        assert_eq!(zoom_key(4, &key("="), true), Some(5));
-        assert_eq!(zoom_key(4, &key("+"), true), Some(5));
-        assert_eq!(zoom_key(4, &key("-"), true), Some(3));
-        assert_eq!(zoom_key(0, &key("-"), true), Some(0));
-        assert_eq!(zoom_key(7, &key("0"), true), Some(DEFAULT_ZOOM));
-        assert_eq!(zoom_key(4, &key("="), false), None);
-        assert_eq!(zoom_key(4, &key("a"), true), None);
-    }
 }
