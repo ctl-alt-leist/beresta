@@ -1,10 +1,11 @@
-"""The app's icon: a partial-derivative sign written on a sheet of graph paper
-lying crooked on a walnut desk, seen from a shallow angle, the pen still on the
-page where the stroke ends.
+"""The app's icon: a partial-derivative sign written on a sheet of fresh birch
+bark, beresta, lying crooked on a walnut desk, seen from a shallow angle, the
+pen still on the bark where the stroke ends. The sign is the one the earlier
+programs wore, kept as their legacy.
 
 The desk and the sheet are planes tilted away from the viewer and seen in
-perspective. Their lines, the grain, the sheet's edges, its grid and its
-margin, are projected point by point and stay vectors; the sign, a letter of a
+perspective. Their lines, the grain, the sheet's ragged edge and its
+lenticels, are projected point by point and stay vectors; the sign, a letter of a
 font, is drawn flat and warped onto the sheet as a picture. The pen stands up
 off the page, so it is drawn as it is seen.
 
@@ -32,11 +33,10 @@ CATALOG = ROOT / "platforms/apple/beresta/Assets.xcassets"
 
 SIZE = 1024
 
-# The desk, the paper, the ink, and the pen.
+# The desk, the bark, the ink, and the pen.
 WALNUT = ("#3a2414", "#5a3920", "#6e4a2e")
-PAPER = ("#fdfaf1", "#efe6d0")
-GRID = "#8caad6"
-MARGIN = "#d9534f"
+BARK = ("#f8e6d0", "#ecc9a6")
+LENTICEL = "#6b3f2a"
 INK = "#1c2c5e"
 BARREL = ("#3a4c7e", "#1d2a4f", "#0e1630")
 GOLD = ("#f6dc8e", "#c9973a", "#7d5718")
@@ -102,11 +102,8 @@ class Plane:
 DESK = Plane(-745, -1740, 2515, 3480, -6)
 SHEET = Plane(147, 149, 671, 795, -30)
 
-# The grid's pitch on the sheet, the margin rule's distance from its left
-# edge, and the sign: where its box begins, its size, and where on the sheet
-# its stroke ends, under the nib.
-PITCH = 57
-MARGIN_AT = 122
+# The sign: where its box begins, its size, and where on the sheet its stroke
+# ends, under the nib.
 GLYPH = (150, 12, 720)
 STROKE_END = (458, 366)
 
@@ -138,25 +135,61 @@ def grain() -> str:
     return "\n    ".join(lines)
 
 
+def wavering(n: int, amplitude: float) -> float:
+    """A repeatable small offset for the n-th point along an edge, so the bark's
+    edge wanders without a random number."""
+    return amplitude * (0.6 * sin(1.9 * n + 0.4) + 0.4 * sin(5.3 * n + 1.1))
+
+
+def bark_outline() -> list[tuple[float, float]]:
+    """The sheet's edge in the sheet's own measure, wandering a little all the
+    way round: across the top, down the right, back along the bottom, up the
+    left."""
+    width, height = SHEET.width, SHEET.height
+    step = 24
+    across = list(range(0, int(width) + 1, step))
+    down = list(range(step, int(height), step))
+    points = (
+        [(x, wavering(n, 4)) for n, x in enumerate(across)]
+        + [(width - wavering(n + 40, 4), y) for n, y in enumerate(down)]
+        + [(x, height - wavering(n + 80, 4)) for n, x in enumerate(reversed(across))]
+        + [(wavering(n + 120, 4), y) for n, y in enumerate(reversed(down))]
+    )
+
+    return points
+
+
+def lenticels() -> str:
+    """The dark dashes birch bark breathes through, lying across the sheet,
+    each a thin lens, thickest at its middle."""
+    dashes = []
+    for n in range(26):
+        y = 36 + (SHEET.height - 72) * ((0.618 * n) % 1.0)
+        length = 40 + 70 * ((0.37 * n + 0.2) % 1.0)
+        x = 30 + (SHEET.width - 60 - length) * ((0.754 * n + 0.1) % 1.0)
+        half = 3.2 + 2.0 * ((0.53 * n) % 1.0)
+        lens = [(x + length * t, y - half * sin(3.14159 * t)) for t in (0, 0.25, 0.5, 0.75, 1)]
+        lens += [(x + length * t, y + half * sin(3.14159 * t)) for t in (0.75, 0.5, 0.25)]
+        seen = " ".join(f"{px:.1f},{py:.1f}" for px, py, _ in (SHEET.project(*p) for p in lens))
+        dashes.append(f'<polygon points="{seen}"/>')
+
+    return "".join(dashes)
+
+
 def paper(ink: str) -> str:
-    """The sheet: its shadow on the desk, the sheet, its grid and margin rule,
-    and the sign written on it, `ink` being the warped picture of it."""
+    """The sheet of bark: its shadow on the desk, the bark, its lenticels, and
+    the sign written on it, `ink` being the warped picture of it."""
     width, height = SHEET.width, SHEET.height
     shadow = Plane(SHEET.left - 17, SHEET.top + 32, width, height, SHEET.turn)
-    rules = []
-    for x in range(PITCH, int(width), PITCH):
-        (x1, y1, _), (x2, y2, _) = SHEET.project(x, 0), SHEET.project(x, height)
-        rules.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>')
-    for y in range(PITCH, int(height), PITCH):
-        (x1, y1, _), (x2, y2, _) = SHEET.project(0, y), SHEET.project(width, y)
-        rules.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>')
-    margin = SHEET.outline(MARGIN_AT, 0, 6, height)
+    edge = " ".join(
+        f"{px:.1f},{py:.1f}" for px, py, _ in (SHEET.project(*p) for p in bark_outline())
+    )
 
     return f"""<polygon points="{shadow.outline(0, 0, width, height)}" fill="#140a00" opacity="0.5"
     filter="url(#paper-shadow)"/>
-  <polygon points="{SHEET.outline(0, 0, width, height)}" fill="url(#paper)"/>
-  <g stroke="{GRID}" stroke-width="2" stroke-opacity="0.6">{"".join(rules)}</g>
-  <polygon points="{margin}" fill="{MARGIN}" fill-opacity="0.65"/>
+  <polygon points="{edge}" fill="url(#bark)"/>
+  <polygon points="{edge}" fill="none" stroke="{LENTICEL}" stroke-width="2" stroke-opacity="0.35"/>
+  <g fill="{LENTICEL}" fill-opacity="0.7">{lenticels()}</g>
   <image href="{ink}" x="0" y="0" width="{SIZE}" height="{SIZE}"/>"""
 
 
@@ -215,9 +248,9 @@ def defs() -> str:
       <stop offset="0" stop-color="#ffd6a0" stop-opacity="0.2"/>
       <stop offset="1" stop-color="#ffd6a0" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="{PAPER[0]}"/>
-      <stop offset="1" stop-color="{PAPER[1]}"/>
+    <linearGradient id="bark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="{BARK[0]}"/>
+      <stop offset="1" stop-color="{BARK[1]}"/>
     </linearGradient>
     <linearGradient id="barrel" x1="0" y1="-40" x2="0" y2="40" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="{BARREL[2]}"/>
