@@ -221,22 +221,39 @@ pub struct Sync {
     pub outcome: Outcome,
 }
 
+/// How many directories a search for projects looks in: more than any
+/// writer's folder of projects holds, and few enough that a folder of a
+/// hundred thousand, opened by chance, is searched in a moment.
+pub const SEARCHED: usize = 10_000;
+
 /// The projects under `folder`, the folder itself among them when it is
 /// one: each directory holding `.pinax/`, not looking inside a project for
-/// another, nor into scratch or hidden directories.
+/// another, nor into scratch or hidden directories, nor through a link. The
+/// search goes breadth first and looks in at most [`SEARCHED`] directories.
 #[must_use]
 pub fn projects(folder: &Path) -> Vec<PathBuf> {
+    projects_within(folder, SEARCHED)
+}
+
+/// The projects under `folder`, as [`projects`] finds them, looking in at
+/// most `bound` directories.
+fn projects_within(folder: &Path, bound: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let mut pending = vec![folder.to_path_buf()];
-    while let Some(directory) = pending.pop() {
+    let mut pending = std::collections::VecDeque::from([folder.to_path_buf()]);
+    let mut searched = 0;
+    while searched < bound
+        && let Some(directory) = pending.pop_front()
+    {
+        searched += 1;
         if directory.join(PROJECT_DIRECTORY).is_dir() {
             found.push(directory);
         } else if let Ok(items) = fs::read_dir(&directory) {
             pending.extend(
                 items
                     .filter_map(Result::ok)
+                    .filter(|item| item.file_type().is_ok_and(|kind| kind.is_dir()))
                     .map(|item| item.path())
-                    .filter(|path| path.is_dir() && is_searched(path)),
+                    .filter(|path| is_searched(path)),
             );
         }
     }
@@ -503,4 +520,26 @@ fn latest_place(storage: &dyn Storage, logs: &[String]) -> Option<String> {
     });
 
     placed.max().map(|(_, place)| place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_for_projects_goes_breadth_first_within_its_bound_and_not_through_links() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        for project in ["Near", "a/b/c/Far", "_scratch/Hidden"] {
+            fs::create_dir_all(root.join(project).join(PROJECT_DIRECTORY)).expect("made");
+        }
+        std::os::unix::fs::symlink(root, root.join("a/Loop")).expect("linked");
+        std::os::unix::fs::symlink(root.join("Near"), root.join("Linked")).expect("linked");
+
+        let all = projects(root);
+        assert_eq!(all, [root.join("Near"), root.join("a/b/c/Far")]);
+        // The folder, then its three, then a's two: Near is found among the
+        // first, and Far, four deep, is past the bound.
+        assert_eq!(projects_within(root, 5), [root.join("Near")]);
+    }
 }

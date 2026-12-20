@@ -33,13 +33,36 @@ pub fn sort_in_tree_order<T>(
         .map(|entry| name_of(entry).to_owned())
         .collect();
     let siblings: Vec<&str> = names.iter().map(String::as_str).collect();
-
-    entries.sort_by(|a, b| {
-        is_directory(b)
-            .cmp(&is_directory(a))
-            .then_with(|| opens_with_symbol(name_of(b)).cmp(&opens_with_symbol(name_of(a))))
-            .then_with(|| document_order(name_of(a), name_of(b), &siblings))
+    // Each entry's place is worked out once, not at every comparison, so a
+    // folder of twenty thousand files sorts in a moment.
+    let keys: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let name = name_of(entry);
+            (
+                !is_directory(entry),
+                !opens_with_symbol(name),
+                document_rank(name, &siblings),
+                Natural::of(name),
+            )
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (key_a, key_b) = (&keys[a], &keys[b]);
+        (key_a.0, key_a.1, key_a.2)
+            .cmp(&(key_b.0, key_b.1, key_b.2))
+            .then_with(|| key_a.3.cmp(&key_b.3))
     });
+    // The entries are moved into the order found: the entry for each place
+    // is followed to wherever earlier swaps have put it.
+    for k in 0..order.len() {
+        let mut from = order[k];
+        while from < k {
+            from = order[from];
+        }
+        entries.swap(k, from);
+    }
 }
 
 /// How two sibling names compare in document order.
@@ -82,13 +105,36 @@ fn opens_with_symbol(name: &str) -> bool {
 /// compared as numbers (7 before 10), and letters without regard to case.
 #[must_use]
 pub fn natural_order(a: &str, b: &str) -> Ordering {
-    let chains = roman_chain(a).zip(roman_chain(b));
-    let order = chains
-        .map_or(Ordering::Equal, |(chain_a, chain_b)| chain_a.cmp(&chain_b))
-        .then_with(|| chunks(a).cmp(&chunks(b)))
-        .then_with(|| a.cmp(b));
+    Natural::of(a).cmp(&Natural::of(b))
+}
 
-    order
+/// A name as natural order compares it, read once.
+struct Natural<'a> {
+    chain: Option<Vec<u32>>,
+    chunks: Vec<Chunk>,
+    name: &'a str,
+}
+
+impl<'a> Natural<'a> {
+    fn of(name: &'a str) -> Self {
+        Self {
+            chain: roman_chain(name),
+            chunks: chunks(name),
+            name,
+        }
+    }
+
+    /// How it compares with `other` read naturally; Roman chains count only
+    /// when both names open with one.
+    fn cmp(&self, other: &Self) -> Ordering {
+        let chains = self.chain.as_ref().zip(other.chain.as_ref());
+        let order = chains
+            .map_or(Ordering::Equal, |(chain_a, chain_b)| chain_a.cmp(chain_b))
+            .then_with(|| self.chunks.cmp(&other.chunks))
+            .then_with(|| self.name.cmp(other.name));
+
+        order
+    }
 }
 
 /// The values of a chain of uppercase Roman numerals opening a name, such as

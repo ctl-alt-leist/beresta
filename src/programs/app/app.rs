@@ -335,7 +335,7 @@ impl App {
                 }
                 Err(error) => format!("Cannot change how {name} syncs: {error}"),
             });
-            workspace.syncs = sync::Syncs::of(&vault);
+            workspace.syncs = sync::Syncs::of(&workspace.vault);
         }
     }
 

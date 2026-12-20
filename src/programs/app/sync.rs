@@ -162,12 +162,18 @@ pub struct Syncs {
 }
 
 impl Syncs {
-    /// How the vault at `vault` and this device sync, as the vault's
-    /// projects and the login agents say.
+    /// How `vault` and this device sync, as the vault's projects, as far
+    /// as its tree was read, and the login agents say: the vault syncs when
+    /// it holds a project and every one of them syncs.
     #[must_use]
-    pub fn of(vault: &Path) -> Self {
+    pub fn of(vault: &crate::vault::Vault) -> Self {
+        let roots = vault.projects();
+
         Self {
-            is_vault_synced: projects::is_synced(vault),
+            is_vault_synced: !roots.is_empty()
+                && roots
+                    .iter()
+                    .all(|root| pinax::history::identity::project_syncs(root)),
             is_in_background: agent_file().is_some_and(|file| file.is_file()),
         }
     }

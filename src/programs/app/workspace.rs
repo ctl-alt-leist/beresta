@@ -360,8 +360,11 @@ impl Workspace {
     /// The vault at `root` open in a window `size` big, with no note open.
     #[must_use]
     pub fn new(root: &Path, size: (f32, f32)) -> Self {
+        let vault = Vault::read(root);
+        let syncs = crate::sync::Syncs::of(&vault);
+
         Self {
-            vault: Vault::read(root),
+            vault,
             sidebar: Sidebar::default(),
             note: None,
             ui: Ui::new(),
@@ -388,7 +391,7 @@ impl Workspace {
             citations: None,
             profile: None,
             light: crate::light::SyncLight::default(),
-            syncs: crate::sync::Syncs::of(root),
+            syncs,
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
@@ -456,6 +459,7 @@ impl Workspace {
                 });
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
+                self.vault.read_opened(&self.sidebar.expanded);
             }
             Err(error) => {
                 self.message = Some(format!("{}: {error}", path.display()));
@@ -494,6 +498,7 @@ impl Workspace {
                 });
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
+                self.vault.read_opened(&self.sidebar.expanded);
             }
             None => {
                 self.message = Some(format!("{} cannot be read as an image", path.display()));
@@ -536,6 +541,7 @@ impl Workspace {
                 }
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
+                self.vault.read_opened(&self.sidebar.expanded);
             }
             Err(error) => {
                 self.message = Some(format!("{}: {error}", path.display()));
@@ -1254,6 +1260,7 @@ impl Workspace {
             folder.starts_with(&self.vault.root) && *folder != self.vault.root
         });
         self.sidebar.expanded.extend(folders.map(Path::to_owned));
+        self.vault.read_opened(&self.sidebar.expanded);
         self.sidebar.renaming = Some(Renaming::of(path));
     }
 
@@ -1342,7 +1349,7 @@ impl Workspace {
 
     /// Reads the vault's files again, and gives the open note their names.
     fn reread_vault(&mut self) {
-        self.vault = Vault::read(&self.vault.root);
+        self.vault = Vault::read_with(&self.vault.root, &self.sidebar.expanded);
         let names = self.note_names();
         if let Some(pane) = self.note.as_mut() {
             pane.notes = names;
@@ -1511,6 +1518,7 @@ impl Workspace {
             Target::OutlineSpace => true,
             Target::Tree => {
                 let file = self.sidebar.click(&self.vault, point.1);
+                self.vault.read_opened(&self.sidebar.expanded);
                 if let Some(path) = file {
                     self.open(&path);
                 }
@@ -1947,9 +1955,28 @@ impl Workspace {
                 .components()
                 .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
         };
-        let tree_changed = paths
-            .iter()
-            .any(|path| is_shown(path) && path.exists() != self.vault.find(path).is_some());
+        // What a change shows in the tree is the file or folder of its path
+        // that sits in a folder read, one level below what is known: a
+        // change in a folder not yet read leaves the tree as it is, so a
+        // build writing a thousand files in a folder of no interest is let
+        // be, while a project a sync brings, folders and all, is shown.
+        let shown_in_tree = |path: &Path| {
+            path.ancestors()
+                .take_while(|place| {
+                    place.starts_with(&self.vault.root) && *place != self.vault.root
+                })
+                .find(|place| {
+                    place
+                        .parent()
+                        .is_some_and(|folder| self.vault.shows_within(folder))
+                })
+                .map(Path::to_owned)
+        };
+        let tree_changed = paths.iter().any(|path| {
+            is_shown(path)
+                && shown_in_tree(path)
+                    .is_some_and(|place| place.exists() != self.vault.find(&place).is_some())
+        });
         let profile_changed = paths.iter().any(|path| is_profile(path));
         if tree_changed {
             self.reread_vault();
@@ -3398,6 +3425,33 @@ mod tests {
         assert!((narrow - (300.0 - 2.0 * GUTTER)).abs() < 1e-3);
         workspace.resize((3000.0, 800.0));
         assert!((workspace.note.as_ref().expect("a note").width - measure).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_change_in_a_folder_not_read_leaves_the_tree_and_a_new_folder_is_shown() {
+        let (root, mut workspace) = workspace(&["One.md", "Elsewhere/x.md"]);
+        let link = root.path().join("Linked");
+        std::os::unix::fs::symlink(root.path().join("Elsewhere"), &link).expect("linked");
+        workspace.reread_vault();
+        let unread = link.join("y.md");
+        std::fs::write(&unread, "y").expect("written");
+        assert!(
+            !workspace.take_in(std::slice::from_ref(&unread)),
+            "the link is not read"
+        );
+        let y = row_named(&workspace, "Linked").1;
+        workspace.press((40.0, y), false);
+        workspace.release();
+        assert!(
+            workspace.vault.find(&unread).is_some(),
+            "until it is opened"
+        );
+
+        let arrived = root.path().join("Writing/Book/Fibers.md");
+        std::fs::create_dir_all(arrived.parent().expect("a folder")).expect("made");
+        std::fs::write(&arrived, "Fibers.").expect("written");
+        assert!(workspace.take_in(std::slice::from_ref(&arrived)));
+        assert!(workspace.vault.find(&arrived).is_some());
     }
 
     #[test]
