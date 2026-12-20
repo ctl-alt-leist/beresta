@@ -78,6 +78,9 @@ struct Request {
     pages: Option<PathBuf>,
     /// A file to render the first screen into, without a window.
     snapshot: Option<PathBuf>,
+    /// The window's size in points first, such as an iPad's screen, given
+    /// as `1194x810`.
+    size: Option<(u32, u32)>,
     /// Where to place the cursor in the note first.
     cursor: Option<usize>,
     /// What to type at the cursor first, key by key.
@@ -107,6 +110,12 @@ impl Request {
         while let Some(argument) = arguments.next() {
             if argument == "--snapshot" {
                 request.snapshot = arguments.next().map(PathBuf::from);
+            } else if argument == "--size" {
+                request.size = arguments.next().and_then(|value| {
+                    let value = value.to_string_lossy().into_owned();
+                    let (width, height) = value.split_once('x')?;
+                    Some((width.parse().ok()?, height.parse().ok()?))
+                });
             } else if argument == "--pages" {
                 request.pages = arguments.next().map(PathBuf::from);
             } else if argument == "--paged" {
@@ -194,6 +203,9 @@ fn open(request: &Request) -> Result<App, String> {
 fn main() -> ExitCode {
     let request = Request::parse(std::env::args_os().skip(1));
     let result = open(&request).and_then(|mut app| {
+        if let Some(size) = request.size {
+            app.resize((f64::from(size.0), f64::from(size.1)));
+        }
         // A cursor placed from the command line, for a snapshot of what it
         // reveals.
         if let (Some(offset), Mode::Workspace(workspace)) = (request.cursor, &mut app.mode) {
@@ -286,6 +298,8 @@ mod tests {
             "Notes",
             "--snapshot",
             "out.png",
+            "--size",
+            "1194x810",
             "--cursor",
             "12",
             "--find",
@@ -305,6 +319,7 @@ mod tests {
                 target: Some(PathBuf::from("Notes")),
                 pages: None,
                 snapshot: Some(PathBuf::from("out.png")),
+                size: Some((1194, 810)),
                 cursor: Some(12),
                 typed: Some("[@".to_owned()),
                 find: Some("gauge field".to_owned()),

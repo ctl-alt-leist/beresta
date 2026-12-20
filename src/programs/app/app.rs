@@ -534,7 +534,8 @@ impl App {
         }
     }
 
-    fn resize(&mut self, size: (f64, f64)) {
+    /// Lays the window out at `size`, in points.
+    pub fn resize(&mut self, size: (f64, f64)) {
         self.window_size = size;
         match &mut self.mode {
             Mode::Pages { view, .. } => view.resize(size),
