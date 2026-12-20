@@ -3,7 +3,7 @@
 /dist/
 *.pdf
 !/docs/+figures/*.pdf
-!/docs/+samples/*/*.pdf
+!/docs/+samples/*.pdf
 
 # Python
 __pycache__/
