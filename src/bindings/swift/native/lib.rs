@@ -47,6 +47,12 @@ pub enum ShellError {
         /// Why.
         reason: String,
     },
+    /// A project could not be made.
+    #[error("{reason}")]
+    Project {
+        /// Why.
+        reason: String,
+    },
 }
 
 /// The iPad's pasteboard, which the shell reaches for copy, cut, and paste.
@@ -864,6 +870,64 @@ pub fn menus() -> Vec<MenuLine> {
     lines
 }
 
+/// Makes a project named `name` in the folder `projects`, as a one-note
+/// article: its `.beresta/`, a `+document.toml` titled with its name, and a
+/// note of the same name, whose path is returned. With `sync_folder`, the
+/// project syncs through it from the start.
+///
+/// # Errors
+///
+/// The name is empty, is a path, or is hidden, scratch, or auxiliary; a
+/// file of that name is there already; or the project cannot be written.
+#[uniffi::export]
+pub fn make_project(
+    projects: &str,
+    name: &str,
+    sync_folder: Option<String>,
+) -> Result<String, ShellError> {
+    let name = name.trim();
+    let refused = |reason: String| ShellError::Project { reason };
+    let is_plain =
+        !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with(['.', '+', '_']);
+    let root = Path::new(projects).join(name);
+    let made = if !is_plain {
+        Err(refused(format!("“{name}” cannot name a project")))
+    } else if root.exists() {
+        Err(refused(format!("“{name}” is there already")))
+    } else {
+        write_project(&root, name).map_err(|error| refused(error.to_string()))
+    };
+    let synced = match (made, sync_folder) {
+        (Ok(note), Some(folder)) => {
+            let settings = Settings {
+                folder: Some(PathBuf::from(folder)),
+                projects: Some(PathBuf::from(projects)),
+                ..Settings::load().map_err(|error| refused(error.to_string()))?
+            };
+            projects::start(&settings, &Device::this(), &root)
+                .map(|_| note)
+                .map_err(|error| refused(error.to_string()))
+        }
+        (made, _) => made,
+    };
+
+    synced.map(|note| note.to_string_lossy().into_owned())
+}
+
+/// Writes a new project's files at `root`; returns its note.
+fn write_project(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let title = toml::Value::String(name.to_owned());
+    std::fs::create_dir_all(root.join(".beresta"))?;
+    std::fs::write(
+        root.join("+document.toml"),
+        format!("[document]\ntitle = {title}\n"),
+    )?;
+    let note = root.join(format!("{name}.md"));
+    std::fs::write(&note, format!("# {name}\n\n"))?;
+
+    Ok(note)
+}
+
 /// The version of beresta the shell is built from.
 #[uniffi::export]
 #[must_use]
@@ -1120,6 +1184,40 @@ mod tests {
         let again = open();
         assert_eq!(again.zoom_step(), 6);
         assert_eq!(again.note().as_deref(), Some(&*note.to_string_lossy()));
+    }
+
+    #[test]
+    fn a_project_is_made_as_a_one_note_article_and_refuses_a_bad_name() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let projects = folder.path().to_string_lossy();
+        let note = make_project(&projects, " Field Notes ", None).expect("made");
+        let root = folder.path().join("Field Notes");
+        assert_eq!(PathBuf::from(&note), root.join("Field Notes.md"));
+        assert!(root.join(".beresta").is_dir(), "a project");
+        let information = std::fs::read_to_string(root.join("+document.toml")).expect("read");
+        assert!(
+            information.contains("title = \"Field Notes\""),
+            "{information}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&note).expect("read"),
+            "# Field Notes\n\n"
+        );
+
+        for bad in [
+            "",
+            "  ",
+            "a/b",
+            ".hidden",
+            "+aux",
+            "_scratch",
+            "Field Notes",
+        ] {
+            assert!(
+                make_project(&projects, bad, None).is_err(),
+                "“{bad}” refused"
+            );
+        }
     }
 
     #[test]
