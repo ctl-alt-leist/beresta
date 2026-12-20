@@ -134,6 +134,9 @@ pub enum Choice {
     OpenVault,
     /// Opens a note by name.
     QuickOpen,
+    /// Closes the open note, or the reader, PDF, or image shown, leaving
+    /// the desk empty.
+    Close,
     /// Makes a new note beside the open one, and starts naming it.
     NewNote,
     /// Makes a new folder beside the open note, and starts naming it.
@@ -227,6 +230,7 @@ impl Choice {
             Self::Quit => Deed::Quit,
             Self::OpenVault => press("o", COMMAND | shift),
             Self::QuickOpen => press("p", COMMAND),
+            Self::Close => press("w", COMMAND),
             Self::NewNote => press("n", COMMAND),
             Self::NewFolder => press("n", COMMAND | shift),
             Self::File(action) => Deed::File(action),
@@ -364,6 +368,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Open Note…", Choice::QuickOpen),
                 Item("Open Vault…", Choice::OpenVault),
+                Item("Close Note", Choice::Close),
                 Separator,
                 Item("Save", Choice::Save),
                 Menu(

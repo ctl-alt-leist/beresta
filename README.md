@@ -69,6 +69,7 @@ beresta-app <folder>        # open a folder in the app
 | --------------------- | ------------------------------------------------------------ |
 | ⌘O / ⌘P               | Open note                                                    |
 | ⌘⇧O                   | Open another vault                                           |
+| ⌘W                    | Close the note, leaving the desk empty                       |
 | ⌘S                    | Save now (notes also save as you pause)                      |
 | ⌘\                    | Show or hide the sidebar                                     |
 | ⌘F / ⌘⇧F              | Find in the note / search every note                         |

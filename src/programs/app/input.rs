@@ -63,6 +63,9 @@ impl Workspace {
         } else if letter == "n" {
             self.make_new_here(modifiers.shift);
             true
+        } else if letter == "w" && !modifiers.shift {
+            self.close();
+            true
         } else if letter == "f" {
             if modifiers.shift {
                 self.show_search();
@@ -410,5 +413,25 @@ mod tests {
             workspace.choose(Choice::SyncNow, &mut clipboard),
             Chosen::Shell(Deed::SyncNow)
         );
+    }
+
+    #[test]
+    fn close_note_and_its_key_leave_the_desk_empty() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let note = vault.path().join("Note.md");
+        std::fs::write(&note, "Text.\n").expect("written");
+        let mut workspace = Workspace::new(vault.path(), (800.0, 600.0));
+        let mut clipboard = Held::default();
+
+        workspace.open(&note);
+        assert!(workspace.key(&Press::of("w", COMMAND), &mut clipboard));
+        assert!(!workspace.is_showing());
+
+        workspace.open(&note);
+        assert_eq!(
+            workspace.choose(Choice::Close, &mut clipboard),
+            Chosen::Done(true)
+        );
+        assert!(!workspace.is_showing());
     }
 }

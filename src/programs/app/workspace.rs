@@ -244,6 +244,8 @@ pub enum Control {
     /// The sync light, which tells what the last sync did while the
     /// pointer is on it.
     Sync,
+    /// The title bar's button, which closes what the desk shows.
+    Close,
 }
 
 /// How long apart, and how far, two presses may be to count as one double
@@ -835,6 +837,36 @@ impl Workspace {
         Button::in_bar("☰", self.sidebar.width() + 10.0, 0.0, TITLE)
     }
 
+    /// The title bar's quiet button at its right, which closes what the
+    /// desk shows.
+    #[must_use]
+    pub fn close_button(&self) -> Button {
+        let (left, _, width, _) = self.desk();
+
+        Button::in_bar("×", left + width - 10.0 - Button::SIZE.0, 0.0, TITLE).in_color(MUTED)
+    }
+
+    /// Whether the desk shows anything: a note, the reader, or a PDF or an
+    /// image.
+    #[must_use]
+    pub fn is_showing(&self) -> bool {
+        self.note.is_some() || self.reading.is_some() || self.paged.is_some()
+    }
+
+    /// Closes whatever the desk shows, saving the note first and keeping
+    /// its editor for when it opens again, and leaves the desk empty.
+    pub fn close(&mut self) {
+        self.save();
+        if let Some(left) = self.note.take() {
+            self.keep(left);
+        }
+        self.reading = None;
+        self.paged = None;
+        self.find = None;
+        self.message = None;
+        self.sidebar.active = None;
+    }
+
     /// The button at `point`, if any.
     #[must_use]
     pub fn control_at(&self, (x, y): (f32, f32)) -> Option<Control> {
@@ -855,8 +887,11 @@ impl Workspace {
         let on_light = y >= self.size.1 - STATUS
             && x >= desk_left + desk_width - LIGHT_SLOT
             && self.light.shown(Instant::now()).is_some();
+        let on_close = self.is_showing() && self.close_button().contains((x, y));
         if on_vault {
             Some(Control::Vault)
+        } else if on_close {
+            Some(Control::Close)
         } else if self.sidebar_button().contains((x, y)) {
             Some(Control::Sidebar)
         } else if on_view {
@@ -1173,6 +1208,7 @@ impl Workspace {
             Control::Citations => self.toggle_citations(),
             Control::Profile => self.offer_profiles(point),
             Control::Sync => {}
+            Control::Close => self.close(),
         }
     }
 
@@ -2175,8 +2211,8 @@ impl Workspace {
         })
     }
 
-    /// The title bar: the sidebar's button, and the note's name centered
-    /// over the main column.
+    /// The title bar: the sidebar's button, the note's name centered over
+    /// the main column, and the button that closes it.
     fn title_bar(&mut self) -> Vec<Item> {
         let (left, _, width, _) = self.desk();
         let look = LabelLook::PLAIN.in_color(MUTED);
@@ -2186,6 +2222,10 @@ impl Workspace {
         ];
         let is_hovered = self.hovered == Some(Control::Sidebar);
         items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
+        if self.is_showing() {
+            let is_hovered = self.hovered == Some(Control::Close);
+            items.extend(self.close_button().items(&mut self.ui, is_hovered));
+        }
         let pdf_name = self.shown_file().and_then(|path| {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -3451,6 +3491,49 @@ mod tests {
             workspace.desk(),
             (0.0, TITLE, 1200.0, 800.0 - TITLE - STATUS)
         );
+    }
+
+    #[test]
+    fn the_close_button_empties_the_desk_and_shows_only_while_something_is_open() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let note = root.path().join("One.md");
+        workspace.open(&note);
+        let pane = workspace.note.as_mut().expect("open");
+        pane.editor.set_has_cursor(true);
+        pane.key(
+            crate::note::Action::Type("Edited ".to_owned()),
+            Instant::now(),
+        );
+        assert!(workspace.is_showing());
+        let (x, y) = workspace.close_button().origin;
+        assert!(
+            x > workspace.sidebar_button().origin.0,
+            "at the bar's right"
+        );
+        assert!(workspace.hover((x + 2.0, y + 2.0)));
+        workspace.press((x + 2.0, y + 2.0), false);
+        assert!(!workspace.is_showing(), "the desk is empty");
+        assert_eq!(workspace.sidebar.active, None);
+        assert!(
+            std::fs::read_to_string(&note)
+                .expect("read")
+                .contains("Edited "),
+            "the note is saved as it closes"
+        );
+        assert_eq!(
+            workspace.control_at((x + 2.0, y + 2.0)),
+            None,
+            "no button over nothing"
+        );
+        assert_eq!(
+            workspace.kept.len(),
+            1,
+            "its editor, with its history, is kept"
+        );
+
+        // Opened again, it takes back the editor it closed with.
+        workspace.open(&note);
+        assert_eq!(workspace.kept.len(), 0);
     }
 
     #[test]

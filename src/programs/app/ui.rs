@@ -208,6 +208,8 @@ pub struct Button {
     pub origin: (f32, f32),
     /// Its glyph.
     pub glyph: &'static str,
+    /// Its glyph's color.
+    pub color: Color,
 }
 
 impl Button {
@@ -221,7 +223,14 @@ impl Button {
         Self {
             origin: (left, top + 0.5 * (height - Self::SIZE.1)),
             glyph,
+            color: TEXT,
         }
+    }
+
+    /// The button with its glyph in `color`.
+    #[must_use]
+    pub const fn in_color(self, color: Color) -> Self {
+        Self { color, ..self }
     }
 
     /// Whether `point` is on it.
@@ -236,7 +245,7 @@ impl Button {
     pub fn items(&self, ui: &mut Ui, is_hovered: bool) -> Vec<Item> {
         let look = LabelLook {
             size: 15.0,
-            ..LabelLook::PLAIN
+            ..LabelLook::PLAIN.in_color(self.color)
         };
         let glyph_width = ui.width(self.glyph, look);
         let (left, top) = self.origin;
