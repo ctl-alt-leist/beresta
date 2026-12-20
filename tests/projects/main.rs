@@ -330,3 +330,34 @@ fn an_author_is_a_name_or_a_name_and_an_affiliation() {
         [placed]
     );
 }
+
+#[test]
+fn references_that_cannot_be_read_leave_citations_unresolved_and_say_so() {
+    let copy = tempfile::tempdir().expect("a folder");
+    copy_tree(&structure(), copy.path());
+    let information = copy.path().join("+document.toml");
+    let text = std::fs::read_to_string(&information).expect("read");
+    let elsewhere = text
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("references") {
+                "references = \"/nowhere/on/this/device/+library.toml\"".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&information, elsewhere).expect("written");
+
+    let project = Project::open(copy.path(), None).expect("it opens all the same");
+    assert!(project.bibliography.is_none());
+    assert!(
+        project
+            .issues
+            .iter()
+            .any(|issue| issue.message.contains("/nowhere/on/this/device")),
+        "{:?}",
+        project.issues
+    );
+}

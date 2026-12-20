@@ -67,12 +67,25 @@ impl Project {
             Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?
                 .with_style(document.style.as_ref(), &mut issues);
         issues.extend(profile::misplaced(&root));
+        // A references file that cannot be had, such as one another device
+        // keeps, leaves the citations unresolved rather than the document
+        // unbuilt.
         let bibliography = document
             .references
             .as_deref()
             .filter(|file| !file.is_empty())
-            .map(|file| Bibliography::read(&normalize(&root.join(file)), &mut issues))
-            .transpose()?;
+            .and_then(
+                |file| match Bibliography::read(&normalize(&root.join(file)), &mut issues) {
+                    Ok(bibliography) => Some(bibliography),
+                    Err(error) => {
+                        issues.push(Issue::new(
+                            "+document.toml",
+                            format!("its references cannot be read, so citations are left unresolved: {error}"),
+                        ));
+                        None
+                    }
+                },
+            );
         let contents = tree::read_contents(&root, Path::new(""))?;
         let notes = tree::note_places(&contents);
 
