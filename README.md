@@ -60,7 +60,8 @@ uv sync            # build the Python package into .venv, for `import beresta`
 ```
 
 Running `make install-app` again updates the installed app in place. The iPad app is built with Xcode, as
-[Development](docs/10.%20Development.md) describes.
+[Development](docs/10.%20Development.md) describes, and [Using the iPad](docs/11.%20Using%20the%20iPad.md) shows it in
+use.
 
 ## Using it
 
