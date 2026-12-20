@@ -520,6 +520,7 @@ dependencies = [
  "beresta-app",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "uniffi",
  "vello",
 ]

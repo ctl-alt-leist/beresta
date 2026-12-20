@@ -14,6 +14,8 @@ final class ShellView: UIView {
     /// Asks the writer for a folder to open as the vault, beginning at the
     /// one given.
     private let pickVault: (URL?) -> Void
+    /// The note to open once the workspace is made.
+    private let opening: URL?
     private var shell: Shell?
     /// The zoom step a pinch began at.
     private var pinchStart: UInt32 = 0
@@ -36,7 +38,8 @@ final class ShellView: UIView {
         self?.redraw()
     }
 
-    init(projects: URL, vault: URL, syncFolder: URL?, pickVault: @escaping (URL?) -> Void) {
+    init(projects: URL, vault: URL, syncFolder: URL?, opening: URL? = nil, pickVault: @escaping (URL?) -> Void) {
+        self.opening = opening
         self.projects = projects
         self.vault = vault
         self.syncFolder = syncFolder
@@ -74,6 +77,9 @@ final class ShellView: UIView {
                     pasteboard: SystemPasteboard()
                 )
                 shell = made
+                if let opening {
+                    made.open(path: opening.path)
+                }
                 if let syncFolder {
                     syncing = Syncing(shell: made, folder: syncFolder) { [weak self] in
                         self?.redraw()
@@ -154,6 +160,11 @@ final class ShellView: UIView {
     func chooseProfile(_ n: Int) {
         shell?.chooseProfile(n: UInt32(n))
         redraw()
+    }
+
+    /// Saves the open note, before the view is let go.
+    func save() {
+        shell?.save()
     }
 
     /// Opens the folder at `url` as the vault.

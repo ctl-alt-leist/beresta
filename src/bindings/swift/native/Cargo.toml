@@ -22,6 +22,7 @@ path = "bindgen.rs"
 beresta = { path = "../../../engine", features = ["screen"] }
 beresta-app = { path = "../../../programs/app" }
 thiserror = "2.0.21"
+toml = "1.2.3"
 uniffi = { version = "0.33", features = ["cli"] }
 vello = "0.12.1"
 

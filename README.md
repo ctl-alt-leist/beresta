@@ -6,6 +6,14 @@ that prints.
 
 ![Beresta showing a paper set in the Physical Review style](docs/+figures/app.png)
 
+*Beresta* is Russian for birch bark, on which the people of medieval Novgorod scratched their letters, notes, and
+lessons with a stylus, some thousand of which survive. The one behind Beresta's empty desk, drawn in `art/`, reads in
+Old East Slavic, in early Cyrillic letters:
+
+> МЫШЛЮ ТѢМЬ ЖЕ ПИШУ
+>
+> *I think; by that indeed I write.*
+
 ## What it is
 
 - **The app** (macOS and iPad) edits a note in place. Every equation, figure, table, citation, and cross-reference is
@@ -27,7 +35,9 @@ that prints.
   own article and book, and a library of journals' (Physical Review, JHEP, SciPost, Quantum, and others), each read from
   its LaTeX class. See [Presentation](docs/6.%20Presentation.md).
 - **History and sync are built in.** Each project keeps its own history on every device and syncs over a folder, an S3
-  bucket, or WebDAV, with no server to run. See [History and Sync](docs/8.%20History%20and%20Sync.md).
+  bucket, or WebDAV, with no server to run. The projects stay wherever the writer keeps them, out of iCloud; only their
+  histories pass through iCloud Drive › Beresta, to the Mac and the iPad alike. See
+  [History and Sync](docs/8.%20History%20and%20Sync.md).
 
 A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
 [source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
@@ -55,11 +65,12 @@ Running `make install-app` again updates the installed app in place. The iPad ap
 ## Using it
 
 ```bash
-beresta build <project>     # the PDF, written beside what was built
-beresta check <project>     # problems in the notes, references, and profiles
-beresta format <project>    # tables aligned and lines wrapped
-beresta sync --start        # sync the projects here
-beresta-app <folder>        # open a folder in the app
+beresta build <project>        # the PDF, written beside what was built
+beresta check <project>        # problems in the notes, references, and profiles
+beresta format <project>       # tables aligned and lines wrapped
+beresta sync --start           # sync the projects here
+beresta sync --background on   # and keep them in step from login on
+beresta-app <folder>           # open a folder in the app
 ```
 
 <details>

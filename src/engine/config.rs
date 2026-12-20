@@ -40,14 +40,14 @@ pub fn state_folder() -> Option<PathBuf> {
 
 /// The configuration folder: as `BERESTA_CONFIG_DIR` says; or else
 /// `$XDG_CONFIG_HOME/beresta`; or else `~/.config/beresta`. On iPadOS, whose
-/// home is the app's own folder, it is the app's `Documents`, which the
-/// Files app shows as On My iPad › Beresta, so the writer can put a profile,
-/// a list of words, or a font there as on the Mac.
+/// home is the app's own folder, it is `.config` in the app's `Documents`,
+/// which the Files app shows as On My iPad › Beresta: hidden, as on the Mac,
+/// so that the folder shows the writer's projects and nothing of Beresta's.
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let system = if cfg!(target_os = "ios") {
-        home.map(|home| home.join("Documents"))
+        home.map(|home| home.join("Documents").join(".config"))
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)

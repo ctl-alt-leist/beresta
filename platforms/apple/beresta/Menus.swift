@@ -13,6 +13,8 @@ enum Menus {
         for identifier in replaced {
             builder.remove(menu: identifier)
         }
+        let home = UICommand(title: "Projects", action: #selector(RootController.goHome))
+        builder.insertChild(UIMenu(options: .displayInline, children: [home]), atEndOfMenu: .application)
         var after = UIMenu.Identifier.application
         for menu in tree(menus(), depth: 0) {
             builder.insertSibling(menu, afterMenu: after)
