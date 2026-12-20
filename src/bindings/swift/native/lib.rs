@@ -670,9 +670,11 @@ impl Shell {
         let workspace = &inner.workspace;
         let root = workspace.vault.root.clone();
         let mut remembered = inner.remembered.clone();
-        if let Some(note) = workspace.note_path() {
-            remembered.notes.insert(root.clone(), note);
-        }
+        // A vault left with nothing open opens with nothing open.
+        match workspace.note_path() {
+            Some(note) => remembered.notes.insert(root.clone(), note),
+            None => remembered.notes.remove(&root),
+        };
         remembered.vault = Some(root);
         remembered.zoom_step = Some(workspace.zoom_step);
         remembered.spelling = Some(workspace.spelling.is_on);
@@ -1118,6 +1120,43 @@ mod tests {
         let again = open();
         assert_eq!(again.zoom_step(), 6);
         assert_eq!(again.note().as_deref(), Some(&*note.to_string_lossy()));
+    }
+
+    #[test]
+    fn a_vault_left_with_nothing_open_opens_with_nothing_open() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let state = tempfile::tempdir().expect("a folder");
+        std::fs::write(vault.path().join("Note.md"), "Text.\n").expect("written");
+        let note = vault.path().canonicalize().expect("real").join("Note.md");
+        let open = || {
+            let path = vault.path().to_string_lossy();
+            let held = Arc::new(Held::default());
+            Shell::with_state(
+                &path,
+                &path,
+                (1200.0, 800.0),
+                2.0,
+                held,
+                Some(state.path().to_owned()),
+            )
+        };
+        let shell = open();
+        shell.open(&note.to_string_lossy());
+        drop(shell);
+        assert!(open().note().is_some(), "the open note is remembered");
+
+        let shell = open();
+        let close = KeyPress {
+            key: "w".to_owned(),
+            text: None,
+            shift: false,
+            control: false,
+            alt: false,
+            command: true,
+        };
+        assert!(shell.key(close));
+        drop(shell);
+        assert_eq!(open().note(), None, "and a closed one forgotten");
     }
 
     #[test]

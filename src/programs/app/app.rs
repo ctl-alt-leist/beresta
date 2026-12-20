@@ -321,9 +321,11 @@ impl App {
     fn remember(&mut self) {
         if let Mode::Workspace(workspace) = &self.mode {
             let root = workspace.vault.root.clone();
-            if let Some(note) = workspace.note_path() {
-                self.remembered.notes.insert(root.clone(), note);
-            }
+            // A vault left with nothing open opens with nothing open.
+            match workspace.note_path() {
+                Some(note) => self.remembered.notes.insert(root.clone(), note),
+                None => self.remembered.notes.remove(&root),
+            };
             self.remembered.vault = Some(root);
             if let Some(folder) = &self.state_folder {
                 self.remembered.save(folder);

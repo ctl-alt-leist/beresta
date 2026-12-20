@@ -63,12 +63,18 @@ mod bar {
             };
             append(
                 &app,
-                &PredefinedMenuItem::about(Some("About beresta"), Some(about)),
+                &PredefinedMenuItem::about(
+                    Some(&format!("About {}", beresta_app::TITLE)),
+                    Some(about),
+                ),
             );
             append(&app, &PredefinedMenuItem::separator());
             append(&app, &PredefinedMenuItem::services(None));
             append(&app, &PredefinedMenuItem::separator());
-            append(&app, &PredefinedMenuItem::hide(Some("Hide beresta")));
+            append(
+                &app,
+                &PredefinedMenuItem::hide(Some(&format!("Hide {}", beresta_app::TITLE))),
+            );
             append(&app, &PredefinedMenuItem::hide_others(None));
             append(&app, &PredefinedMenuItem::show_all(None));
             append(&app, &PredefinedMenuItem::separator());
