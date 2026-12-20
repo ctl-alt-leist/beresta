@@ -14,12 +14,12 @@ test:
 lint: python
 	cargo fmt --check
 	cargo clippy --workspace --all-targets -- -D warnings
-	uv run ruff check src/bindings/python tests/python tools
-	uv run ruff format --check src/bindings/python tests/python tools
+	uv run ruff check src/bindings/python tests/python tools art
+	uv run ruff format --check src/bindings/python tests/python tools art
 
 format:
 	cargo fmt
-	uv run ruff format src/bindings/python tests/python tools
+	uv run ruff format src/bindings/python tests/python tools art
 
 python:
 	uv sync

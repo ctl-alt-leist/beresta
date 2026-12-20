@@ -1,0 +1,9 @@
+[project]
+name = "beresta-art"
+version = "0.1.0"
+description = "Beresta's artwork: the birch-bark letter, drawn in ink with morphis"
+requires-python = ">=3.12"
+dependencies = ["morphis>=0.19"]
+
+[tool.uv]
+package = false

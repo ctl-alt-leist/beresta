@@ -1,0 +1,84 @@
+# The birch-bark letter: what is written on it, the bark it is scratched into, how the
+# sheet bends, how it is seen, and the soft background made from the drawing.
+# Lengths on the sheet are fractions of its height unless they say otherwise.
+
+seed = 1729
+
+[writing]
+# Old East Slavic, as the Novgorod letters were written: мышлю, тѣмь же пишу,
+# "I think, therefore I write". One word to a line, scratched with a stylus.
+lines = ["МЫШЛЮ", "ТѢМЬ ЖЕ", "ПИШУ"]
+height = 0.18           # a capital's height
+leading = 0.26          # baseline to baseline
+origin = [0.17, 0.27]    # the first baseline's start, from the sheet's left and top
+tracking = 0.3          # space after each letter, in letter heights
+space = 0.55            # a word space, in letter heights
+groove = 0.0105         # half the width of a scratch
+depth = 0.0028          # how deep a scratch is, in units of the sheet's width
+jitter = 0.018          # the hand's waver at each point, in letter heights
+tilt = 3.0              # the spread of each letter's lean, in degrees
+
+[sheet]
+width = 7.0             # in drawing units; the height follows from aspect
+aspect = 1.72           # width over height
+raster = 1100           # rows of the texture the sheet is painted from
+cells = 520             # mesh cells across the sheet
+inset = 0.035           # room around the sheet for its ragged edge
+ragged = 0.007          # how far the edges wander
+nicks = 9               # small tears along the edges
+
+[bend]
+curl = 0.42             # the rise of the sheet's ends, curling along the grain
+sag = 0.1               # a slight bow across the grain
+twist = 0.12            # the corners lifting unevenly
+lift = 0.16             # the ends turning up a little more sharply
+
+[bark]
+# The inner face of fresh birch bark, from its darkest to its lightest; taken from a
+# Novgorod letter and lightened a little, being less worn.
+palette = ["#6a281c", "#82382a", "#974a34", "#a75b3e", "#b8704a", "#c98c5a", "#d8a06c"]
+tone = 0.5              # the bark's middle tone along the palette
+mottle = 0.1            # broad uneven color
+bands = 0.08            # faint vertical bands, where the bark was pressed
+grain = 0.035           # fine horizontal grain
+glow = 0.1              # the lighter middle of the sheet
+edge_darkening = 0.22
+scratch_darkening = 0.62
+lenticel_darkening = 0.6
+relief = 0.0001          # the grain's height, in units of the sheet's width
+shading = 1.6           # how strongly a raking light shows the scratches in the color
+light = [-0.75, 0.55, 0.36]  # toward the light: sheet right, sheet up, out of the sheet
+
+[lenticels]
+count = 210             # the dark horizontal dashes birch bark breathes through
+length = [0.02, 0.12]   # in units of the sheet's height
+thickness = 0.0055
+depth = 0.0015          # in units of the sheet's width
+
+[view]
+# As the app's icon sees its sheet: turned in its plane and seen from a shallow angle.
+azimuth = -28.0
+elevation = 42.0
+distance = 30.0
+fov = 14.0
+light = [1.0, 0.0, 0.0]  # for the ink's own shading, in the camera's frame: along the
+                         # sheet, so its color is the bark's and only the curl shades it
+margin = 0.025          # around the sheet, as a fraction of the drawing's width
+
+[render]
+width = 11.0            # inches
+dpi = 260
+outline = "regular"     # the pen line around the sheet
+outline_level = 0.85
+scratches = "fine"      # the pen traced along each scratch
+scratch_level = 0.7
+lenticels = "hair"
+lenticel_level = 0.55
+
+[[backgrounds]]
+# The app's desk, the color around the pages, with the letter barely in it.
+name = "desk"
+color = "#e8e6e1"
+strength = 0.075        # how much of the drawing shows
+blur = 2.2              # softening, in pixels of the drawing
+saturation = 0.35       # how much of the bark's color is kept
