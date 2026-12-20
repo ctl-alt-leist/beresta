@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the app and installs it.
 #
-# On macOS it assembles beresta.app and installs it to /Applications, replacing
+# On macOS it assembles Beresta.app and installs it to /Applications, replacing
 # the contents of the copy there rather than the copy, so a Dock item that
 # points at it keeps working and opens the new build. A running copy is asked
 # to quit first (it saves on closing) and is reopened afterwards.
@@ -17,6 +17,9 @@ set -e
 cd "$(dirname "$0")/.."
 
 NAME="beresta"
+# The name a person reads: the bundle in /Applications, the menu bar, the
+# desktop entry. The rest is code and stays lowercase.
+TITLE="Beresta"
 EXECUTABLE="beresta-app"
 BUILT="target/release/$EXECUTABLE"
 COMMAND="target/release/beresta"
@@ -32,8 +35,8 @@ if [ ! -x "$BUILT" ] || [ ! -x "$COMMAND" ]; then
 fi
 
 install_macos() {
-    BUNDLE="target/release/bundle/$NAME.app"
-    TARGET="/Applications/$NAME.app"
+    BUNDLE="target/release/bundle/$TITLE.app"
+    TARGET="/Applications/$TITLE.app"
 
     rm -rf "$BUNDLE"
     mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
@@ -51,9 +54,9 @@ install_macos() {
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>$NAME</string>
+    <string>$TITLE</string>
     <key>CFBundleDisplayName</key>
-    <string>$NAME</string>
+    <string>$TITLE</string>
     <key>CFBundleIdentifier</key>
     <string>org.beresta.app</string>
     <key>CFBundleExecutable</key>
@@ -84,13 +87,13 @@ PLIST
     WAS_RUNNING=0
     if pgrep -xq "$EXECUTABLE"; then
         WAS_RUNNING=1
-        osascript -e "tell application \"$NAME\" to quit" > /dev/null 2>&1 || true
+        osascript -e "tell application \"$TITLE\" to quit" > /dev/null 2>&1 || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             pgrep -xq "$EXECUTABLE" || break
             sleep 0.5
         done
         if pgrep -xq "$EXECUTABLE"; then
-            echo "install: $NAME is still running; quit it and run again" >&2
+            echo "install: $TITLE is still running; quit it and run again" >&2
             exit 1
         fi
     fi
@@ -122,7 +125,7 @@ install_linux() {
     cat > "$DATA/applications/$NAME.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=$NAME
+Name=$TITLE
 Comment=Write and read a vault of notes
 Exec=$HOME/.local/bin/$EXECUTABLE %f
 Icon=$DATA/$NAME/icon.png

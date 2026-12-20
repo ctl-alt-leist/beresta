@@ -540,10 +540,10 @@ mod tests {
     #[test]
     fn the_agent_runs_this_command_in_the_background_and_writes_to_its_log() {
         let plist = agent_plist(
-            Path::new("/Applications/beresta.app/Contents/MacOS/beresta"),
+            Path::new("/Applications/Beresta.app/Contents/MacOS/beresta"),
             Path::new("/a & b/sync.log"),
         );
-        assert!(plist.contains("<string>/Applications/beresta.app/Contents/MacOS/beresta</string>\n        <string>sync</string>\n        <string>--watch</string>"));
+        assert!(plist.contains("<string>/Applications/Beresta.app/Contents/MacOS/beresta</string>\n        <string>sync</string>\n        <string>--watch</string>"));
         assert!(plist.contains("<string>/a &amp; b/sync.log</string>"));
         assert!(plist.contains("<key>KeepAlive</key>\n    <true/>"));
     }

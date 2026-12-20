@@ -44,7 +44,7 @@ on. It is young and changing quickly; [the plan](docs/1.%20Plan.md) has the orde
 Beresta builds from source with Rust (stable) and [uv](https://docs.astral.sh/uv/), on macOS or Linux.
 
 ```bash
-make install-app   # build the app and install it to /Applications/beresta.app (or ~/.local/bin on Linux)
+make install-app   # build the app and install it to /Applications/Beresta.app (or ~/.local/bin on Linux)
 make install       # install the beresta command with cargo
 uv sync            # build the Python package into .venv, for `import beresta`
 ```

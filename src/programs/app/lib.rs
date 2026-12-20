@@ -3,6 +3,10 @@
 //! panels, each saying what it draws as items. A shell gives it a window,
 //! keys, and a clipboard: the macOS app in `main.rs`, and the iPad's in Swift.
 
+/// The app's name as a person reads it: the window, the menu bar, the About
+/// box. The command, crates, and paths stay lowercase.
+pub const TITLE: &str = "Beresta";
+
 pub mod completing;
 pub mod context_menu;
 pub mod devices;

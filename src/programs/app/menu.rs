@@ -49,15 +49,15 @@ mod bar {
             let menu = Menu::new();
             let mut built = Built::default();
 
-            let app = Submenu::new("beresta", true);
+            let app = Submenu::new(beresta_app::TITLE, true);
             let quit = MenuItem::new(
-                "Quit beresta",
+                format!("Quit {}", beresta_app::TITLE),
                 true,
                 Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)),
             );
             built.choices.push((quit.id().clone(), Choice::Quit));
             let about = AboutMetadata {
-                name: Some("beresta".to_owned()),
+                name: Some(beresta_app::TITLE.to_owned()),
                 version: Some(env!("CARGO_PKG_VERSION").to_owned()),
                 ..AboutMetadata::default()
             };

@@ -190,7 +190,7 @@ impl App {
             None
         };
         let mut app = Self::with_mode(
-            "beresta".to_owned(),
+            beresta_app::TITLE.to_owned(),
             Mode::Welcome(Box::new(Ui::new())),
             WINDOW,
             state_folder,
@@ -334,7 +334,7 @@ impl App {
     fn update_title(&mut self) {
         self.title = match &self.mode {
             Mode::Workspace(workspace) => workspace.title(),
-            Mode::Welcome(_) => "beresta".to_owned(),
+            Mode::Welcome(_) => beresta_app::TITLE.to_owned(),
             Mode::Pages { .. } => self.title.clone(),
         };
         if let Some((window, _)) = &self.window {
@@ -738,7 +738,7 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
         size: 28.0,
         ..LabelLook::PLAIN.at_weight(600)
     };
-    let title_width = ui.width("beresta", title);
+    let title_width = ui.width(beresta_app::TITLE, title);
     let (left, top) = button_origin(window_size);
     let button = LabelLook::PLAIN.at_weight(500);
     let label = "Open a Folder…";
@@ -747,7 +747,7 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
     let hint_text = "Choose the folder that holds your notes. ⌘O";
     let hint_width = ui.width(hint_text, hint);
     let mut items = ui.label(
-        "beresta",
+        beresta_app::TITLE,
         title,
         (0.5 * (width - title_width), 0.5 * height - 28.0),
         width,

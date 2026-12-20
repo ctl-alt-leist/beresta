@@ -450,7 +450,7 @@ def mac():
     outs = [
         ("cargo build --release", "the app and the beresta command, built for this Mac"),
         (
-            "/Applications/beresta.app",
+            "/Applications/Beresta.app",
             (
                 "replaced in place: Contents/MacOS holds beresta-app, the window, and beresta, the "
                 "command the background sync runs"
