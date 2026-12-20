@@ -134,7 +134,7 @@ impl App {
             title,
             mode,
             window_size,
-            painter: Painter::new(),
+            painter: beresta_app::backdrop::painter(),
             scene: Scene::new(),
             modifiers: ModifiersState::default(),
             pointer: (0.0, 0.0),

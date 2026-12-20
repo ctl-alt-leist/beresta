@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use beresta::document::layout::pages::{Item, Page};
+use beresta::document::layout::units::Color;
 use beresta::document::model::CitationStyle;
 
+use crate::backdrop;
 use crate::context_menu::{ContextMenu, Offer};
 use crate::files::{self, FileAction, Renaming};
 use crate::find::{FindBar, SearchPanel};
@@ -25,7 +27,7 @@ use crate::sidebar::{HEADER, WIDTH};
 use crate::spelling::{Sources, Spelling};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
-use crate::view::PageView;
+use crate::view::{DESK, PageView};
 use beresta::document::layout::fonts::FontBook;
 use beresta::document::render::screen::PAPER;
 use beresta::document::render::svg;
@@ -42,6 +44,17 @@ pub const STATUS: f32 = 24.0;
 
 /// The status bar's text size.
 const STATUS_SIZE: f32 = 11.0;
+/// The empty desk's hint, a step softer than the muted gray, so that the
+/// bark is what the eye finds first.
+const HINT: Color = Color {
+    red: 0xad,
+    green: 0xa6,
+    blue: 0x9e,
+};
+
+/// How far the empty desk's hint sits from its lower-left corner.
+const HINT_MARGIN: f32 = 22.0;
+
 /// The sync light: a dot, its size, and the slot at the status bar's right
 /// end where the pointer finds it.
 const LIGHT: &str = "●";
@@ -2131,20 +2144,15 @@ impl Workspace {
     pub fn chrome_items(&mut self) -> Vec<Item> {
         let (left, _, width, desk_height) = self.desk();
         let mut items = Vec::new();
-        if self.note.is_none() && self.paged.is_none() {
+        if !self.is_showing() {
+            items.extend(backdrop::items((left, TITLE), (width, desk_height)));
             let look = LabelLook {
-                size: 15.0,
-                ..LabelLook::PLAIN.in_color(MUTED)
+                size: 13.0,
+                ..LabelLook::PLAIN.in_color(HINT)
             };
             let hint = "Open a note from the sidebar, or press ⌘O.";
-            let hint_width = self.ui.width(hint, look);
-            let x = left + 0.5 * (width - hint_width).max(0.0);
-            items.extend(self.ui.label(
-                hint,
-                look,
-                (x, ui::baseline_in(TITLE, desk_height, look)),
-                width,
-            ));
+            let corner = (left + HINT_MARGIN, TITLE + desk_height - HINT_MARGIN);
+            items.extend(self.ui.label(hint, look, corner, width));
         }
         if !self.sidebar.is_hidden {
             let is_hovered = self.hovered == Some(Control::Vault);
@@ -2211,14 +2219,26 @@ impl Workspace {
         })
     }
 
+    /// The color of the title and status bars and of their rules: the
+    /// paper's over a note, and the desk's, unruled, over an empty desk, so
+    /// that it runs from the top of the window to the bottom.
+    fn bar_colors(&self) -> (Color, Color) {
+        if self.is_showing() {
+            (PAPER, FAINT)
+        } else {
+            (DESK, DESK)
+        }
+    }
+
     /// The title bar: the sidebar's button, the note's name centered over
     /// the main column, and the button that closes it.
     fn title_bar(&mut self) -> Vec<Item> {
         let (left, _, width, _) = self.desk();
         let look = LabelLook::PLAIN.in_color(MUTED);
+        let (ground, rule) = self.bar_colors();
         let mut items = vec![
-            ui::fill((left, 0.0), (width, TITLE), PAPER),
-            ui::fill((left, TITLE - 1.0), (width, 1.0), FAINT),
+            ui::fill((left, 0.0), (width, TITLE), ground),
+            ui::fill((left, TITLE - 1.0), (width, 1.0), rule),
         ];
         let is_hovered = self.hovered == Some(Control::Sidebar);
         items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
@@ -2261,9 +2281,10 @@ impl Workspace {
             ..LabelLook::PLAIN.in_color(MUTED)
         };
         let baseline = ui::baseline_in(top, STATUS, look);
+        let (ground, rule) = self.bar_colors();
         let mut items = vec![
-            ui::fill((left, top), (width, STATUS), PAPER),
-            ui::fill((left, top), (width, 1.0), FAINT),
+            ui::fill((left, top), (width, STATUS), ground),
+            ui::fill((left, top), (width, 1.0), rule),
         ];
         let right = self.note.as_ref().map_or_else(Vec::new, |pane| {
             let (line, column) = pane.line_and_column();
@@ -2730,6 +2751,21 @@ mod tests {
         workspace.press_at((x - 10.0, on_text.1), false, start + Duration::from_secs(4));
         workspace.release();
         assert!(!workspace.note.as_ref().expect("a note").editor.has_cursor());
+    }
+
+    #[test]
+    fn an_empty_desk_shows_the_bark_and_runs_under_the_bars() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let has_bark = |workspace: &mut Workspace| {
+            workspace.chrome_items().iter().any(
+                |item| matches!(item, Item::Image { path, .. } if path.as_os_str() == backdrop::NAME),
+            )
+        };
+        assert!(has_bark(&mut workspace));
+        assert_eq!(workspace.bar_colors(), (DESK, DESK));
+        workspace.open(&root.path().join("One.md"));
+        assert!(!has_bark(&mut workspace));
+        assert_eq!(workspace.bar_colors(), (PAPER, FAINT));
     }
 
     #[test]

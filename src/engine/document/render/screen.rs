@@ -69,6 +69,17 @@ impl Painter {
         }
     }
 
+    /// Holds the picture encoded in `bytes` under `name`, as though read
+    /// from a file of that name, so a picture built into a program is drawn
+    /// as an image at that path is. Bytes that are not a picture leave
+    /// nothing to draw.
+    pub fn hold(&mut self, name: &Path, bytes: &[u8]) {
+        let decoded = image::load_from_memory(bytes)
+            .ok()
+            .map(|picture| raster(picture.into_rgba8()));
+        self.images.insert(name.to_owned(), decoded);
+    }
+
     /// Lets go of the images at `paths`, so each is read again from its
     /// file where it is next drawn.
     pub fn forget(&mut self, paths: &[PathBuf]) {
@@ -165,39 +176,52 @@ const SVG_PIXELS: f32 = 2400.0;
 /// An image file decoded to pixels, or none when it cannot be read: an SVG
 /// is drawn to pixels first.
 fn decode(path: &Path) -> Option<ImageData> {
-    let (pixels, width, height) = if svg::is_svg(path) {
-        let tree = svg::read(path).ok()?;
-        let size = tree.size();
-        let scale = SVG_PIXELS / size.width().max(size.height());
-        let pixels = size.to_int_size().scale_by(scale)?;
-        let mut canvas = resvg::tiny_skia::Pixmap::new(pixels.width(), pixels.height())?;
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::from_scale(scale, scale),
-            &mut canvas.as_mut(),
-        );
-        let (width, height) = (canvas.width(), canvas.height());
-        // The canvas holds premultiplied color; the brush is told so.
-        (canvas.take(), width, height)
+    if svg::is_svg(path) {
+        vector(path)
     } else {
-        let pixels = image::open(path).ok()?.into_rgba8();
-        let (width, height) = pixels.dimensions();
-        (pixels.into_raw(), width, height)
-    };
-    let alpha_type = if svg::is_svg(path) {
-        ImageAlphaType::AlphaPremultiplied
-    } else {
-        ImageAlphaType::Alpha
-    };
-    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels);
+        image::open(path)
+            .ok()
+            .map(|picture| raster(picture.into_rgba8()))
+    }
+}
 
+/// An SVG drawn to pixels, its longer side `SVG_PIXELS` across.
+fn vector(path: &Path) -> Option<ImageData> {
+    let tree = svg::read(path).ok()?;
+    let size = tree.size();
+    let scale = SVG_PIXELS / size.width().max(size.height());
+    let pixels = size.to_int_size().scale_by(scale)?;
+    let mut canvas = resvg::tiny_skia::Pixmap::new(pixels.width(), pixels.height())?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut canvas.as_mut(),
+    );
+    let (width, height) = (canvas.width(), canvas.height());
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(canvas.take());
+
+    // The canvas holds premultiplied color; the brush is told so.
     Some(ImageData {
         data: Blob::new(data),
         format: ImageFormat::Rgba8,
-        alpha_type,
+        alpha_type: ImageAlphaType::AlphaPremultiplied,
         width,
         height,
     })
+}
+
+/// A picture's pixels as the brush takes them.
+fn raster(pixels: image::RgbaImage) -> ImageData {
+    let (width, height) = pixels.dimensions();
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels.into_raw());
+
+    ImageData {
+        data: Blob::new(data),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width,
+        height,
+    }
 }
 
 #[cfg(test)]

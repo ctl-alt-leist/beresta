@@ -28,6 +28,7 @@ from morphis.manifold.domain import Interval
 from morphis.manifold.patch import Patch
 from morphis.visuals.ink import PARCHMENT, Camera, Sketch
 from numpy import (
+    arange,
     array,
     asarray,
     clip,
@@ -39,6 +40,7 @@ from numpy import (
     maximum,
     minimum,
     ogrid,
+    roll,
     sin,
     sqrt,
     stack,
@@ -109,14 +111,30 @@ GLYPHS = {
 }
 
 
-def written(writing: dict, rows: int, rng: Generator) -> list[NDArray]:
+def measure(line: str, writing: dict) -> float:
+    """How wide a line is written, in letter heights, before the hand's waver."""
+    widths = [
+        writing["space"] if letter == " " else GLYPHS[letter][0] + writing["tracking"]
+        for letter in line
+    ]
+    result = sum(widths) - writing["tracking"]
+
+    return result
+
+
+def written(writing: dict, sheet: dict, rows: int, rng: Generator) -> list[NDArray]:
     """The strokes of the writing, as polylines in raster (row, column), each letter
-    leaning, sized, and set a little off the line as a hand would."""
+    leaning, sized, and set a little off the line as a hand would. The lines start
+    together at the left of a block set in from the sheet's left by a share of the
+    room the block leaves."""
     height = writing["height"] * rows
+    block = writing["height"] * max(measure(line, writing) for line in writing["lines"])
+    room = sheet["aspect"] - 2.0 * sheet["inset"] - block
+    left = (sheet["inset"] + writing["place"][0] * room) * rows
     strokes = []
     for n, line in enumerate(writing["lines"]):
-        baseline = (writing["origin"][1] + n * writing["leading"]) * rows
-        x = writing["origin"][0] * rows
+        baseline = (writing["place"][1] + n * writing["leading"]) * rows
+        x = left
         for letter in line:
             is_space = letter == " "
             if is_space:
@@ -228,7 +246,7 @@ def bark(config: dict, rng: Generator) -> dict[str, NDArray]:
     mask = clip(0.5 + inside, 0.0, 1.0)
 
     # The writing, the lenticels, and the grain
-    strokes = written(writing, rows, rng)
+    strokes = written(writing, sheet, rows, rng)
     letters = zeros(shape)
     for stroke in strokes:
         scratch(letters, stroke, writing["groove"] * rows)
@@ -338,6 +356,45 @@ def coordinates(points: NDArray, shape: tuple[int, int]) -> NDArray:
     return result
 
 
+def edged(
+    rim: NDArray, vertices: NDArray, sheet: dict, camera: Camera
+) -> tuple[NDArray, NDArray, NDArray, list[NDArray]]:
+    """The sheet's cut edge: a band hanging the sheet's thickness below its rim.
+
+    Returns the band's points (the rim and the rim lowered), its cells numbered
+    after the given vertices, a color per cell, and the runs of the lowered rim
+    whose band faces the eye, which the pen draws."""
+    count = len(rim)
+    lowered = rim - asarray([0.0, 0.0, sheet["thickness"]])
+    points = concatenate([rim, lowered])
+    first = len(vertices) + arange(count)
+    second = len(vertices) + (arange(count) + 1) % count
+    walls = stack([first, second, first + count, second + count], axis=-1)
+    color = asarray([int(sheet["edge"][2 * n + 1 : 2 * n + 3], 16) / 255 for n in range(3)])
+    wall_colors = zeros((count, 3)) + color
+
+    # A piece of the band faces the eye when its outward side does
+    along = roll(rim, -1, axis=0) - rim
+    outward = stack([along[:, 1], -along[:, 0], 0.0 * along[:, 0]], axis=-1)
+    middle = rim.mean(axis=0)
+    is_out = (outward * (rim - middle)).sum(axis=-1).mean() > 0
+    outward = outward if is_out else -outward
+    eye = asarray(camera.focal_point) + camera.distance * camera.view_direction
+    is_seen = (outward * (eye - rim)).sum(axis=-1) > 0
+    runs = []
+    start = None
+    for k in range(count + 1):
+        is_open = k < count and bool(is_seen[k])
+        if is_open and start is None:
+            start = k
+
+        elif not is_open and start is not None:
+            runs.append(lowered[start : k + 1 if k < count else count])
+            start = None
+
+    return points, walls, wall_colors, runs
+
+
 def draw(config: dict, painted: dict[str, NDArray]) -> tuple[Sketch, tuple[NDArray, NDArray]]:
     """The ink drawing, the sheet's mesh in the bark's colors and its edge in pen, and
     the page it fills, the sheet with a thin margin."""
@@ -380,16 +437,21 @@ def draw(config: dict, painted: dict[str, NDArray]) -> tuple[Sketch, tuple[NDArr
         size=(render["width"], render["width"] * span[1] / span[0]),
         seed=config["seed"],
     )
+    # The sheet and its cut edge are one surface, so the far edge falls behind the
+    # sheet and the near edge in front of it
+    points, walls, wall_colors, underside = edged(rim, mesh.vertices.data, sheet, camera)
     sketch.surface(
-        mesh.vertices.data,
-        cells[is_bark],
-        colors=[tuple(c) for c in colors[is_bark]],
+        concatenate([mesh.vertices.data, points]),
+        concatenate([cells[is_bark], walls]),
+        colors=[tuple(c) for c in concatenate([colors[is_bark], wall_colors])],
         edges=None,
         light=tuple(view["light"]),
     )
     sketch.curve(
         concatenate([rim, rim[:1]]), weight=render["outline"], level=render["outline_level"]
     )
+    for run in underside:
+        sketch.curve(run, weight=render["outline"], level=render["outline_level"])
     for polylines, weight, level in (
         (painted["strokes"], render["scratches"], render["scratch_level"]),
         (painted["dashes"], render["lenticels"], render["lenticel_level"]),
