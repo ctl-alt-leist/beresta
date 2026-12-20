@@ -22,6 +22,13 @@ enum Menus {
         }
     }
 
+    /// The menus as touch reaches them, from the sidebar's ⋯: `home`, back
+    /// to the projects, then the menu bar's own menus.
+    static func touch(home: UIAction) -> UIMenu {
+        let first = UIMenu(options: .displayInline, children: [home])
+        return UIMenu(children: [first] + tree(menus(), depth: 0))
+    }
+
     /// The menus `lines` lay out, from their titles at `depth` of their
     /// paths: a run of lines between separators is set inline, so iPadOS
     /// draws a line between runs.

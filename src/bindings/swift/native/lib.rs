@@ -18,8 +18,10 @@ use beresta_app::input::{Chosen, Clipboard};
 use beresta_app::keys::{self, Modifiers, NamedKey};
 use beresta_app::menus::{Choice, Deed, Entry, Press, layout};
 use beresta_app::note::Action;
+use beresta_app::sidebar::Sidebar;
 use beresta_app::state::{self, Remembered};
 use beresta_app::sync::{Outcome, When};
+use beresta_app::ui::Button;
 use beresta_app::view::DESK;
 use beresta_app::workspace::{self, Workspace};
 use vello::Scene;
@@ -235,6 +237,19 @@ pub struct Wants {
     pub reveal: Option<String>,
 }
 
+/// A rectangle in the view, in points from its top-left corner.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct Place {
+    /// Its left edge.
+    pub x: f32,
+    /// Its top edge.
+    pub y: f32,
+    /// Its width.
+    pub width: f32,
+    /// Its height.
+    pub height: f32,
+}
+
 /// One frame: its size in pixels, and its pixels, rows of RGBA bytes from
 /// the top.
 #[derive(Debug, uniffi::Record)]
@@ -439,6 +454,22 @@ impl Shell {
             .lock()
             .workspace
             .choose(Choice::Profile(n), &mut Board(self.pasteboard.as_ref()));
+    }
+
+    /// Where the sidebar's ⋯ is, while the sidebar shows it, for the iPad to
+    /// lay its menu there: touch reaches the menus only through it, as the
+    /// menu bar needs a keyboard or a pointer.
+    #[must_use]
+    pub fn menu_place(&self) -> Option<Place> {
+        let is_shown = !self.lock().workspace.sidebar.is_hidden;
+        let button = Sidebar::vault_button();
+
+        is_shown.then_some(Place {
+            x: button.origin.0,
+            y: button.origin.1,
+            width: Button::SIZE.0,
+            height: Button::SIZE.1,
+        })
     }
 
     /// What the workspace has asked of the shell since it was last asked,
@@ -928,6 +959,13 @@ fn write_project(root: &Path, name: &str) -> std::io::Result<PathBuf> {
     Ok(note)
 }
 
+/// Writes `line` to the device's log, `log.txt` in its state folder, for
+/// what the iPad's own code met that the workspace did not.
+#[uniffi::export]
+pub fn write_log(line: &str) {
+    beresta::log::write(line);
+}
+
 /// The version of beresta the shell is built from.
 #[uniffi::export]
 #[must_use]
@@ -1218,6 +1256,17 @@ mod tests {
                 "“{bad}” refused"
             );
         }
+    }
+
+    #[test]
+    fn the_menu_lies_over_the_sidebars_button_while_the_sidebar_shows() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let shell = shell(vault.path(), (1200.0, 800.0));
+        let place = shell.menu_place().expect("the sidebar shows");
+        let middle = (place.x + 0.5 * place.width, place.y + 0.5 * place.height);
+        assert!(Sidebar::vault_button().contains(middle));
+        shell.lock().workspace.sidebar.is_hidden = true;
+        assert_eq!(shell.menu_place(), None);
     }
 
     #[test]

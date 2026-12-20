@@ -301,7 +301,7 @@ impl App {
         if let Mode::Workspace(workspace) = &mut self.mode {
             let vault = workspace.vault.root.clone();
             let name = name_of(&vault);
-            workspace.message = Some(match sync::set_when(&vault, when, workspace.syncs) {
+            workspace.say(match sync::set_when(&vault, when, workspace.syncs) {
                 Ok(0) if when != sync::When::Off => format!("{name} holds no project to sync"),
                 Ok(_) => {
                     self.next_sync = None;
@@ -937,7 +937,7 @@ impl ApplicationHandler<Wake> for App {
             Wake::Exported(said) => {
                 self.is_exporting = false;
                 if let Mode::Workspace(workspace) = &mut self.mode {
-                    workspace.message = Some(said.unwrap_or_else(|failure| failure));
+                    workspace.say(said.unwrap_or_else(|failure| failure));
                     self.request_redraw();
                 }
             }

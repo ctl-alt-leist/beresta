@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use beresta::history::merge::{Conflict, ConflictKind};
 use beresta::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync};
@@ -482,40 +482,9 @@ fn agent_plist(program: &Path, log: &Path) -> String {
 
 /// Writes `line` with the time, in UTC, as the background sync's log has it.
 fn log(line: &str, output: &mut impl Write) -> Result<(), HistoryError> {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    writeln!(output, "{}  {line}", utc(seconds)).map_err(write_error)?;
+    writeln!(output, "{}  {line}", beresta::log::utc(beresta::log::now())).map_err(write_error)?;
 
     output.flush().map_err(write_error)
-}
-
-/// `seconds` since 1970 as a date and time in UTC.
-fn utc(seconds: u64) -> String {
-    let days = i64::try_from(seconds / 86_400).unwrap_or(0);
-    let time = seconds % 86_400;
-    // The civil calendar from a count of days, after Howard Hinnant.
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_shifted = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_shifted + 2) / 5 + 1;
-    let month = if month_shifted < 10 {
-        month_shifted + 3
-    } else {
-        month_shifted - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z",
-        time / 3600,
-        time % 3600 / 60,
-        time % 60
-    )
 }
 
 fn write_error(error: std::io::Error) -> HistoryError {
@@ -529,13 +498,6 @@ fn watch_error(error: &notify::Error) -> HistoryError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_log_tells_the_time_in_utc() {
-        assert_eq!(utc(0), "1970-01-01 00:00:00Z");
-        assert_eq!(utc(951_782_400), "2000-02-29 00:00:00Z");
-        assert_eq!(utc(1_797_633_845), "2026-12-18 22:44:05Z");
-    }
 
     #[test]
     fn the_agent_runs_this_command_in_the_background_and_writes_to_its_log() {

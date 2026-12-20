@@ -118,6 +118,7 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
             let made = URL(fileURLWithPath: note)
             open(made.deletingLastPathComponent(), note: made)
         } catch {
+            writeLog(line: "new project: \(error)")
             home.problem = error.localizedDescription
         }
     }
@@ -137,7 +138,12 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
                 open(url)
             case .syncFolder:
                 // Kept for the next launch when it can be; used now either way.
-                syncFolder = (try? Places.remember(url)) ?? url
+                do {
+                    syncFolder = try Places.remember(url)
+                } catch {
+                    writeLog(line: "sync folder \(url.path) not kept: \(error)")
+                    syncFolder = url
+                }
                 show()
             }
         }

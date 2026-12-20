@@ -317,6 +317,9 @@ pub struct Workspace {
     /// What went wrong last, shown in the status bar until the next file
     /// opens.
     pub message: Option<String>,
+    /// The log each message is kept in too: the device's, or none in tests,
+    /// which keep out of it.
+    pub log: Option<PathBuf>,
     /// The zoom step, a place in `ZOOM_STEPS`.
     pub zoom_step: usize,
     /// The button the pointer is over.
@@ -403,6 +406,11 @@ impl Workspace {
             quick_open: None,
             devices: None,
             message: None,
+            log: if cfg!(test) {
+                None
+            } else {
+                beresta::log::file()
+            },
             zoom_step: DEFAULT_ZOOM,
             hovered: None,
             wants_vault: false,
@@ -496,7 +504,7 @@ impl Workspace {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            self.message = Some(format!(
+            self.say(format!(
                 "{name} opens in the viewer, which is still to come"
             ));
         }
@@ -544,7 +552,7 @@ impl Workspace {
                 self.vault.read_opened(&self.sidebar.expanded);
             }
             Err(error) => {
-                self.message = Some(format!("{}: {error}", path.display()));
+                self.say(format!("{}: {error}", path.display()));
             }
         }
     }
@@ -583,7 +591,7 @@ impl Workspace {
                 self.vault.read_opened(&self.sidebar.expanded);
             }
             None => {
-                self.message = Some(format!("{} cannot be read as an image", path.display()));
+                self.say(format!("{} cannot be read as an image", path.display()));
             }
         }
     }
@@ -626,7 +634,7 @@ impl Workspace {
                 self.vault.read_opened(&self.sidebar.expanded);
             }
             Err(error) => {
-                self.message = Some(format!("{}: {error}", path.display()));
+                self.say(format!("{}: {error}", path.display()));
             }
         }
     }
@@ -880,6 +888,16 @@ impl Workspace {
         self.sidebar.active = None;
     }
 
+    /// Tells the writer `message` in place of the note, and keeps it in the
+    /// device's log for whoever looks into it later.
+    pub fn say(&mut self, message: String) {
+        if let Some(log) = &self.log {
+            // A log that cannot be written must not stop the app.
+            drop(beresta::log::append(log, &message, beresta::log::now()));
+        }
+        self.message = Some(message);
+    }
+
     /// The button at `point`, if any.
     #[must_use]
     pub fn control_at(&self, (x, y): (f32, f32)) -> Option<Control> {
@@ -1090,7 +1108,7 @@ impl Workspace {
                 });
             }
             Some(Err(error)) => {
-                self.message = Some(format!("The pages cannot be laid out: {error}"));
+                self.say(format!("The pages cannot be laid out: {error}"));
             }
             None => {}
         }
@@ -1361,7 +1379,7 @@ impl Workspace {
                 }
                 self.start_rename(&path);
             }
-            Err(message) => self.message = Some(message),
+            Err(message) => self.say(message),
         }
     }
 
@@ -1408,7 +1426,7 @@ impl Workspace {
             match renamed {
                 Ok(Some(to)) => self.follow_move(&from, &to),
                 Ok(None) => {}
-                Err(message) => self.message = Some(message),
+                Err(message) => self.say(message),
             }
         }
     }
@@ -1459,7 +1477,7 @@ impl Workspace {
                 }
                 self.reread_vault();
             }
-            Err(message) => self.message = Some(message),
+            Err(message) => self.say(message),
         }
     }
 
@@ -1515,7 +1533,7 @@ impl Workspace {
         };
         match by_path.or_else(by_name).cloned() {
             Some(path) => self.open_note(&path),
-            None => self.message = Some(format!("No note {name} in the vault")),
+            None => self.say(format!("No note {name} in the vault")),
         }
     }
 
@@ -1538,7 +1556,7 @@ impl Workspace {
             (None, Some(Opened::File(paper))) => self.open_pdf(&paper),
             (None, Some(Opened::Address(address))) => self.wants_address = Some(address),
             (None, None) => {
-                self.message = Some(format!("Nothing to open for {key}"));
+                self.say(format!("Nothing to open for {key}"));
             }
         }
     }
@@ -1552,7 +1570,7 @@ impl Workspace {
         match (is_web, beside) {
             (true, _) => self.wants_address = Some(address.to_owned()),
             (false, Some(path)) => self.open(&path),
-            (false, None) => self.message = Some(format!("No file {address} beside the note")),
+            (false, None) => self.say(format!("No file {address} beside the note")),
         }
     }
 
@@ -2766,6 +2784,17 @@ mod tests {
         workspace.open(&root.path().join("One.md"));
         assert!(!has_bark(&mut workspace));
         assert_eq!(workspace.bar_colors(), (PAPER, FAINT));
+    }
+
+    #[test]
+    fn a_message_shown_is_kept_in_the_log() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let log = root.path().join("state").join("log.txt");
+        workspace.log = Some(log.clone());
+        workspace.say("Something went wrong".to_owned());
+        assert_eq!(workspace.message.as_deref(), Some("Something went wrong"));
+        let kept = std::fs::read_to_string(&log).expect("the log");
+        assert!(kept.ends_with("  Something went wrong\n"), "{kept}");
     }
 
     #[test]
