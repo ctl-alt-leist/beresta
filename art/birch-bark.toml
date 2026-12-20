@@ -78,7 +78,7 @@ lenticel_level = 0.55
 [[backgrounds]]
 # The app's desk, the color around the pages, with the letter barely in it.
 name = "desk"
-color = "#e8e6e1"
+color = "#eae5e0"
 strength = 0.075        # how much of the drawing shows
 blur = 2.2              # softening, in pixels of the drawing
 saturation = 0.35       # how much of the bark's color is kept

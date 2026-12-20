@@ -13,20 +13,25 @@ pub const fn color(red: u8, green: u8, blue: u8) -> Color {
     Color { red, green, blue }
 }
 
+// The chrome's neutrals are warm grays leaning, barely, toward the apricot of
+// fresh inner birch bark: each keeps the lightness of the plain gray it was, so
+// every contrast is what it was, and only its hue turns, its color kept near
+// the edge of notice. The accents keep their own colors against them.
+
 /// Behind the sidebar and the status bar.
-pub const CHROME: Color = color(0xf3, 0xf2, 0xef);
+pub const CHROME: Color = color(0xf4, 0xf2, 0xee);
 /// Behind a row the pointer is over.
-pub const HOVER: Color = color(0xe8, 0xe6, 0xe1);
+pub const HOVER: Color = color(0xea, 0xe5, 0xe0);
 /// Behind the row of the open file.
-pub const ACTIVE: Color = color(0xdc, 0xda, 0xd4);
+pub const ACTIVE: Color = color(0xdf, 0xd9, 0xd3);
 /// The lines between the parts of the window.
-pub const BORDER: Color = color(0xdd, 0xdb, 0xd5);
+pub const BORDER: Color = color(0xe0, 0xda, 0xd4);
 /// The rule under the title bar, fainter than the others.
-pub const FAINT: Color = color(0xef, 0xee, 0xea);
+pub const FAINT: Color = color(0xf1, 0xed, 0xe9);
 /// The chrome's text.
-pub const TEXT: Color = color(0x3b, 0x3a, 0x36);
+pub const TEXT: Color = color(0x3d, 0x39, 0x35);
 /// Text of less weight: scratch and auxiliary files, hints.
-pub const MUTED: Color = color(0x8a, 0x87, 0x7f);
+pub const MUTED: Color = color(0x8d, 0x86, 0x7d);
 
 /// The size of the chrome's text, in points.
 pub const SIZE: f32 = 13.0;

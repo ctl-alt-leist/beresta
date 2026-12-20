@@ -8,11 +8,11 @@ use beresta::document::layout::units::Color;
 /// The space around and between pages, in points.
 pub const GAP: f64 = 24.0;
 
-/// The color around the pages.
+/// The color around the pages, the chrome's warm gray.
 pub const DESK: Color = Color {
-    red: 0xe8,
-    green: 0xe6,
-    blue: 0xe1,
+    red: 0xea,
+    green: 0xe5,
+    blue: 0xe0,
 };
 
 /// How far one step of the wheel or an arrow key scrolls, in points.
