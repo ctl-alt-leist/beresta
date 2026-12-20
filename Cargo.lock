@@ -449,6 +449,82 @@ dependencies = [
 ]
 
 [[package]]
+name = "beresta"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "fontdb 0.24.0",
+ "hypher",
+ "image",
+ "imagesize 0.15.0",
+ "krilla",
+ "krilla-svg",
+ "resvg",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "similar",
+ "spellbook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "usvg",
+ "vello",
+]
+
+[[package]]
+name = "beresta-app"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "beresta",
+ "hayro",
+ "image",
+ "muda",
+ "notify",
+ "pollster 1.0.3",
+ "rfd",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "trash",
+ "vello",
+ "winit",
+]
+
+[[package]]
+name = "beresta-cli"
+version = "0.1.0"
+dependencies = [
+ "beresta",
+ "clap",
+ "notify",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "beresta-python"
+version = "0.1.0"
+dependencies = [
+ "beresta",
+ "pyo3",
+]
+
+[[package]]
+name = "beresta-swift"
+version = "0.1.0"
+dependencies = [
+ "beresta",
+ "beresta-app",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uniffi",
+ "vello",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2761,82 +2837,6 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "pinax"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "fontdb 0.24.0",
- "hypher",
- "image",
- "imagesize 0.15.0",
- "krilla",
- "krilla-svg",
- "resvg",
- "rustybuzz",
- "serde",
- "serde_json",
- "similar",
- "spellbook",
- "tempfile",
- "thiserror 2.0.21",
- "toml",
- "usvg",
- "vello",
-]
-
-[[package]]
-name = "pinax-app"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "hayro",
- "image",
- "muda",
- "notify",
- "pinax",
- "pollster 1.0.3",
- "rfd",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "toml",
- "trash",
- "vello",
- "winit",
-]
-
-[[package]]
-name = "pinax-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "notify",
- "pinax",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "pinax-python"
-version = "0.1.0"
-dependencies = [
- "pinax",
- "pyo3",
-]
-
-[[package]]
-name = "pinax-swift"
-version = "0.1.0"
-dependencies = [
- "pinax",
- "pinax-app",
- "tempfile",
- "thiserror 2.0.21",
- "uniffi",
- "vello",
-]
 
 [[package]]
 name = "piper"

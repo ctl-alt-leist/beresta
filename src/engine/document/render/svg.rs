@@ -17,7 +17,7 @@ pub fn is_svg(path: &Path) -> bool {
 }
 
 /// The fonts an SVG's text is set in, loaded once: this device's
-/// configuration folder's, pinax's own, and those installed, nearest first,
+/// configuration folder's, beresta's own, and those installed, nearest first,
 /// as a document's are found.
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();

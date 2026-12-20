@@ -1,5 +1,5 @@
 # The words of physics as it is written, gathered by hand.
-# Words the harvested lists lack, found in the writing pinax sets: each is
+# Words the harvested lists lack, found in the writing beresta sets: each is
 # standard in the literature, or an accepted variant of a word that is.
 anticharge/SM
 antiferromagnet/SM

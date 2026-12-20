@@ -6,9 +6,9 @@
 //! press takes, and the key it shows is built from that press: the menu and
 //! the keyboard cannot drift apart.
 
-use pinax::document::model::CitationStyle;
-use pinax::editor::Command;
-use pinax::editor::jumps::Landmark;
+use beresta::document::model::CitationStyle;
+use beresta::editor::Command;
+use beresta::editor::jumps::Landmark;
 
 use crate::export::Scope;
 use crate::files::FileAction;

@@ -407,7 +407,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     /// Where a value read came from: the profile's file, or the name of a
-    /// profile built into pinax.
+    /// profile built into beresta.
     fn origin(&self) -> String {
         self.profile.file.as_ref().map_or_else(
             || self.profile.name.clone(),
@@ -818,7 +818,7 @@ mod tests {
     /// The style of a project whose profile is `settings`, over the defaults.
     fn style_with(settings: &str) -> Style {
         let root = tempfile::tempdir().expect("a temporary directory");
-        let anchor = root.path().join(".pinax/profiles");
+        let anchor = root.path().join(".beresta/profiles");
         std::fs::create_dir_all(&anchor).expect("the anchor is made");
         std::fs::write(anchor.join("article.toml"), settings).expect("the profile is written");
         let mut issues = Vec::new();
@@ -841,7 +841,7 @@ mod tests {
         );
         let (_, issues) = Style::from_profile(&profile);
         assert_eq!(issues.len(), 1, "{issues:?}");
-        assert_eq!(issues[0].origin, "pinax:article");
+        assert_eq!(issues[0].origin, "beresta:article");
     }
 
     #[test]

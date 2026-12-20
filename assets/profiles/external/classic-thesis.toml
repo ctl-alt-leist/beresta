@@ -9,10 +9,10 @@
 # KOMA or LaTeX supply are marked "KOMA" or "size11.clo"; those recalled
 # rather than read are marked "recalled". Use it from a second profile:
 #
-#     # .pinax/profiles/thesis.toml
+#     # .beresta/profiles/thesis.toml
 #     extends = ["book", "external:classic-thesis"]
 #
-# or compile with `pinax build <project> --as external:classic-thesis`.
+# or compile with `beresta build <project> --as external:classic-thesis`.
 #
 # What cannot be matched: letter-spaced small caps (\spacedallcaps,
 # \spacedlowsmallcaps), approximated here by smaller uppercase; the huge grey
@@ -83,7 +83,7 @@ columns = 1
 # headinclude, footinclude, twoside, BCOR=5mm. A4 is 597.5pt x 845.0pt.
 # Width: 597.5 - 14.2 (BCOR) - 336 = 247.3pt, split inner:outer 1:2, so inner
 # 82.4pt + BCOR 14.2pt = 96.7pt (34.0mm) and outer 164.9pt (58.2mm); a recto
-# page is given here (pinax does not mirror). Height: 845.0 - 750 = 95.0pt,
+# page is given here (beresta does not mirror). Height: 845.0 - 750 = 95.0pt,
 # split top:bottom 1:2, 31.7pt and 63.4pt; the 750pt includes the head (33pt)
 # and the foot (42pt, \footskip), per the package's own comment, so the text
 # body starts 64.7pt (22.8mm) from the top and ends 105.4pt (37.2mm) above the
@@ -100,7 +100,7 @@ equation_spacing = "11pt"           # size11.clo \abovedisplayskip 11pt plus 3pt
 [layout.design]
 section_rule = false                # only the chapter has a \titlerule
 title_pages = true                  # openright: Parts on their own page, chapters open a new one
-running_heads = "chapter"           # \lehead chapter, \rohead section; pinax sets both on one page, where they meet the folio, so the chapter alone
+running_heads = "chapter"           # \lehead chapter, \rohead section; beresta sets both on one page, where they meet the folio, so the chapter alone
 page_numbers = "top-right"          # \pagemark in the head's outer corner, \small
 page_number_size = "10pt"           # \small, 10pt on 12pt
 

@@ -1,6 +1,6 @@
 [package]
-name = "pinax-app"
-description = "The pinax app: the editor and the reader in a window"
+name = "beresta-app"
+description = "The beresta app: the editor and the reader in a window"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,15 +8,15 @@ license.workspace = true
 repository.workspace = true
 
 [lib]
-name = "pinax_app"
+name = "beresta_app"
 path = "lib.rs"
 
 [[bin]]
-name = "pinax-app"
+name = "beresta-app"
 path = "main.rs"
 
 [dependencies]
-pinax = { path = "../../engine", features = ["screen"] }
+beresta = { path = "../../engine", features = ["screen"] }
 pollster = "1.0.3"
 thiserror = "2.0.21"
 vello = "0.12.1"

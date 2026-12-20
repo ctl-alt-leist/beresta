@@ -9,10 +9,10 @@
 # after section numbers, a sans-serif title, and numbered citations. Use it
 # from a second profile, so the project's own profile is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:aip"]
 #
-# and compile with `pinax build <project> --as journal`.
+# and compile with `beresta build <project> --as journal`.
 #
 # Journal of Mathematical Physics (the jmp option) is the same style in ONE
 # column: \textwidth 33pc, \textheight 53.5pc, \oddsidemargin 28pt,
@@ -46,7 +46,7 @@ ligatures = "common-ligatures"
 
 [typography.fonts]
 # Times text (REVTeX's times package); Times New Roman first, since the
-# variable STIX Two Text sets its bold as regular in pinax.
+# variable STIX Two Text sets its bold as regular in beresta.
 serif = ["Times New Roman", "STIX Two Text", "Times", "serif"]
 sans = ["Helvetica", "Helvetica Neue", "Arial", "sans-serif"]   # \sffamily under times is Helvetica
 math = ["STIX Two Math", "NewComputerModern Math"]
@@ -125,7 +125,7 @@ caption_label_weight = "normal"
 
 [layout.tables]
 font_size = "9pt"                   # \small
-rule = "0.5pt solid #000000"        # AIP doubles these rules (\hline\hline); pinax draws one
+rule = "0.5pt solid #000000"        # AIP doubles these rules (\hline\hline); beresta draws one
 row_rule = "none"
 
 [layout.footnotes]

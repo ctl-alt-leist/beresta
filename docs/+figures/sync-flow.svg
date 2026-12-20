@@ -19,7 +19,7 @@
   <!-- Tools -->
   <g font-size="13">
     <rect x="40" y="70" width="92" height="30" rx="15" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f"/>
-    <text x="86" y="90" text-anchor="middle">pinax</text>
+    <text x="86" y="90" text-anchor="middle">beresta</text>
     <rect x="142" y="70" width="92" height="30" rx="15" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f"/>
     <text x="188" y="90" text-anchor="middle">Helix</text>
     <rect x="244" y="70" width="104" height="30" rx="15" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f"/>
@@ -37,9 +37,9 @@
   <g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5">
     <text x="60" y="206" fill="#4a7ab5">1. Fibers.md</text>
     <text x="60" y="226" fill="#4a7ab5">+figures/  +code/  +papers/</text>
-    <text x="60" y="246" fill="#4a7ab5">.pinax/profiles/</text>
+    <text x="60" y="246" fill="#4a7ab5">.beresta/profiles/</text>
     <text x="290" y="206" fill="#8c959f">_drafts/</text>
-    <text x="290" y="226" fill="#8c959f">.pinax/history/</text>
+    <text x="290" y="226" fill="#8c959f">.beresta/history/</text>
     <text x="290" y="246" fill="#8c959f">.git/  .obsidian/</text>
   </g>
   <text x="60" y="270" font-size="12" fill="#4a7ab5">versioned and synced</text>
@@ -131,7 +131,7 @@
     <rect x="920" y="348" width="180" height="32" rx="16" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f"/>
     <text x="1010" y="369" text-anchor="middle">an iPad</text>
     <rect x="920" y="390" width="180" height="32" rx="16" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f"/>
-    <text x="1010" y="411" text-anchor="middle">pinax sync, without the app</text>
+    <text x="1010" y="411" text-anchor="middle">beresta sync, without the app</text>
   </g>
   <path d="M 812 300 L 876 300" stroke="#8c959f" stroke-width="1.5" fill="none" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
   <text x="844" y="290" font-size="12" fill="#6e7781" text-anchor="middle">logs</text>

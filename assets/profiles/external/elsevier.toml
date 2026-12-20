@@ -9,7 +9,7 @@
 # classes.dtx.
 #
 # Why 5p: it is the option closest to the printed journals, two columns of
-# 255pt on A4, and pinax sets two columns well. 3p is one column of 468pt
+# 255pt on A4, and beresta sets two columns well. 3p is one column of 468pt
 # (two only if `twocolumn` is added), 1p one column of 384pt. The 5p geometry
 # in the dtx: \textwidth 522pt, \textheight 682pt, centering on A4,
 # \columnsep 18pt, \headheight 50pt, \headsep 12pt, \footskip 18pt; it also
@@ -17,11 +17,11 @@
 #
 # Use it from a second profile, so the project's own profile is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:elsevier"]
 #
-# and compile with `pinax build <project> --as journal`, or directly with
-# `pinax build <project> --as external:elsevier`.
+# and compile with `beresta build <project> --as journal`, or directly with
+# `beresta build <project> --as external:elsevier`.
 #
 # Not matched: the title block (centered \Large title, authors, italic
 # affiliations, the abstract and keywords between two rules), the \mathindent

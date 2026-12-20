@@ -15,14 +15,14 @@
 
 use std::path::PathBuf;
 
-use pinax::document::layout::fonts::{FontBook, FontId};
-use pinax::document::layout::pages::{Item, Page};
-use pinax::document::layout::style::{Align, FontChoice, RuleStyle};
-use pinax::document::layout::text::{Piece, Setter, TextLook};
-use pinax::document::layout::units::Color;
-use pinax::document::math::layout::{MathSettings, Typesetter};
-use pinax::document::render::pdf::{PdfInfo, write_pdf};
-use pinax::document::tex::parse::parse;
+use beresta::document::layout::fonts::{FontBook, FontId};
+use beresta::document::layout::pages::{Item, Page};
+use beresta::document::layout::style::{Align, FontChoice, RuleStyle};
+use beresta::document::layout::text::{Piece, Setter, TextLook};
+use beresta::document::layout::units::Color;
+use beresta::document::math::layout::{MathSettings, Typesetter};
+use beresta::document::render::pdf::{PdfInfo, write_pdf};
+use beresta::document::tex::parse::parse;
 
 const PAGE: (f32, f32) = (842.0, 595.0);
 const MARGIN: f32 = 36.0;

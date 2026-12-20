@@ -1,19 +1,19 @@
 //! Profiles: how a document is set. A profile's name says where it is kept,
-//! before a colon: `user:` for the project's own, in its `.pinax/profiles/`,
-//! and the writer's, in `profiles/` in the configuration folder; `pinax:` for
-//! pinax's own, `pinax:article` and `pinax:book`; `external:` for the library
-//! of journals' and publishers' built into pinax, as
+//! before a colon: `user:` for the project's own, in its `.beresta/profiles/`,
+//! and the writer's, in `profiles/` in the configuration folder; `beresta:` for
+//! beresta's own, `beresta:article` and `beresta:book`; `external:` for the library
+//! of journals' and publishers' built into beresta, as
 //! `external:physical-review`. Within its place a profile is named by its
 //! path there without the extension, as `user:journals/prl` for
 //! `journals/prl.toml`. A name without a colon is looked for nearest first:
-//! the project's, the writer's, pinax's own, then the external library.
+//! the project's, the writer's, beresta's own, then the external library.
 //! Names are read in any case.
 //!
 //! A profile may extend others by name, and every profile rests on the base,
 //! which sets every key, so every key has a value and every value has one
 //! source. A profile that extends its own name extends the next one of that
 //! name further out: a project's `article` that extends `article` extends the
-//! writer's, or pinax's. A document's own `[style]`, in its `+document.toml`,
+//! writer's, or beresta's. A document's own `[style]`, in its `+document.toml`,
 //! is laid over the profile last.
 //!
 //! A profile says how a document is set, and names no file of any one
@@ -54,22 +54,22 @@ const DOCUMENT_KEYS: [(&str, &str); 1] = [(
 pub enum Collection {
     /// The project's own and the writer's, `user:<name>`.
     User,
-    /// pinax's own, `pinax:<name>`.
-    Pinax,
-    /// The journals' and publishers' built into pinax, `external:<name>`.
+    /// beresta's own, `beresta:<name>`.
+    Beresta,
+    /// The journals' and publishers' built into beresta, `external:<name>`.
     External,
 }
 
 impl Collection {
     /// Every collection, in the order a name without a colon is looked for.
-    pub const ALL: [Self; 3] = [Self::User, Self::Pinax, Self::External];
+    pub const ALL: [Self; 3] = [Self::User, Self::Beresta, Self::External];
 
     /// The word before the colon.
     #[must_use]
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::User => "user",
-            Self::Pinax => "pinax",
+            Self::Beresta => "beresta",
             Self::External => "external",
         }
     }
@@ -79,7 +79,7 @@ impl Collection {
     pub const fn title(self) -> &'static str {
         match self {
             Self::User => "User",
-            Self::Pinax => "Pinax",
+            Self::Beresta => "Beresta",
             Self::External => "External",
         }
     }
@@ -94,7 +94,7 @@ impl Collection {
     /// The collection that is `shelf`.
     const fn of_shelf(shelf: Shelf) -> Self {
         match shelf {
-            Shelf::Pinax => Self::Pinax,
+            Shelf::Beresta => Self::Beresta,
             Shelf::External => Self::External,
         }
     }
@@ -103,7 +103,7 @@ impl Collection {
 /// A profile the project can be set through, as a menu lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
-    /// Its full name, as `pinax:article` or `user:journals/prl`.
+    /// Its full name, as `beresta:article` or `user:journals/prl`.
     pub name: String,
     /// What a person reads, as `Article`, or the name within its place for
     /// the writer's own.
@@ -115,9 +115,9 @@ pub struct Listed {
 /// A resolved profile: its name, where it came from, and its settings.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    /// The profile's full name, as `pinax:article` or `user:article`.
+    /// The profile's full name, as `beresta:article` or `user:article`.
     pub name: String,
-    /// Its file, or none when it is built into pinax.
+    /// Its file, or none when it is built into beresta.
     pub file: Option<PathBuf>,
     /// Every source laid together, the base first and the document's own
     /// style last.
@@ -131,7 +131,7 @@ pub struct Profile {
 pub enum ProfileSource {
     /// The base, beneath every profile.
     Base,
-    /// A profile built into pinax: its shelf and its name there.
+    /// A profile built into beresta: its shelf and its name there.
     Builtin(Shelf, String),
     /// A profile file.
     File(PathBuf),
@@ -150,14 +150,14 @@ impl fmt::Display for ProfileSource {
     }
 }
 
-/// How far out a profile was found: the project's, the writer's, pinax's
+/// How far out a profile was found: the project's, the writer's, beresta's
 /// own, or the external library's. A profile that extends its own name looks
 /// further out than its own place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
     Project,
     Writer,
-    Pinax,
+    Beresta,
     External,
 }
 
@@ -165,7 +165,7 @@ impl Place {
     const fn collection(self) -> Collection {
         match self {
             Self::Project | Self::Writer => Collection::User,
-            Self::Pinax => Collection::Pinax,
+            Self::Beresta => Collection::Beresta,
             Self::External => Collection::External,
         }
     }
@@ -181,7 +181,7 @@ struct Asked {
 
 impl Asked {
     /// Reads the name `written`, which `origin` wrote. The old name of a
-    /// profile built into pinax, `defaults/<name>`, is still read, and
+    /// profile built into beresta, `defaults/<name>`, is still read, and
     /// added to `issues` with the name to write instead.
     fn read(written: &str, origin: &str, issues: &mut Vec<Issue>) -> Result<Self, ProjectError> {
         let invalid = || ProjectError::InvalidProfileName {
@@ -201,7 +201,7 @@ impl Asked {
                 let shelf = Shelf::ALL
                     .into_iter()
                     .find(|shelf| shelf.find(name).is_some())
-                    .unwrap_or(Shelf::Pinax);
+                    .unwrap_or(Shelf::Beresta);
                 let collection = Collection::of_shelf(shelf);
                 issues.push(Issue::new(
                     written,
@@ -256,7 +256,7 @@ struct Found {
 }
 
 impl Found {
-    /// Its full name, as `pinax:article`.
+    /// Its full name, as `beresta:article`.
     fn full_name(&self) -> String {
         format!("{}:{}", self.place.collection().prefix(), self.name)
     }
@@ -286,7 +286,7 @@ impl Folders {
             })
         });
         let built_in = [
-            (Place::Pinax, Shelf::Pinax),
+            (Place::Beresta, Shelf::Beresta),
             (Place::External, Shelf::External),
         ]
         .into_iter()
@@ -318,7 +318,7 @@ impl Folders {
             .map(|folder| format!("{}", folder.display()))
             .chain(
                 [
-                    (Collection::Pinax, "pinax's own"),
+                    (Collection::Beresta, "beresta's own"),
                     (Collection::External, "the external library"),
                 ]
                 .into_iter()
@@ -342,7 +342,7 @@ fn file_in(folder: &Path, name: &str) -> Option<(PathBuf, String)> {
     found
 }
 
-/// Whether the name, within the writer's folder, is one of pinax's
+/// Whether the name, within the writer's folder, is one of beresta's
 /// profiles written out there, for reading, which are not the writer's.
 fn is_written_out(name: &str) -> bool {
     Shelf::ALL
@@ -357,8 +357,8 @@ fn is_written_out(name: &str) -> bool {
 
 impl Profile {
     /// Resolves the profile called `name` for the project at `root`, or
-    /// [`DEFAULT_PROFILE`] when none is named, which pinax always has. Keys a
-    /// source sets that pinax does not read, or sets to a value of the wrong
+    /// [`DEFAULT_PROFILE`] when none is named, which beresta always has. Keys a
+    /// source sets that beresta does not read, or sets to a value of the wrong
     /// kind, are added to `issues`.
     ///
     /// # Errors
@@ -417,14 +417,14 @@ impl Profile {
         Ok(profile)
     }
 
-    /// pinax's own default profile alone, as a note in no project is set.
+    /// beresta's own default profile alone, as a note in no project is set.
     #[must_use]
     pub fn defaults() -> Self {
         let folders = Folders {
             project: None,
             writer: None,
         };
-        let name = format!("{}:{DEFAULT_PROFILE}", Collection::Pinax.prefix());
+        let name = format!("{}:{DEFAULT_PROFILE}", Collection::Beresta.prefix());
 
         resolve_in(&folders, &name, "the default", &mut Vec::new()).unwrap_or_else(|_| Self {
             name,
@@ -496,14 +496,14 @@ fn resolve_in(
     })
 }
 
-/// The folder of the project's own profiles, `.pinax/profiles/`.
+/// The folder of the project's own profiles, `.beresta/profiles/`.
 #[must_use]
 pub fn profiles_folder(root: &Path) -> PathBuf {
     root.join(PROJECT_DIRECTORY).join(PROFILES_DIRECTORY)
 }
 
 /// The profiles the project at `root` can be set through, in the order a
-/// menu lists them: pinax's own, then the project's and the writer's, each
+/// menu lists them: beresta's own, then the project's and the writer's, each
 /// name once, then the external library.
 #[must_use]
 pub fn available(root: &Path) -> Vec<Listed> {
@@ -541,7 +541,7 @@ pub fn available_among(root: &Path, writer: Option<&Path>) -> Vec<Listed> {
             })
     };
 
-    shelved(Shelf::Pinax)
+    shelved(Shelf::Beresta)
         .chain(user)
         .chain(shelved(Shelf::External))
         .collect()
@@ -574,7 +574,7 @@ fn names_in(folder: &Path, prefix: &str) -> Vec<String> {
 }
 
 /// What is wrong with where the project at `root` keeps its profiles and
-/// words: a profile, or a lexicon, left loose in `.pinax/`, which is no
+/// words: a profile, or a lexicon, left loose in `.beresta/`, which is no
 /// longer read.
 #[must_use]
 pub fn misplaced(root: &Path) -> Vec<Issue> {
@@ -753,7 +753,7 @@ fn lint(table: &Table, defaults: &Table, path: &str, origin: &str, issues: &mut 
                     .map(|(_, to)| format!("{key_path}: {to}"));
                 issues.push(Issue::new(
                     origin,
-                    moved.unwrap_or_else(|| format!("{key_path} is not read by pinax")),
+                    moved.unwrap_or_else(|| format!("{key_path} is not read by beresta")),
                 ));
             }
             (Some(Value::Table(default_table)), Value::Table(value_table)) => {
@@ -829,20 +829,20 @@ mod tests {
     }
 
     #[test]
-    fn a_project_without_a_profile_is_set_as_pinaxs_article() {
+    fn a_project_without_a_profile_is_set_as_berestas_article() {
         let root = project(&[]);
         let resolved = resolve(root.path(), None).0.unwrap();
         let defaults = Profile::defaults();
-        assert_eq!(resolved.name, "pinax:article");
+        assert_eq!(resolved.name, "beresta:article");
         assert_eq!(resolved.file, None);
         assert_eq!(
             resolved.sources,
             [
                 ProfileSource::Base,
-                ProfileSource::Builtin(Shelf::Pinax, "article".to_owned())
+                ProfileSource::Builtin(Shelf::Beresta, "article".to_owned())
             ]
         );
-        assert_eq!(defaults.name, "pinax:article");
+        assert_eq!(defaults.name, "beresta:article");
         assert_eq!(defaults.settings, resolved.settings);
         assert_eq!(defaults.sources, resolved.sources);
     }
@@ -917,7 +917,7 @@ mod tests {
                     "journals/prl",
                     "extends = \"external:physical-review\"\n[typography]\nbase_size = \"10pt\"\n",
                 ),
-                ("pinax/book", "[typography]\nbase_size = \"30pt\"\n"),
+                ("beresta/book", "[typography]\nbase_size = \"30pt\"\n"),
                 ("external/jhep", ""),
             ],
         );
@@ -939,27 +939,27 @@ mod tests {
         );
         assert_eq!(size(Some("journals/prl")).as_deref(), Some("10pt"));
         assert_eq!(
-            size(Some("pinax:book")).as_deref(),
+            size(Some("beresta:book")).as_deref(),
             Some("11pt"),
-            "pinax: is pinax's own, whatever the writer's folder holds"
+            "beresta: is beresta's own, whatever the writer's folder holds"
         );
         let listed = available_among(root.path(), Some(writer.path()));
         let names: Vec<&str> = listed.iter().map(|each| each.name.as_str()).collect();
         assert_eq!(
             names[..4],
             [
-                "pinax:article",
-                "pinax:book",
+                "beresta:article",
+                "beresta:book",
                 "user:article",
                 "user:journals/prl",
             ],
-            "pinax's own written out in the writer's folder are not the writer's"
+            "beresta's own written out in the writer's folder are not the writer's"
         );
         assert!(names[4..].iter().all(|name| name.starts_with("external:")));
         assert!(names.contains(&"external:physical-review"));
         assert_eq!(
             (listed[1].title.as_str(), listed[1].collection),
-            ("Book", Collection::Pinax)
+            ("Book", Collection::Beresta)
         );
         assert_eq!(
             (listed[3].title.as_str(), listed[3].collection),
@@ -993,7 +993,7 @@ mod tests {
             issues[0].origin,
             writer.path().join("thesis.toml").display().to_string()
         );
-        assert!(issues[0].message.contains(".pinax/profiles/"));
+        assert!(issues[0].message.contains(".beresta/profiles/"));
 
         let extending = project(&[("mine", "extends = \"thesis\"\n")]);
         assert_eq!(
@@ -1004,7 +1004,7 @@ mod tests {
 
         let own = project(&[("thesis", "")]);
         assert_eq!(issues_for(own.path(), "thesis"), []);
-        assert_eq!(issues_for(own.path(), "pinax:book"), []);
+        assert_eq!(issues_for(own.path(), "beresta:book"), []);
     }
 
     #[test]
@@ -1033,7 +1033,7 @@ mod tests {
             profile.sources,
             [
                 ProfileSource::Base,
-                ProfileSource::Builtin(Shelf::Pinax, "article".to_owned()),
+                ProfileSource::Builtin(Shelf::Beresta, "article".to_owned()),
                 ProfileSource::File(writer.path().join("article.toml")),
                 ProfileSource::File(profiles_folder(root.path()).join("article.toml")),
             ]
@@ -1053,13 +1053,13 @@ mod tests {
                 .setting("layout.design.title_pages")
                 .and_then(Value::as_bool),
             Some(false),
-            "pinax's article beneath both"
+            "beresta's article beneath both"
         );
         let bare = project(&[]);
         let article = resolve(bare.path(), Some("article")).0.unwrap();
         assert_eq!(
             article.sources[1],
-            ProfileSource::Builtin(Shelf::Pinax, "article".to_owned())
+            ProfileSource::Builtin(Shelf::Beresta, "article".to_owned())
         );
         assert_eq!(profile.name, "user:article");
     }
@@ -1078,7 +1078,7 @@ mod tests {
             "journals//prl",
             ".hidden",
             "defaults:book",
-            "pinax:",
+            "beresta:",
         ] {
             assert!(
                 matches!(
@@ -1101,15 +1101,15 @@ mod tests {
         let message = missing
             .err()
             .map_or_else(String::new, |error| error.to_string());
-        assert!(message.contains("pinax's own"), "{message}");
+        assert!(message.contains("beresta's own"), "{message}");
         assert!(message.contains("the external library"), "{message}");
-        let message = resolve(root.path(), Some("pinax:nature"))
+        let message = resolve(root.path(), Some("beresta:nature"))
             .0
             .err()
             .map_or_else(String::new, |error| error.to_string());
         assert_eq!(
             message,
-            "no profile named pinax:nature: looked in pinax's own"
+            "no profile named beresta:nature: looked in beresta's own"
         );
         assert!(matches!(
             resolve(root.path(), Some("defaults/nature")).0,
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_pinax_does_not_read_and_keys_of_a_document_are_reported() {
+    fn keys_beresta_does_not_read_and_keys_of_a_document_are_reported() {
         let root = project(&[(
             "article",
             "[typography]\nbase_size = 11\nline_height = 2\n[output.pdf]\nengine = \"weasyprint\"\n\
@@ -1147,7 +1147,7 @@ mod tests {
             messages[0]
                 .starts_with("bibliography.references_file: the references belong to the document")
         );
-        assert_eq!(messages[1], "output is not read by pinax");
+        assert_eq!(messages[1], "output is not read by beresta");
         assert_eq!(
             messages[2],
             "typography.base_size should be a string, not a number"
@@ -1225,7 +1225,7 @@ mod tests {
             named("External:JHEP"),
             ("external:jhep".to_owned(), Some("10.95pt".to_owned()))
         );
-        assert_eq!(named("Pinax:Book").0, "pinax:book");
+        assert_eq!(named("Beresta:Book").0, "beresta:book");
         assert_eq!(named("physical-review").0, "external:physical-review");
     }
 
@@ -1263,24 +1263,24 @@ mod tests {
             "is the old name of external:jhep: write that instead"
         );
         let (profile, issues) = resolve(root.path(), Some("defaults/book"));
-        assert_eq!(profile.unwrap().name, "pinax:book");
-        assert!(issues[0].message.contains("pinax:book"));
+        assert_eq!(profile.unwrap().name, "beresta:book");
+        assert!(issues[0].message.contains("beresta:book"));
     }
 
     #[test]
     fn a_profile_left_loose_is_reported() {
         let root = project(&[("book", "")]);
-        std::fs::write(root.path().join(".pinax/article.toml"), "").unwrap();
-        std::fs::write(root.path().join(".pinax/lexicon.txt"), "").unwrap();
-        std::fs::write(root.path().join(".pinax/notes.md"), "").unwrap();
+        std::fs::write(root.path().join(".beresta/article.toml"), "").unwrap();
+        std::fs::write(root.path().join(".beresta/lexicon.txt"), "").unwrap();
+        std::fs::write(root.path().join(".beresta/notes.md"), "").unwrap();
         // The project's own file, its id and whether it syncs, is no profile.
-        std::fs::write(root.path().join(".pinax/project.toml"), "").unwrap();
+        std::fs::write(root.path().join(".beresta/project.toml"), "").unwrap();
         let issues = misplaced(root.path());
         let origins: Vec<&str> = issues.iter().map(|issue| issue.origin.as_str()).collect();
 
-        assert_eq!(origins, [".pinax/article.toml", ".pinax/lexicon.txt"]);
-        assert!(issues[0].message.contains(".pinax/profiles/"));
-        assert!(issues[1].message.contains(".pinax/lexicon/"));
+        assert_eq!(origins, [".beresta/article.toml", ".beresta/lexicon.txt"]);
+        assert!(issues[0].message.contains(".beresta/profiles/"));
+        assert!(issues[1].message.contains(".beresta/lexicon/"));
         assert_eq!(misplaced(project(&[("book", "")]).path()), []);
     }
 }

@@ -7,10 +7,10 @@
 # size options into the class, so size10.clo is not involved. Use it from a
 # second profile, so the project's own profile is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:ams"]
 #
-# or compile with `pinax build <project> --as external:ams`.
+# or compile with `beresta build <project> --as external:ams`.
 #
 # amsart sets everything in Computer Modern, so text and math here are the
 # New Computer Modern pair and agree. What cannot be matched: section titles
@@ -97,7 +97,7 @@ section_rule = false
 page_numbers = "top-right"          # \ps@headings: \thepage at the outer edge of the head, \scriptsize
 page_number_size = "7pt"            # \scriptsize = \SMALL, 7pt on 8pt
 title_pages = false
-running_heads = "none"              # amsart's heads carry authors and short title, which pinax cannot set
+running_heads = "none"              # amsart's heads carry authors and short title, which beresta cannot set
 
 [layout.lists]
 indent = "34.8pt"                   # \leftmargini: width of "(13)" + \labelsep 5pt + \normalparindent 12pt; the width is computed for CM digits (recalled metrics)

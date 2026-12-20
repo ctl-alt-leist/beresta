@@ -5,8 +5,8 @@ export PYO3_PYTHON := $(CURDIR)/.venv/bin/python
 build:
 	cargo build --release
 
-test: export PINAX_CONFIG_DIR = $(CURDIR)/target/no-config
-test: export PINAX_STATE_DIR = $(CURDIR)/target/no-state
+test: export BERESTA_CONFIG_DIR = $(CURDIR)/target/no-config
+test: export BERESTA_STATE_DIR = $(CURDIR)/target/no-state
 test:
 	cargo test
 	uv run pytest

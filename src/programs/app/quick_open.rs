@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::PAPER;
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::PAPER;
 
 use crate::ui::{self, ACTIVE, BORDER, LabelLook, MUTED, Ui};
 use crate::vault::Vault;

@@ -1,8 +1,8 @@
 //! The outline: the open note's headings, shown in the sidebar's place,
 //! each indented by its level, the one the cursor is under marked.
 
-use pinax::document::layout::pages::Item;
-use pinax::editor::outline::Heading;
+use beresta::document::layout::pages::Item;
+use beresta::editor::outline::Heading;
 
 use crate::sidebar::{HEADER, INDENT, ROW, WIDTH};
 use crate::ui::{self, ACTIVE, HOVER, LabelLook, MUTED, Ui};

@@ -1,4 +1,4 @@
-//! `pinax sync`: syncing with other devices, once, or as files change, and
+//! `beresta sync`: syncing with other devices, once, or as files change, and
 //! from login on in the background; and the conflicts a sync left.
 
 use std::collections::BTreeSet;
@@ -9,12 +9,12 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use beresta::history::merge::{Conflict, ConflictKind};
+use beresta::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync};
+use beresta::history::{Device, History, HistoryError, SETTINGS_FILE, Settings};
+use beresta::project::find_root;
+use beresta::project::paths::Membership;
 use notify::{RecursiveMode, Watcher as _};
-use pinax::history::merge::{Conflict, ConflictKind};
-use pinax::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync};
-use pinax::history::{Device, History, HistoryError, SETTINGS_FILE, Settings};
-use pinax::project::find_root;
-use pinax::project::paths::Membership;
 
 /// How long a burst of changes must fall quiet before it is synced: a
 /// script writing ten figures syncs once, not ten times.
@@ -44,7 +44,7 @@ pub fn once(path: Option<&Path>, output: &mut impl Write) -> Result<ExitCode, Hi
     if synced.is_empty() {
         writeln!(
             output,
-            "no project syncs yet: run pinax sync --start in one, or choose File ▸ Sync ▸ Sync This Project"
+            "no project syncs yet: run beresta sync --start in one, or choose File ▸ Sync ▸ Sync This Project"
         )
         .map_err(write_error)?;
     }
@@ -118,7 +118,7 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
             drop(fs::create_dir_all(&folder));
             fs::canonicalize(&folder).unwrap_or(folder)
         };
-        let config = pinax::config::folder().map(made);
+        let config = beresta::config::folder().map(made);
         let state = settings
             .record
             .as_ref()
@@ -289,13 +289,13 @@ fn report(
         Outcome::Busy => ((!is_quiet).then(|| format!("{name}: syncing already")), &[]),
         Outcome::Off => (
             Some(format!(
-                "{name}: does not sync; pinax sync --start in it to begin"
+                "{name}: does not sync; beresta sync --start in it to begin"
             )),
             &[],
         ),
         Outcome::Missing => (
             Some(format!(
-                "{name}: not at {} nor in the projects folder; open it in pinax to say where it went",
+                "{name}: not at {} nor in the projects folder; open it in beresta to say where it went",
                 one.root.display()
             )),
             &[],
@@ -388,11 +388,11 @@ pub fn background(is_on: bool, output: &mut impl Write) -> Result<ExitCode, Hist
     let message = if is_on {
         let program = std::env::current_exe()
             .and_then(fs::canonicalize)
-            .map_err(|source| HistoryError::io(Path::new("pinax"), source))?;
-        let logs = home.join("Library/Logs/pinax");
+            .map_err(|source| HistoryError::io(Path::new("beresta"), source))?;
+        let logs = home.join("Library/Logs/beresta");
         fs::create_dir_all(&logs).map_err(|source| HistoryError::io(&logs, source))?;
         let text = agent_plist(&program, &logs.join("sync.log"));
-        pinax::history::store::write_atomically(&agent, text.as_bytes())?;
+        beresta::history::store::write_atomically(&agent, text.as_bytes())?;
         let started = std::process::Command::new("launchctl")
             .args(["bootstrap", &user, &agent.to_string_lossy()])
             .output()
@@ -540,10 +540,10 @@ mod tests {
     #[test]
     fn the_agent_runs_this_command_in_the_background_and_writes_to_its_log() {
         let plist = agent_plist(
-            Path::new("/Applications/pinax.app/Contents/MacOS/pinax"),
+            Path::new("/Applications/beresta.app/Contents/MacOS/beresta"),
             Path::new("/a & b/sync.log"),
         );
-        assert!(plist.contains("<string>/Applications/pinax.app/Contents/MacOS/pinax</string>\n        <string>sync</string>\n        <string>--watch</string>"));
+        assert!(plist.contains("<string>/Applications/beresta.app/Contents/MacOS/beresta</string>\n        <string>sync</string>\n        <string>--watch</string>"));
         assert!(plist.contains("<string>/a &amp; b/sync.log</string>"));
         assert!(plist.contains("<key>KeepAlive</key>\n    <true/>"));
     }

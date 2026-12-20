@@ -4,9 +4,9 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use pinax::document::layout::units::Color;
-use pinax::document::render::screen::paint;
-use pinax_app::frame::Offscreen;
+use beresta::document::layout::units::Color;
+use beresta::document::render::screen::paint;
+use beresta_app::frame::Offscreen;
 use thiserror::Error;
 use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;

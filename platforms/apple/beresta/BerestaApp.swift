@@ -1,4 +1,4 @@
-// pinax on the iPad: a folder the writer picks, its notes shown and edited
+// beresta on the iPad: a folder the writer picks, its notes shown and edited
 // by the same workspace as on the Mac, through the engine's Swift bindings,
 // with the Mac's menus in the iPad's menu bar.
 
@@ -16,8 +16,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return configuration
     }
 
-    /// The menu bar: the system's own menus that pinax's replace are taken
-    /// away, and pinax's put in their place.
+    /// The menu bar: the system's own menus that beresta's replace are taken
+    /// away, and beresta's put in their place.
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
         if builder.system == .main {

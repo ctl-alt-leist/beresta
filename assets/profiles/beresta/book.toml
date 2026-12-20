@@ -1,4 +1,4 @@
-# pinax:book: a book, its sections, figures, and equations numbered.
+# beresta:book: a book, its sections, figures, and equations numbered.
 #
 # The base is already a book: full-page dividers for Parts and chapters, and
 # headings by size. This profile numbers the sections and subsections, 2 and
@@ -7,7 +7,7 @@
 # first cited, so that `book` names that look and a profile of your own can
 # extend it:
 #
-#     extends = "pinax:book"
+#     extends = "beresta:book"
 
 [typography.headings]
 section_numbered = true

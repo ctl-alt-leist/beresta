@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn pinaxs_default_numbers_sections_with_a_period_after_the_number() {
+    fn berestas_default_numbers_sections_with_a_period_after_the_number() {
         let settings = NumberingSettings::from_profile(&Profile::defaults());
         let place = place(1, None);
         let mut counters = Counters::new(&settings, &place, Counts::default());

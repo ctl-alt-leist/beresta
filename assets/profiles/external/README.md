@@ -2,8 +2,8 @@
 
 Profiles for journals, publishers, and known book designs, each read from the
 journal's or designer's own LaTeX class: every value is commented with the
-macro it comes from, and what pinax cannot yet set is said at the top of each.
-pinax reads its own copies, built into it, and rewrites this folder whenever
+macro it comes from, and what beresta cannot yet set is said at the top of each.
+beresta reads its own copies, built into it, and rewrites this folder whenever
 it differs from them, so an edit made here does not last.
 
 | Name                       | For                                                   |
@@ -22,9 +22,9 @@ it differs from them, so an edit made here does not last.
 Use one from a profile of the project's own, so that profile is untouched:
 
 ```toml
-# .pinax/profiles/journal.toml
+# .beresta/profiles/journal.toml
 extends = "external:physical-review"
 ```
 
-and build with `pinax build <project> --as journal`, or name it directly with
+and build with `beresta build <project> --as journal`, or name it directly with
 `--as external:physical-review`.

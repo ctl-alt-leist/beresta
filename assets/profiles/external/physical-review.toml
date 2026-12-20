@@ -5,14 +5,14 @@
 # revtex4-2.cls). Use it from a second profile, so the project's own profile
 # is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:physical-review"]
 #
-# and compile with `pinax build <project> --as journal`.
+# and compile with `beresta build <project> --as journal`.
 #
 # The journal is printed in Times with a matching Times math. Times New Roman
 # comes first because its bold is a face of its own; STIX Two Text, which
-# macOS ships as a variable font, follows it, since pinax sets a variable
+# macOS ships as a variable font, follows it, since beresta sets a variable
 # font only at its regular weight. STIX Two Math, which macOS also ships,
 # sets the math.
 #

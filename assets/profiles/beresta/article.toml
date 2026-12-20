@@ -1,4 +1,4 @@
-# pinax:article: an article, the profile pinax sets a document through
+# beresta:article: an article, the profile beresta sets a document through
 # when none is named.
 #
 # An article runs on in one column without dividers, between the base's
@@ -8,7 +8,7 @@
 # labeled in bold, and works cited by number in the order they are first
 # cited. Extend it from a profile of your own, or a journal's:
 #
-#     extends = "pinax:article"
+#     extends = "beresta:article"
 
 [typography]
 line_height = 1.42                  # a little closer than the base, for running text

@@ -5,10 +5,10 @@
 import UIKit
 
 enum Menus {
-    /// The system's menus that pinax's own take the place of.
+    /// The system's menus that beresta's own take the place of.
     private static let replaced: [UIMenu.Identifier] = [.file, .edit, .format, .view]
 
-    /// Puts pinax's menus into the menu bar, after the app's own.
+    /// Puts beresta's menus into the menu bar, after the app's own.
     static func build(into builder: UIMenuBuilder) {
         for identifier in replaced {
             builder.remove(menu: identifier)
@@ -33,7 +33,7 @@ enum Menus {
                 within.append(lines[k])
                 k += 1
             }
-            let identifier = UIMenu.Identifier("org.pinax.menu." + within[0].path[...depth].joined(separator: "."))
+            let identifier = UIMenu.Identifier("org.beresta.menu." + within[0].path[...depth].joined(separator: "."))
             menus.append(UIMenu(title: title, identifier: identifier, children: children(within, depth: depth + 1)))
         }
         return menus

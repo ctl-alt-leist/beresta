@@ -15,7 +15,7 @@
 <text x="84" y="380" font-size="13" fill="#6e7781" text-anchor="start">parent, appended to this device's log, or joined to the open</text>
 <text x="84" y="397" font-size="13" fill="#6e7781" text-anchor="start">revision while it is recent, unnamed, and unsent</text>
 <rect x="70" y="446" width="430" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
-<text x="84" y="471" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">.pinax/history/</text>
+<text x="84" y="471" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">.beresta/history/</text>
 <text x="84" y="492" font-size="13" fill="#6e7781" text-anchor="start">objects/, logs/, index, sent, conflicts, home.toml, lock</text>
 <rect x="70" y="541" width="430" height="112" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
 <text x="84" y="566" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">History::take</text>
@@ -38,7 +38,7 @@
 <path d="M 285 784 L 285 813" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <path d="M 285 83 L 285 168" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="40" y="121" width="490" height="797" rx="10" fill="none" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="56" y="145" font-size="13" fill="#6e7781" text-anchor="start" font-style="italic">the pinax engine: history/</text>
+<text x="56" y="145" font-size="13" fill="#6e7781" text-anchor="start" font-style="italic">the beresta engine: history/</text>
 <rect x="690" y="446" width="240" height="448" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
 <text x="704" y="471" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">storage</text>
 <text x="704" y="496" font-size="12.5" fill="#6e7781" text-anchor="start">objects/ab/cdef…</text>

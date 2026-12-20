@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use pinax::document::layout::units::Color;
+use beresta::document::layout::units::Color;
 
 use crate::sync::Outcome;
 

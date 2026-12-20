@@ -1,10 +1,10 @@
-//! `pinax build`: the PDF written beside what was built, and the problems
+//! `beresta build`: the PDF written beside what was built, and the problems
 //! found on the way.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use pinax::build::Build;
+use beresta::build::Build;
 
 /// Reports where the PDF went, its length, and any problems.
 pub fn report(build: &Build, output: &mut impl Write) -> io::Result<ExitCode> {

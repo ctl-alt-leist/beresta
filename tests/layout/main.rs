@@ -3,9 +3,9 @@
 
 use std::path::Path;
 
-use pinax::build::lay_out;
-use pinax::document::layout::pages::{Item, Page};
-use pinax::document::layout::units::Color;
+use beresta::build::lay_out;
+use beresta::document::layout::pages::{Item, Page};
+use beresta::document::layout::units::Color;
 
 /// The pages of a one-note project whose note is `note` and whose profile
 /// is `profile`.
@@ -20,7 +20,7 @@ fn pages_with(profile: &str, note: &str, figure: Option<&Path>) -> Vec<Page> {
     if let Some(figure) = figure {
         std::fs::copy(figure, root.path().join("figure.png")).expect("the figure is copied");
     }
-    let anchor = root.path().join(".pinax/profiles");
+    let anchor = root.path().join(".beresta/profiles");
     std::fs::create_dir_all(&anchor).expect("the anchor is made");
     std::fs::write(anchor.join("article.toml"), profile).expect("the profile is written");
     std::fs::write(root.path().join("1. Note.md"), note).expect("the note is written");
@@ -374,11 +374,11 @@ fn a_figure_spanning_the_page_is_as_wide_as_both_columns() {
 #[test]
 fn a_reference_hangs_beside_its_label_as_latex_sets_a_bibliography() {
     let root = tempfile::tempdir().expect("a temporary directory");
-    let anchor = root.path().join(".pinax/profiles");
+    let anchor = root.path().join(".beresta/profiles");
     std::fs::create_dir_all(&anchor).expect("the anchor is made");
     std::fs::write(
         anchor.join("article.toml"),
-        "extends = \"pinax:article\"\n[typography]\nparagraph_indent = \"2em\"\n",
+        "extends = \"beresta:article\"\n[typography]\nparagraph_indent = \"2em\"\n",
     )
     .expect("the profile is written");
     let works: Vec<String> = (0..10)
@@ -439,7 +439,7 @@ fn a_reference_hangs_beside_its_label_as_latex_sets_a_bibliography() {
 /// `profile`, holding `note` alone.
 fn pages_of_document(document: &str, profile: &str, note: &str) -> Vec<Page> {
     let root = tempfile::tempdir().expect("a temporary directory");
-    let anchor = root.path().join(".pinax/profiles");
+    let anchor = root.path().join(".beresta/profiles");
     std::fs::create_dir_all(&anchor).expect("the anchor is made");
     std::fs::write(anchor.join("article.toml"), profile).expect("the profile is written");
     std::fs::write(root.path().join("+document.toml"), document).expect("the document");

@@ -1,7 +1,7 @@
 # The math fonts of the specimen book, `docs/+figures/math-fonts.pdf`, in the
 # order of its pages. Each names the CTAN package its math font comes from, the
 # file within it, and the text face it is drawn to go with, from the same or
-# another package; `text = []` sets the text in pinax's default. The family
+# another package; `text = []` sets the text in beresta's default. The family
 # names and licenses are read from the font files themselves, unless `license`
 # says what a font's own names leave out.
 #
@@ -12,8 +12,8 @@
 name = "New Computer Modern Math, with Times New Roman"
 package = "newcomputermodern"
 math = "otf/NewCMMath-Regular.otf"
-text = []                                 # pinax's default text, Times New Roman
-note = "pinax's default"
+text = []                                 # beresta's default text, Times New Roman
+note = "beresta's default"
 
 [[font]]
 name = "New Computer Modern Math"

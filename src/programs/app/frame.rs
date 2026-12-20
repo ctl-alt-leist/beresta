@@ -3,8 +3,8 @@
 //! device from frame to frame. The desktop shell draws the scene into its
 //! window; the iPad's shell takes the pixels.
 
-use pinax::document::layout::units::Color;
-use pinax::document::render::screen::{PAPER, Painter, paint};
+use beresta::document::layout::units::Color;
+use beresta::document::render::screen::{PAPER, Painter, paint};
 use thiserror::Error;
 use vello::kurbo::Affine;
 use vello::peniko::ImageBrush;

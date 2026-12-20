@@ -1826,7 +1826,7 @@ mod tests {
     };
 
     /// `test` run on a setting in New Computer Modern Math, the default
-    /// math font, which pinax carries, at 10 points.
+    /// math font, which beresta carries, at 10 points.
     fn with_setting<T>(test: impl FnOnce(&mut Setting) -> T) -> T {
         let mut book = FontBook::among(None, None);
         let math_font = book
@@ -1835,7 +1835,7 @@ mod tests {
                 weight: 400,
                 italic: false,
             })
-            .expect("pinax carries its math font");
+            .expect("beresta carries its math font");
         let settings = MathSettings {
             math_font,
             text_font: FontChoice {

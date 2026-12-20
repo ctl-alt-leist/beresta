@@ -2,8 +2,8 @@
 //! each face loaded once and kept for shaping, measuring, and drawing.
 //!
 //! Fonts are found nearest first, as profiles are: the project's
-//! `.pinax/fonts/`, then this device's configuration folder's `fonts/`,
-//! then the fonts pinax carries, then the fonts installed on the device. A
+//! `.beresta/fonts/`, then this device's configuration folder's `fonts/`,
+//! then the fonts beresta carries, then the fonts installed on the device. A
 //! face from a nearer folder is taken over the same face further out; a
 //! face only a further folder has, a bold where the project holds only the
 //! regular, still comes from there.
@@ -57,13 +57,13 @@ impl LoadedFont {
 /// Where a face was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontOrigin {
-    /// In the project's `.pinax/fonts/`, which syncs with the project.
+    /// In the project's `.beresta/fonts/`, which syncs with the project.
     Project(PathBuf),
     /// In this device's configuration folder's `fonts/`, which stays on
     /// this device.
     Configuration(PathBuf),
-    /// Among the fonts pinax carries, the same on every device.
-    Pinax,
+    /// Among the fonts beresta carries, the same on every device.
+    Beresta,
     /// Installed on this device, by its system or by the writer.
     Installed(PathBuf),
 }
@@ -75,7 +75,7 @@ impl FontOrigin {
     #[must_use]
     pub fn is_this_device_only(&self) -> bool {
         match self {
-            Self::Project(_) | Self::Pinax => false,
+            Self::Project(_) | Self::Beresta => false,
             Self::Configuration(_) => true,
             Self::Installed(path) => !is_system_font(path),
         }
@@ -88,7 +88,7 @@ impl fmt::Display for FontOrigin {
             Self::Project(path) | Self::Configuration(path) | Self::Installed(path) => {
                 write!(formatter, "{}", path.display())
             }
-            Self::Pinax => write!(formatter, "pinax"),
+            Self::Beresta => write!(formatter, "beresta"),
         }
     }
 }
@@ -149,7 +149,7 @@ pub(crate) struct MathKey {
     pub color: (u8, u8, u8),
 }
 
-/// A fast hash for the font book's stores, whose keys are pinax's own words
+/// A fast hash for the font book's stores, whose keys are beresta's own words
 /// and formulas, looked up for every word of a note at each keystroke:
 /// the default hash resists keys chosen to collide, which these are not,
 /// and is several times slower on short words. It is the multiply and
@@ -284,14 +284,14 @@ impl FontBook {
     }
 
     /// A book of the fonts of no one project: this device's configuration
-    /// folder's, pinax's own, and those installed.
+    /// folder's, beresta's own, and those installed.
     #[must_use]
     pub fn new() -> Self {
         Self::among(None, crate::config::fonts().as_deref())
     }
 
     /// A book of the fonts the project at `root` is set in: its own first,
-    /// then this device's configuration folder's, pinax's, and those
+    /// then this device's configuration folder's, beresta's, and those
     /// installed.
     #[must_use]
     pub fn for_project(root: &Path) -> Self {
@@ -301,8 +301,8 @@ impl FontBook {
     }
 
     /// A book of the fonts in `project`, then in `configuration` (beside
-    /// pinax's written-out `defaults/`, which are read from pinax itself),
-    /// then pinax's own, then those installed, nearest first.
+    /// beresta's written-out `defaults/`, which are read from beresta itself),
+    /// then beresta's own, then those installed, nearest first.
     #[must_use]
     pub fn among(project: Option<&Path>, configuration: Option<&Path>) -> Self {
         let mut database = Database::new();
@@ -312,7 +312,7 @@ impl FontBook {
         for path in configuration.map_or_else(Vec::new, |folder| font_files(folder, true)) {
             drop(database.load_font_file(path));
         }
-        load_pinax_fonts(&mut database);
+        load_beresta_fonts(&mut database);
         database.load_system_fonts();
 
         Self {
@@ -370,7 +370,7 @@ impl FontBook {
             .find(|(_, font)| **font == id)
             .map(|(face, _)| *face)?;
         let origin = match self.database.face_source(face)?.0 {
-            Source::Binary(_) => FontOrigin::Pinax,
+            Source::Binary(_) => FontOrigin::Beresta,
             Source::File(path) | Source::SharedFile(path, _) => {
                 let is_within = |folder: &Option<PathBuf>| {
                     folder
@@ -528,8 +528,8 @@ pub fn device_only(fonts: &[FoundFont]) -> Vec<Issue> {
         .collect()
 }
 
-/// The fonts pinax carries, added to `database` from pinax itself.
-pub fn load_pinax_fonts(database: &mut Database) {
+/// The fonts beresta carries, added to `database` from beresta itself.
+pub fn load_beresta_fonts(database: &mut Database) {
     for (_, data) in FONTS {
         drop(database.load_font_source(Source::Binary(Arc::new(data))));
     }
@@ -538,7 +538,7 @@ pub fn load_pinax_fonts(database: &mut Database) {
 /// The font files in `folder`, in order of name, leaving out hidden and
 /// scratch names. A project's folder is read as the path rule shares it,
 /// its own files alone; the configuration folder's is read through, for a
-/// family kept in a folder of its own, all but pinax's `defaults/`.
+/// family kept in a folder of its own, all but beresta's `defaults/`.
 #[must_use]
 pub fn font_files(folder: &Path, is_configuration: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -560,7 +560,7 @@ pub fn font_files(folder: &Path, is_configuration: bool) -> Vec<PathBuf> {
             let is_kept_out = name.starts_with('.') || name.starts_with('_');
             let is_defaults = next == folder && name == DEFAULTS_FOLDER;
             if is_kept_out || is_defaults {
-                // pinax's own are read from pinax itself.
+                // beresta's own are read from beresta itself.
             } else if path.is_dir() && is_configuration {
                 folders.push(path);
             } else if path.is_file() && is_font(&path) {
@@ -643,7 +643,7 @@ mod tests {
             weight: 400,
             italic: false,
         };
-        let id = book.resolve(&choice).expect("pinax carries it");
+        let id = book.resolve(&choice).expect("beresta carries it");
 
         book.origin(id)
     }
@@ -710,7 +710,7 @@ mod tests {
         let configuration = root.path().join("configuration");
 
         let mut book = FontBook::among(Some(&project), Some(&configuration));
-        assert_eq!(found(&mut book), Some(FontOrigin::Pinax));
+        assert_eq!(found(&mut book), Some(FontOrigin::Beresta));
 
         let mine = copy_regular(&configuration, "Math.otf");
         copy_regular(&configuration.join(DEFAULTS_FOLDER), "Math.otf");
@@ -734,10 +734,10 @@ mod tests {
         let profile = crate::project::Profile::resolve_among(
             root.path(),
             None,
-            Some("pinax:book"),
+            Some("beresta:book"),
             &mut Vec::new(),
         )
-        .expect("pinax's book");
+        .expect("beresta's book");
         let style = Style::from_profile(&profile).0;
 
         let fonts = super::found(&mut book, &style);
@@ -790,8 +790,8 @@ mod tests {
     fn a_font_only_this_device_has_is_told_from_one_every_device_has() {
         let path = PathBuf::from;
 
-        assert!(!FontOrigin::Pinax.is_this_device_only());
-        assert!(!FontOrigin::Project(path("/p/.pinax/fonts/a.otf")).is_this_device_only());
+        assert!(!FontOrigin::Beresta.is_this_device_only());
+        assert!(!FontOrigin::Project(path("/p/.beresta/fonts/a.otf")).is_this_device_only());
         assert!(FontOrigin::Configuration(path("/c/fonts/a.otf")).is_this_device_only());
         assert!(
             !FontOrigin::Installed(path("/System/Library/Fonts/Times.ttc")).is_this_device_only()

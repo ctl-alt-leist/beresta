@@ -1,9 +1,9 @@
 //! The names offered as the writer types a link, a reference, or a
 //! figure's image: a list under the cursor, the chosen one marked.
 
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::PAPER;
-use pinax::editor::completion::{Choice, Completion};
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::PAPER;
+use beresta::editor::completion::{Choice, Completion};
 
 use crate::ui::{self, ACTIVE, BORDER, LabelLook, MUTED, Ui};
 
@@ -129,7 +129,7 @@ impl Completing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax::editor::completion::Kind;
+    use beresta::editor::completion::Kind;
 
     fn offered(count: usize) -> Completing {
         let choices = (0..count)

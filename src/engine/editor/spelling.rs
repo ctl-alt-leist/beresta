@@ -19,7 +19,7 @@ use crate::document::format::parse;
 use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 use crate::document::layout::fonts::Quick;
 
-/// The American English dictionary pinax carries, from SCOWL by way of
+/// The American English dictionary beresta carries, from SCOWL by way of
 /// Hunspell; its license is beside it.
 const ENGLISH_AFFIXES: &str = include_str!("../../../assets/dictionaries/en-US.aff");
 const ENGLISH_WORDS: &str = include_str!("../../../assets/dictionaries/en-US.dic");
@@ -37,10 +37,10 @@ pub struct Speller {
 }
 
 impl Speller {
-    /// The American English dictionary, with pinax's default lexicon, the
+    /// The American English dictionary, with beresta's default lexicon, the
     /// words of mathematics and physics and the names of their makers, taken
     /// into it with the endings each takes; `None` only if the dictionary
-    /// pinax carries could not be read.
+    /// beresta carries could not be read.
     #[must_use]
     pub fn english() -> Option<Self> {
         Dictionary::new(ENGLISH_AFFIXES, ENGLISH_WORDS)
@@ -310,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_of_mathematics_and_physics_and_their_makers_come_with_pinax() {
+    fn the_words_of_mathematics_and_physics_and_their_makers_come_with_beresta() {
         let speller = Speller::english().expect("the dictionary reads");
         let text = "Noether\u{2019}s bivectors and the fermions of an abelian cohomology, \
                     quantized, renormalized, and compactified, though not the bivectorz.\n";
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_of_physics_as_it_is_written_come_with_pinax() {
+    fn the_words_of_physics_as_it_is_written_come_with_beresta() {
         let speller = Speller::english().expect("the dictionary reads");
         let text = "Eigenstates of the plaquettes, the wavefunctions linearized and \
                     orthonormalized, the mutual informations of gapped Hamiltonians.\n";

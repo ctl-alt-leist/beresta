@@ -36,7 +36,7 @@ pub struct DocumentInfo {
     /// laid over the profile last.
     #[serde(skip)]
     pub style: Option<Table>,
-    /// Keys pinax does not read, reported as issues.
+    /// Keys beresta does not read, reported as issues.
     #[serde(flatten)]
     unknown: Table,
 }
@@ -79,7 +79,7 @@ struct DocumentFile {
 
 impl DocumentInfo {
     /// Reads `+document.toml` in `root`; a project without one has an empty
-    /// document. Keys pinax does not read are added to `issues`.
+    /// document. Keys beresta does not read are added to `issues`.
     ///
     /// # Errors
     ///
@@ -108,7 +108,7 @@ impl DocumentInfo {
                     .map(|(_, new)| format!("{key} is now {new}"));
                 issues.push(Issue::new(
                     DOCUMENT_FILE,
-                    renamed.unwrap_or_else(|| format!("{key} is not read by pinax")),
+                    renamed.unwrap_or_else(|| format!("{key} is not read by beresta")),
                 ));
             }
 

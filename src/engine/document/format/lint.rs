@@ -105,7 +105,7 @@ pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
                 found.push(Finding {
                     line: line_of(span.start),
                     message: "the heading writes its own number; the profile numbers headings, \
-                              and pinax format takes it out"
+                              and beresta format takes it out"
                         .to_owned(),
                     is_fixed: true,
                 });
@@ -125,7 +125,7 @@ pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
             {
                 found.push(Finding {
                     line: line_of(span.start),
-                    message: "the table's columns do not line up; pinax format aligns them"
+                    message: "the table's columns do not line up; beresta format aligns them"
                         .to_owned(),
                     is_fixed: true,
                 });
@@ -137,7 +137,7 @@ pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
                         Finding {
                             line: line_of(at),
                             message: "a row of the aligned display breaks with a lone \\\\; \
-                                  pinax format doubles it to \\\\ \\\\"
+                                  beresta format doubles it to \\\\ \\\\"
                                 .to_owned(),
                             is_fixed: true,
                         }

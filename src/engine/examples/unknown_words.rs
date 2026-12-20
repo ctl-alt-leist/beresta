@@ -1,4 +1,4 @@
-//! Prints the words, one to a line on standard input, that pinax's English
+//! Prints the words, one to a line on standard input, that beresta's English
 //! dictionary alone does not take as spelled rightly: the harvest of the
 //! default lexicon keeps only these. A line may carry its endings after a
 //! slash, as a lexicon's does; the word before the slash is checked.

@@ -4,12 +4,12 @@
 <text x="44" y="155" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">make install-app</text>
 <rect x="320" y="20" width="470" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
 <text x="334" y="45" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">cargo build --release</text>
-<text x="334" y="66" font-size="13" fill="#6e7781" text-anchor="start">the app and the pinax command, built for this Mac</text>
+<text x="334" y="66" font-size="13" fill="#6e7781" text-anchor="start">the app and the beresta command, built for this Mac</text>
 <path d="M 242 148 L 280 148 L 280 50 L 317 50" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="320" y="105" width="470" height="78" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
-<text x="334" y="130" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">/Applications/pinax.app</text>
-<text x="334" y="151" font-size="13" fill="#6e7781" text-anchor="start">replaced in place: Contents/MacOS holds pinax-app, the window, and</text>
-<text x="334" y="168" font-size="13" fill="#6e7781" text-anchor="start">pinax, the command the background sync runs</text>
+<text x="334" y="130" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">/Applications/beresta.app</text>
+<text x="334" y="151" font-size="13" fill="#6e7781" text-anchor="start">replaced in place: Contents/MacOS holds beresta-app, the window, and</text>
+<text x="334" y="168" font-size="13" fill="#6e7781" text-anchor="start">beresta, the command the background sync runs</text>
 <path d="M 242 148 L 280 148 L 280 144 L 317 144" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="320" y="207" width="470" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
 <text x="334" y="232" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">the background sync</text>

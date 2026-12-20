@@ -13,10 +13,10 @@ mod bar {
     };
     use std::sync::{Arc, Mutex};
 
-    use pinax::project::profile::{Collection, Listed};
-    use pinax_app::keys::Key;
-    use pinax_app::menus::{Choice, Deed, Entry, layout};
-    use pinax_app::workspace::Shown;
+    use beresta::project::profile::{Collection, Listed};
+    use beresta_app::keys::Key;
+    use beresta_app::menus::{Choice, Deed, Entry, layout};
+    use beresta_app::workspace::Shown;
 
     /// The menu bar, kept alive while the app runs, with its marked items
     /// and the menu of profiles, refilled as the open note's project
@@ -49,26 +49,26 @@ mod bar {
             let menu = Menu::new();
             let mut built = Built::default();
 
-            let app = Submenu::new("pinax", true);
+            let app = Submenu::new("beresta", true);
             let quit = MenuItem::new(
-                "Quit pinax",
+                "Quit beresta",
                 true,
                 Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)),
             );
             built.choices.push((quit.id().clone(), Choice::Quit));
             let about = AboutMetadata {
-                name: Some("pinax".to_owned()),
+                name: Some("beresta".to_owned()),
                 version: Some(env!("CARGO_PKG_VERSION").to_owned()),
                 ..AboutMetadata::default()
             };
             append(
                 &app,
-                &PredefinedMenuItem::about(Some("About pinax"), Some(about)),
+                &PredefinedMenuItem::about(Some("About beresta"), Some(about)),
             );
             append(&app, &PredefinedMenuItem::separator());
             append(&app, &PredefinedMenuItem::services(None));
             append(&app, &PredefinedMenuItem::separator());
-            append(&app, &PredefinedMenuItem::hide(Some("Hide pinax")));
+            append(&app, &PredefinedMenuItem::hide(Some("Hide beresta")));
             append(&app, &PredefinedMenuItem::hide_others(None));
             append(&app, &PredefinedMenuItem::show_all(None));
             append(&app, &PredefinedMenuItem::separator());
@@ -144,7 +144,7 @@ mod bar {
                 if let Some(choices) = choices.as_mut() {
                     choices.retain(|(_, choice)| !matches!(choice, Choice::Profile(_)));
                 }
-                for collection in [Collection::Pinax, Collection::User, Collection::External] {
+                for collection in [Collection::Beresta, Collection::User, Collection::External] {
                     let held = profiles
                         .iter()
                         .enumerate()
@@ -238,7 +238,7 @@ mod bar {
         })
     }
 
-    fn modifiers(held: pinax_app::keys::Modifiers) -> Modifiers {
+    fn modifiers(held: beresta_app::keys::Modifiers) -> Modifiers {
         let pairs = [
             (held.command, Modifiers::SUPER),
             (held.control, Modifiers::CONTROL),
@@ -313,8 +313,8 @@ fn code(key: &str) -> Option<muda::accelerator::Code> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use pinax_app::keys::Key;
-    use pinax_app::menus::{Choice, Entry, layout};
+    use beresta_app::keys::Key;
+    use beresta_app::menus::{Choice, Entry, layout};
 
     /// Every item in `entries` and the menus within them, with its text.
     fn items(entries: &[Entry]) -> Vec<(&'static str, Choice)> {

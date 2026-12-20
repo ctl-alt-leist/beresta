@@ -70,23 +70,23 @@ impl HistoryError {
 pub const SETTINGS_FILE: &str = "sync.toml";
 
 /// How this device records and syncs, as `sync.toml` in the configuration
-/// folder says. Which projects sync is not a setting but pinax's own record,
+/// folder says. Which projects sync is not a setting but beresta's own record,
 /// [`projects::Synced`], since a project may be moved anywhere.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The folder every project syncs through, each in a folder named by
-    /// its id; unset, iCloud Drive's `Pinax` folder, when iCloud Drive is
+    /// its id; unset, iCloud Drive's `Beresta` folder, when iCloud Drive is
     /// here.
     pub folder: Option<PathBuf>,
     /// The folder a project arrives in from another device, at its place
-    /// there; unset, `~/Pinax`.
+    /// there; unset, `~/Beresta`.
     pub projects: Option<PathBuf>,
     /// How many minutes without a change close a revision; until then
     /// further changes join it.
     pub session_minutes: u64,
     /// The record of the projects this device syncs, `projects.toml` in the
-    /// state folder: not a setting, but where pinax keeps its own record.
+    /// state folder: not a setting, but where beresta keeps its own record.
     #[serde(skip)]
     pub record: Option<PathBuf>,
 }
@@ -148,12 +148,12 @@ impl Settings {
         self.folder.clone().or_else(icloud_folder)
     }
 
-    /// The folder projects arrive in: the one set, or `~/Pinax`.
+    /// The folder projects arrive in: the one set, or `~/Beresta`.
     #[must_use]
     pub fn projects_folder(&self) -> Option<PathBuf> {
         self.projects
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Pinax")))
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Beresta")))
     }
 
     /// The folder the project with id `project` syncs through.
@@ -163,7 +163,7 @@ impl Settings {
     }
 }
 
-/// The `Pinax` folder of iCloud Drive, when this device has iCloud Drive,
+/// The `Beresta` folder of iCloud Drive, when this device has iCloud Drive,
 /// capitalized as iCloud Drive's own folders are.
 #[must_use]
 pub fn icloud_folder() -> Option<PathBuf> {
@@ -173,7 +173,7 @@ pub fn icloud_folder() -> Option<PathBuf> {
 
     drive
         .filter(|drive| cfg!(target_os = "macos") && drive.is_dir())
-        .map(|drive| drive.join("Pinax"))
+        .map(|drive| drive.join("Beresta"))
 }
 
 /// `path` with a leading `~` read as the home folder.
@@ -259,7 +259,7 @@ pub struct SyncReport {
 
 const HOME_FILE: &str = "home.toml";
 /// The project's id file, as the history names its path.
-const PROJECT_PATH: &str = ".pinax/project.toml";
+const PROJECT_PATH: &str = ".beresta/project.toml";
 const SENT_FILE: &str = "sent";
 const CONFLICTS_FILE: &str = "conflicts";
 /// What an earlier store kept of its device and its settings, read once and
@@ -346,7 +346,7 @@ impl History {
                 self.move_head(&mut log, head)?;
             }
         }
-        // A project moved while pinax was closed is followed from here. The
+        // A project moved while beresta was closed is followed from here. The
         // record of synced projects is not this history's to keep, so one
         // that cannot be written is told at the next sync instead.
         let _ = projects::follow(&self.settings, &project, &here);
@@ -830,7 +830,7 @@ impl History {
                         .all(|named| self.store.has(named));
                     if is_whole {
                         self.store.put_named(name, &bytes)?;
-                        if bytes.starts_with(b"pinax revision") {
+                        if bytes.starts_with(b"beresta revision") {
                             sent.insert(name);
                         }
                     }
@@ -1184,14 +1184,14 @@ mod tests {
     #[test]
     fn a_folder_in_the_settings_is_written_from_home_and_read_back_whole() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
-        let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/Pinax");
+        let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/Beresta");
         assert_eq!(
             to_home(&drive),
-            Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/Pinax")
+            Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/Beresta")
         );
-        // iCloud Drive's own folders are capitalized, and so is pinax's.
+        // iCloud Drive's own folders are capitalized, and so is beresta's.
         if let Some(folder) = icloud_folder() {
-            assert_eq!(folder.file_name(), Some(std::ffi::OsStr::new("Pinax")));
+            assert_eq!(folder.file_name(), Some(std::ffi::OsStr::new("Beresta")));
         }
         assert_eq!(from_home(&to_home(&drive)), drive);
         assert_eq!(

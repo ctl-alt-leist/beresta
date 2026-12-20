@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use pinax::build::LaidOut;
-use pinax::document::layout::fonts::FontBook;
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::{PAPER, Painter};
+use beresta::build::LaidOut;
+use beresta::document::layout::fonts::FontBook;
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::{PAPER, Painter};
 use vello::Scene;
 use vello::kurbo::Affine;
 use winit::application::ApplicationHandler;
@@ -20,15 +20,15 @@ use winit::window::{Window, WindowId};
 
 use crate::gpu::Gpu;
 use crate::watch::{self, Watcher};
-use pinax_app::export::{self, Scope};
-use pinax_app::input::{self, Chosen, Clipboard};
-use pinax_app::keys;
-use pinax_app::menus::{Choice, Deed, Fit, Press};
-use pinax_app::state::{self, Remembered};
-use pinax_app::sync;
-use pinax_app::ui::{self, LabelLook, MUTED, Ui};
-use pinax_app::view::{self, DESK, LINE, PageView};
-use pinax_app::workspace::{self, Workspace};
+use beresta_app::export::{self, Scope};
+use beresta_app::input::{self, Chosen, Clipboard};
+use beresta_app::keys;
+use beresta_app::menus::{Choice, Deed, Fit, Press};
+use beresta_app::state::{self, Remembered};
+use beresta_app::sync;
+use beresta_app::ui::{self, LabelLook, MUTED, Ui};
+use beresta_app::view::{self, DESK, LINE, PageView};
+use beresta_app::workspace::{self, Workspace};
 
 /// What wakes the event loop besides the window: files changed on disk, as
 /// the watcher hands them over, or an item chosen from the menu bar.
@@ -190,7 +190,7 @@ impl App {
             None
         };
         let mut app = Self::with_mode(
-            "pinax".to_owned(),
+            "beresta".to_owned(),
             Mode::Welcome(Box::new(Ui::new())),
             WINDOW,
             state_folder,
@@ -232,10 +232,10 @@ impl App {
         }
         // A vault opened syncs at once.
         self.next_sync = None;
-        let global = pinax::config::lexicon();
+        let global = beresta::config::lexicon();
         // Words learned before the lexicon was a folder move into it.
-        let olds = [self.state_folder.clone(), pinax::config::folder()];
-        let config_lexicon = pinax::config::folder().map(|folder| state::old_lexicon(&folder));
+        let olds = [self.state_folder.clone(), beresta::config::folder()];
+        let config_lexicon = beresta::config::folder().map(|folder| state::old_lexicon(&folder));
         let old_files = olds
             .iter()
             .flatten()
@@ -243,7 +243,7 @@ impl App {
             .chain(config_lexicon);
         for old in old_files {
             if let Some(global) = global.as_ref().filter(|_| old.is_file()) {
-                pinax_app::spelling::move_learned(&old, global);
+                beresta_app::spelling::move_learned(&old, global);
             }
         }
         workspace::write_defaults();
@@ -307,7 +307,7 @@ impl App {
                     self.next_sync = None;
                     match when {
                         sync::When::Off => format!("{name} no longer syncs"),
-                        sync::When::WhileOpen => format!("{name} syncs while pinax is open"),
+                        sync::When::WhileOpen => format!("{name} syncs while beresta is open"),
                         sync::When::InBackground => format!("{name} syncs in the background"),
                     }
                 }
@@ -334,7 +334,7 @@ impl App {
     fn update_title(&mut self) {
         self.title = match &self.mode {
             Mode::Workspace(workspace) => workspace.title(),
-            Mode::Welcome(_) => "pinax".to_owned(),
+            Mode::Welcome(_) => "beresta".to_owned(),
             Mode::Pages { .. } => self.title.clone(),
         };
         if let Some((window, _)) = &self.window {
@@ -371,7 +371,7 @@ impl App {
                 }
             }
             Mode::Workspace(workspace) => {
-                pinax_app::frame::draw_workspace(
+                beresta_app::frame::draw_workspace(
                     &mut self.scene,
                     &mut self.painter,
                     workspace,
@@ -738,7 +738,7 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
         size: 28.0,
         ..LabelLook::PLAIN.at_weight(600)
     };
-    let title_width = ui.width("pinax", title);
+    let title_width = ui.width("beresta", title);
     let (left, top) = button_origin(window_size);
     let button = LabelLook::PLAIN.at_weight(500);
     let label = "Open a Folder…";
@@ -747,7 +747,7 @@ fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
     let hint_text = "Choose the folder that holds your notes. ⌘O";
     let hint_width = ui.width(hint_text, hint);
     let mut items = ui.label(
-        "pinax",
+        "beresta",
         title,
         (0.5 * (width - title_width), 0.5 * height - 28.0),
         width,
@@ -805,24 +805,24 @@ impl Clipboard for Desktop {
 }
 
 /// winit's key as the workspace reads keys.
-pub fn pinax_key(key: &Key) -> keys::Key {
-    use keys::NamedKey as Pinax;
+pub fn beresta_key(key: &Key) -> keys::Key {
+    use keys::NamedKey as Beresta;
 
     let named = |named: &NamedKey| match named {
-        NamedKey::ArrowLeft => Some(Pinax::ArrowLeft),
-        NamedKey::ArrowRight => Some(Pinax::ArrowRight),
-        NamedKey::ArrowUp => Some(Pinax::ArrowUp),
-        NamedKey::ArrowDown => Some(Pinax::ArrowDown),
-        NamedKey::Home => Some(Pinax::Home),
-        NamedKey::End => Some(Pinax::End),
-        NamedKey::PageUp => Some(Pinax::PageUp),
-        NamedKey::PageDown => Some(Pinax::PageDown),
-        NamedKey::Backspace => Some(Pinax::Backspace),
-        NamedKey::Delete => Some(Pinax::Delete),
-        NamedKey::Enter => Some(Pinax::Enter),
-        NamedKey::Tab => Some(Pinax::Tab),
-        NamedKey::Escape => Some(Pinax::Escape),
-        NamedKey::Space => Some(Pinax::Space),
+        NamedKey::ArrowLeft => Some(Beresta::ArrowLeft),
+        NamedKey::ArrowRight => Some(Beresta::ArrowRight),
+        NamedKey::ArrowUp => Some(Beresta::ArrowUp),
+        NamedKey::ArrowDown => Some(Beresta::ArrowDown),
+        NamedKey::Home => Some(Beresta::Home),
+        NamedKey::End => Some(Beresta::End),
+        NamedKey::PageUp => Some(Beresta::PageUp),
+        NamedKey::PageDown => Some(Beresta::PageDown),
+        NamedKey::Backspace => Some(Beresta::Backspace),
+        NamedKey::Delete => Some(Beresta::Delete),
+        NamedKey::Enter => Some(Beresta::Enter),
+        NamedKey::Tab => Some(Beresta::Tab),
+        NamedKey::Escape => Some(Beresta::Escape),
+        NamedKey::Space => Some(Beresta::Space),
         _ => None,
     };
     let key = match key {
@@ -835,7 +835,7 @@ pub fn pinax_key(key: &Key) -> keys::Key {
 }
 
 /// winit's modifiers as the workspace reads them.
-pub fn pinax_modifiers(modifiers: ModifiersState) -> keys::Modifiers {
+pub fn beresta_modifiers(modifiers: ModifiersState) -> keys::Modifiers {
     keys::Modifiers {
         shift: modifiers.shift_key(),
         control: modifiers.control_key(),
@@ -1054,9 +1054,9 @@ impl ApplicationHandler<Wake> for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let press = Press {
-                    key: pinax_key(&event.logical_key),
+                    key: beresta_key(&event.logical_key),
                     text: event.text.as_deref().map(str::to_owned),
-                    modifiers: pinax_modifiers(self.modifiers),
+                    modifiers: beresta_modifiers(self.modifiers),
                 };
                 if event.state == ElementState::Pressed && self.key(&press) {
                     self.request_redraw();

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 /// A failure to read a project.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
-    /// No `.pinax/` directory was found above the path.
-    #[error("{0} is not inside a pinax project: no .pinax/ directory above it")]
+    /// No `.beresta/` directory was found above the path.
+    #[error("{0} is not inside a beresta project: no .beresta/ directory above it")]
     NotInProject(PathBuf),
 
     /// A file or directory could not be read.

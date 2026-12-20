@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// The environment variable that moves the state elsewhere, for tests and
 /// for running a second copy beside the installed one.
-pub const STATE_VARIABLE: &str = pinax::config::STATE_VARIABLE;
+pub const STATE_VARIABLE: &str = beresta::config::STATE_VARIABLE;
 
 /// What is remembered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,7 +44,10 @@ impl Remembered {
             .ok()
             .and_then(|()| toml::to_string(self).ok())
             .map(|text| {
-                pinax::history::store::write_atomically(&folder.join("state.toml"), text.as_bytes())
+                beresta::history::store::write_atomically(
+                    &folder.join("state.toml"),
+                    text.as_bytes(),
+                )
             });
         drop(written);
     }
@@ -73,7 +76,7 @@ pub fn old_lexicon(folder: &Path) -> PathBuf {
 /// Where the state is kept: the engine's state folder.
 #[must_use]
 pub fn folder() -> Option<PathBuf> {
-    pinax::config::state_folder()
+    beresta::config::state_folder()
 }
 
 #[cfg(test)]

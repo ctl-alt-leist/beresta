@@ -9,11 +9,11 @@
 # class gives in ex are converted at 1ex = 4.71pt (Latin Modern at 10.95pt).
 # Use it from a second profile, so the project's own profile is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:quantum"]
 #
-# and compile with `pinax build <project> --as journal`, or directly with
-# `pinax build <project> --as external:quantum`.
+# and compile with `beresta build <project> --as journal`, or directly with
+# `beresta build <project> --as external:quantum`.
 #
 # What cannot be matched: the sans-serif title block with violet title, grey
 # affiliations, and the boldface abstract; the footer's grey rule across the

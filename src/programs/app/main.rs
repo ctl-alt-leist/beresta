@@ -1,4 +1,4 @@
-//! The pinax app: the editor and the reader of a vault of notes, in a
+//! The beresta app: the editor and the reader of a vault of notes, in a
 //! window. With nothing named it opens the vault last open; given a folder
 //! it opens that as the vault, and given a note, the note in its vault.
 //! `--pages <project>` shows a document's pages as they print.
@@ -8,16 +8,16 @@ mod gpu;
 mod menu;
 mod watch;
 
-use pinax_app::workspace::FieldChange;
+use beresta_app::workspace::FieldChange;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pinax::build::lay_out;
-use pinax::project::Project;
+use beresta::build::lay_out;
+use beresta::project::Project;
 use winit::event_loop::EventLoop;
 
 use app::{App, Mode};
-use pinax_app::view::DESK;
+use beresta_app::view::DESK;
 
 /// The app's icon: the partial-derivative sign written on graph paper.
 const ICON: &[u8] = include_bytes!("icon/icon.png");
@@ -204,7 +204,7 @@ fn main() -> ExitCode {
                 pane.relayout();
                 for character in request.typed.as_deref().unwrap_or_default().chars() {
                     pane.key(
-                        pinax_app::note::Action::Type(character.to_string()),
+                        beresta_app::note::Action::Type(character.to_string()),
                         std::time::Instant::now(),
                     );
                 }
@@ -264,7 +264,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("pinax-app: {error}");
+            eprintln!("beresta-app: {error}");
             ExitCode::FAILURE
         }
     }
@@ -274,11 +274,11 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use crate::app::Mode;
-    use pinax::document::layout::fonts::FontBook;
-    use pinax::document::layout::pages::{Item, Page};
-    use pinax::document::layout::style::RuleStyle;
-    use pinax::document::layout::units::Color;
-    use pinax_app::view::PageView;
+    use beresta::document::layout::fonts::FontBook;
+    use beresta::document::layout::pages::{Item, Page};
+    use beresta::document::layout::style::RuleStyle;
+    use beresta::document::layout::units::Color;
+    use beresta_app::view::PageView;
 
     #[test]
     fn the_command_line_names_a_target_pages_and_a_snapshot() {
@@ -333,7 +333,7 @@ mod tests {
     fn a_note_opens_in_the_remembered_vault_when_that_holds_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
         for file in [
-            "Book/.pinax/profiles/book.toml",
+            "Book/.beresta/profiles/book.toml",
             "Book/One.md",
             "Loose/Two.md",
         ] {

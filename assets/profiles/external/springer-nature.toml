@@ -15,11 +15,11 @@
 #
 # Use it from a second profile, so the project's own profile is untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:springer-nature"]
 #
-# and compile with `pinax build <project> --as journal`, or directly with
-# `pinax build <project> --as external:springer-nature`.
+# and compile with `beresta build <project> --as journal`, or directly with
+# `beresta build <project> --as external:springer-nature`.
 #
 # Not matched: the title block (17bp title, authors, affiliations, the
 # boxed abstract), the mirrored margins of a twoside layout, the \mathindent

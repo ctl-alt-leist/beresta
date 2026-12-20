@@ -1,4 +1,4 @@
-//! The `pinax` command: the engine without a window.
+//! The `beresta` command: the engine without a window.
 
 mod commands;
 
@@ -6,14 +6,14 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use beresta::document::model::Document;
+use beresta::history::History;
+use beresta::project::{Project, ProjectError};
 use clap::{Args, Parser, Subcommand};
-use pinax::document::model::Document;
-use pinax::history::History;
-use pinax::project::{Project, ProjectError};
 
-/// Organizes, compiles, versions, and syncs pinax projects.
+/// Organizes, compiles, versions, and syncs beresta projects.
 #[derive(Parser)]
-#[command(name = "pinax", version = pinax::VERSION)]
+#[command(name = "beresta", version = beresta::VERSION)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -124,7 +124,7 @@ enum Switch {
 #[derive(Args)]
 struct Target {
     /// A file or directory inside the project; its project is found by
-    /// walking up to the directory holding .pinax/.
+    /// walking up to the directory holding .beresta/.
     #[arg(default_value = ".")]
     path: PathBuf,
     /// The profile to use instead of the one +document.toml names.
@@ -144,9 +144,9 @@ enum Failure {
     #[error(transparent)]
     Project(#[from] ProjectError),
     #[error(transparent)]
-    Build(#[from] pinax::build::BuildError),
+    Build(#[from] beresta::build::BuildError),
     #[error(transparent)]
-    History(#[from] pinax::history::HistoryError),
+    History(#[from] beresta::history::HistoryError),
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
 }
@@ -158,7 +158,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         Command::Files { target } => commands::files::run(&target.open()?, &mut output),
         Command::Profiles { target } => commands::profiles::run(&target.open()?, &mut output),
         Command::Build { target } => {
-            let build = pinax::build::build(&target.path, target.profile.as_deref())?;
+            let build = beresta::build::build(&target.path, target.profile.as_deref())?;
             commands::build::report(&build, &mut output)
         }
         Command::Check { target } => {
@@ -227,7 +227,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let status = run(&arguments.command).unwrap_or_else(|failure| {
-        eprintln!("pinax: {failure}");
+        eprintln!("beresta: {failure}");
 
         ExitCode::FAILURE
     });

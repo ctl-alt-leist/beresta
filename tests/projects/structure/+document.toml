@@ -1,7 +1,7 @@
 # Document information: what this document is. Kept visible beside the writing,
-# and strictly separate from the compilation profiles in .pinax/profiles/, which
+# and strictly separate from the compilation profiles in .beresta/profiles/, which
 # say how a document of its kind is set. `profile` names the one it is set
-# through; `pinax build <target> --as <profile>` overrides it.
+# through; `beresta build <target> --as <profile>` overrides it.
 
 [document]
 profile = "book"

@@ -5,26 +5,26 @@
 use std::path::{Component, Path, PathBuf};
 
 /// The directory that marks a project's root and holds its profiles.
-pub const PROJECT_DIRECTORY: &str = ".pinax";
+pub const PROJECT_DIRECTORY: &str = ".beresta";
 
 /// The directory of profiles, `<name>.toml` each, in folders of their own
-/// if the writer likes: in `.pinax/` for the project's, and in the
+/// if the writer likes: in `.beresta/` for the project's, and in the
 /// configuration folder for every project's.
 pub const PROFILES_DIRECTORY: &str = "profiles";
 
 /// The directory of the lexicon, words taken as spelled rightly, every
-/// `.txt` file in it counting: in `.pinax/` for the project's, shared with
+/// `.txt` file in it counting: in `.beresta/` for the project's, shared with
 /// it and never compiled, and in the configuration folder for every
 /// project's.
 pub const LEXICON_DIRECTORY: &str = "lexicon";
 
 /// The directory of fonts, every font file in it found before the fonts
-/// further out: in `.pinax/` for the project's, shared with it so that it
+/// further out: in `.beresta/` for the project's, shared with it so that it
 /// is set the same way wherever it is opened, and in the configuration
 /// folder for every project's on this device.
 pub const FONTS_DIRECTORY: &str = "fonts";
 
-/// The file in `.pinax/` that names the project, the same on every device it
+/// The file in `.beresta/` that names the project, the same on every device it
 /// syncs to, so it is known however its folder is named or moved.
 pub const PROJECT_FILE: &str = "project.toml";
 
@@ -85,11 +85,11 @@ pub enum Membership {
     /// `+document.toml`, `+papers/`), and the companion files `README.md`,
     /// `CLAUDE.md`, and audio variants (`*.audio.md`). Shared.
     Auxiliary,
-    /// A profile: a `.toml` file directly inside `.pinax/`. Shared.
+    /// A profile: a `.toml` file directly inside `.beresta/`. Shared.
     Profile,
     /// A `_` path: scratch, ignored, and kept on the device.
     Scratch,
-    /// A hidden path, or anything else in `.pinax/` (the build scratch, the
+    /// A hidden path, or anything else in `.beresta/` (the build scratch, the
     /// history): the device's own.
     Local,
 }
@@ -289,30 +289,39 @@ mod tests {
 
     #[test]
     fn the_projects_lexicon_is_shared_and_the_rest_of_its_directory_kept_home() {
-        assert_eq!(membership(".pinax/lexicon"), Membership::Auxiliary);
-        assert_eq!(membership(".pinax/fonts"), Membership::Auxiliary);
+        assert_eq!(membership(".beresta/lexicon"), Membership::Auxiliary);
+        assert_eq!(membership(".beresta/fonts"), Membership::Auxiliary);
         assert_eq!(
-            membership(".pinax/fonts/Garamond.OTF"),
+            membership(".beresta/fonts/Garamond.OTF"),
             Membership::Auxiliary
         );
-        assert_eq!(membership(".pinax/fonts/notes.txt"), Membership::Local);
-        assert_eq!(membership(".pinax/fonts/a/b.ttf"), Membership::Local);
-        assert_eq!(membership(".pinax/fonts/_old.ttf"), Membership::Scratch);
+        assert_eq!(membership(".beresta/fonts/notes.txt"), Membership::Local);
+        assert_eq!(membership(".beresta/fonts/a/b.ttf"), Membership::Local);
+        assert_eq!(membership(".beresta/fonts/_old.ttf"), Membership::Scratch);
         assert_eq!(
-            membership(".pinax/lexicon/learned.txt"),
+            membership(".beresta/lexicon/learned.txt"),
             Membership::Auxiliary
         );
-        assert!(membership(".pinax/lexicon/gauge.txt").is_shared());
-        assert_eq!(membership(".pinax/lexicon/notes.md"), Membership::Local);
-        assert_eq!(membership(".pinax/lexicon/.hidden.txt"), Membership::Local);
+        assert!(membership(".beresta/lexicon/gauge.txt").is_shared());
+        assert_eq!(membership(".beresta/lexicon/notes.md"), Membership::Local);
         assert_eq!(
-            membership(".pinax/lexicon/deep/words.txt"),
+            membership(".beresta/lexicon/.hidden.txt"),
             Membership::Local
         );
-        assert_eq!(membership(".pinax/history/learned.txt"), Membership::Local);
-        assert_eq!(membership(".pinax/lexicon.txt"), Membership::Local);
-        assert!(membership(".pinax/project.toml").is_shared());
-        assert_eq!(membership(".pinax/history/project.toml"), Membership::Local);
+        assert_eq!(
+            membership(".beresta/lexicon/deep/words.txt"),
+            Membership::Local
+        );
+        assert_eq!(
+            membership(".beresta/history/learned.txt"),
+            Membership::Local
+        );
+        assert_eq!(membership(".beresta/lexicon.txt"), Membership::Local);
+        assert!(membership(".beresta/project.toml").is_shared());
+        assert_eq!(
+            membership(".beresta/history/project.toml"),
+            Membership::Local
+        );
     }
 
     #[test]
@@ -329,30 +338,36 @@ mod tests {
 
     #[test]
     fn profiles_are_shared_and_the_rest_of_the_project_directory_is_local() {
-        assert_eq!(membership(".pinax/profiles/book.toml"), Membership::Profile);
-        assert_eq!(membership(".pinax/profiles"), Membership::Profile);
-        assert_eq!(membership(".pinax/book.toml"), Membership::Local);
         assert_eq!(
-            membership(".pinax/profiles/journals/prl.toml"),
+            membership(".beresta/profiles/book.toml"),
             Membership::Profile
         );
-        assert_eq!(membership(".pinax/profiles/journals"), Membership::Profile);
+        assert_eq!(membership(".beresta/profiles"), Membership::Profile);
+        assert_eq!(membership(".beresta/book.toml"), Membership::Local);
         assert_eq!(
-            membership(".pinax/profiles/_old/book.toml"),
+            membership(".beresta/profiles/journals/prl.toml"),
+            Membership::Profile
+        );
+        assert_eq!(
+            membership(".beresta/profiles/journals"),
+            Membership::Profile
+        );
+        assert_eq!(
+            membership(".beresta/profiles/_old/book.toml"),
             Membership::Scratch
         );
-        assert_eq!(membership(".pinax/profiles/notes.txt"), Membership::Local);
-        assert_eq!(membership(".pinax/build/note.pdf"), Membership::Local);
-        assert_eq!(membership(".pinax/build/book.toml"), Membership::Local);
+        assert_eq!(membership(".beresta/profiles/notes.txt"), Membership::Local);
+        assert_eq!(membership(".beresta/build/note.pdf"), Membership::Local);
+        assert_eq!(membership(".beresta/build/book.toml"), Membership::Local);
         assert_eq!(
-            membership(".pinax/profiles/.hidden.toml"),
+            membership(".beresta/profiles/.hidden.toml"),
             Membership::Local
         );
         assert_eq!(
-            membership("+audio/.pinax/profiles/audio.toml"),
+            membership("+audio/.beresta/profiles/audio.toml"),
             Membership::Auxiliary
         );
-        assert_eq!(membership("+audio/.pinax/build/a.pdf"), Membership::Local);
+        assert_eq!(membership("+audio/.beresta/build/a.pdf"), Membership::Local);
     }
 
     #[test]

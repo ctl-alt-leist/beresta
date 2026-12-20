@@ -1,7 +1,7 @@
 [project]
-name = "pinax"
+name = "beresta"
 version = "0.1.0"
-description = "The pinax engine for Python: build, read, and inspect pinax projects"
+description = "The beresta engine for Python: build, read, and inspect beresta projects"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 authors = [{ name = "Brian Leist" }]
@@ -18,7 +18,7 @@ build-backend = "maturin"
 [tool.maturin]
 manifest-path = "src/bindings/python/native/Cargo.toml"
 python-source = "src/bindings/python"
-module-name = "pinax._native"
+module-name = "beresta._native"
 features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]

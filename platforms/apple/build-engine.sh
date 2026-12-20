@@ -13,7 +13,7 @@ configuration="${CONFIGURATION:-Debug}"
 case "$platform" in
     iphoneos) target="aarch64-apple-ios" ;;
     iphonesimulator) target="aarch64-apple-ios-sim" ;;
-    *) echo "error: pinax builds for the iPad, not $platform" >&2; exit 1 ;;
+    *) echo "error: beresta builds for the iPad, not $platform" >&2; exit 1 ;;
 esac
 
 # On the iPad itself the engine is always built for release: unoptimized,
@@ -35,15 +35,15 @@ export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 cargo=("$HOME/.cargo/bin/rustup" run stable cargo)
 
 cd "$root"
-"${cargo[@]}" build -p pinax-swift --lib --target "$target" ${flags[@]+"${flags[@]}"}
+"${cargo[@]}" build -p beresta-swift --lib --target "$target" ${flags[@]+"${flags[@]}"}
 
-library="$root/target/$target/$profile/libpinax_swift.a"
+library="$root/target/$target/$profile/libberesta_swift.a"
 destination="$root/target/apple/$platform"
 mkdir -p "$destination"
-cp "$library" "$destination/libpinax_swift.a"
+cp "$library" "$destination/libberesta_swift.a"
 
 # The bindings are generated on the Mac, so the generator is built for it,
 # free of the iPad's settings that Xcode puts in the environment.
 env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u PLATFORM_NAME \
-    "${cargo[@]}" run -q -p pinax-swift --bin uniffi-bindgen -- \
+    "${cargo[@]}" run -q -p beresta-swift --bin uniffi-bindgen -- \
     generate --library "$library" --language swift --out-dir "$here/Generated"

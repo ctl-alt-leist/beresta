@@ -4,9 +4,9 @@
 //! again when the note or a vocabulary changes.
 //!
 //! Three vocabularies count beside the dictionary, which already holds
-//! pinax's default lexicon: the writer's lexicon for every project, every
+//! beresta's default lexicon: the writer's lexicon for every project, every
 //! `.txt` file in the configuration folder's `lexicon/`; the open note's
-//! project's lexicon, every `.txt` file in its `.pinax/lexicon/`, shared with
+//! project's lexicon, every `.txt` file in its `.beresta/lexicon/`, shared with
 //! it; and the names of the authors its references list. The last is never
 //! copied anywhere: the references file is the source, so a name added to it
 //! or taken out counts at once.
@@ -16,11 +16,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use pinax::editor::Editor;
-use pinax::editor::spelling::Speller;
-use pinax::editor::vocabulary::{self, Vocabulary};
-use pinax::project::bibliography::Bibliography;
-use pinax::project::paths::LEARNED_FILE;
+use beresta::editor::Editor;
+use beresta::editor::spelling::Speller;
+use beresta::editor::vocabulary::{self, Vocabulary};
+use beresta::project::bibliography::Bibliography;
+use beresta::project::paths::LEARNED_FILE;
 
 /// Where a word learned is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,11 +300,11 @@ mod tests {
         let folder = tempfile::tempdir().expect("a temporary directory");
         let global = folder.path().join("config/lexicon");
         let book = Sources {
-            project_lexicon: Some(folder.path().join("Book/.pinax/lexicon")),
+            project_lexicon: Some(folder.path().join("Book/.beresta/lexicon")),
             references: None,
         };
         let essay = Sources {
-            project_lexicon: Some(folder.path().join("Essay/.pinax/lexicon")),
+            project_lexicon: Some(folder.path().join("Essay/.beresta/lexicon")),
             references: None,
         };
         let editor = Editor::new("The quindles of zorblets are recieved and wrnog.\n");
@@ -329,7 +329,7 @@ mod tests {
         let mut again = Spelling::new(Some(global));
         assert_eq!(words(&mut again, &editor, &book), ["recieved", "wrnog"]);
         assert_eq!(
-            std::fs::read_to_string(folder.path().join("Book/.pinax/lexicon/learned.txt"))
+            std::fs::read_to_string(folder.path().join("Book/.beresta/lexicon/learned.txt"))
                 .ok()
                 .as_deref(),
             Some("quindles\n")
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn every_list_in_a_lexicon_folder_counts_and_one_dropped_in_counts_at_once() {
         let folder = tempfile::tempdir().expect("a temporary directory");
-        let lexicon = folder.path().join("Book/.pinax/lexicon");
+        let lexicon = folder.path().join("Book/.beresta/lexicon");
         std::fs::create_dir_all(lexicon.join("defaults")).expect("made");
         std::fs::write(lexicon.join("gauge.txt"), "quindles\n").expect("written");
         std::fs::write(lexicon.join("notes.md"), "zorblets\n").expect("written");

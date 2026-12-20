@@ -2,8 +2,8 @@
 //! zoomed. This is geometry alone, so it is tested without a window; the
 //! window turns it into a scene.
 
-use pinax::document::layout::pages::Page;
-use pinax::document::layout::units::Color;
+use beresta::document::layout::pages::Page;
+use beresta::document::layout::units::Color;
 
 /// The space around and between pages, in points.
 pub const GAP: f64 = 24.0;

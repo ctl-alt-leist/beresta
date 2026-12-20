@@ -1,4 +1,4 @@
-//! `pinax format`: the notes' paragraphs wrapped to the line length, and
+//! `beresta format`: the notes' paragraphs wrapped to the line length, and
 //! what is mechanical of the house layout mended: tables aligned and lone
 //! row breaks of aligned displays doubled.
 
@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use pinax::document::format::{lint, wrap};
-use pinax::project::Project;
+use beresta::document::format::{lint, wrap};
+use beresta::project::Project;
 
 /// Wraps the paragraphs of every note at or under `target` to the
 /// project's line length and mends what the profile's checks can, writing
@@ -64,14 +64,14 @@ fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax::document::model::Document;
+    use beresta::document::model::Document;
 
     #[test]
     fn format_wraps_what_check_reports_and_check_is_then_quiet() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor");
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");

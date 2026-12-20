@@ -10,11 +10,11 @@
 # and article.cls). Use it from a second profile, so the project's own profile is
 # untouched:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:scipost"]
 #
-# and compile with `pinax build <project> --as journal`, or directly with
-# `pinax build <project> --as external:scipost`.
+# and compile with `beresta build <project> --as journal`, or directly with
+# `beresta build <project> --as external:scipost`.
 #
 # What cannot be matched: the coloured header box ("SciPost Physics" in white
 # on scipostphys blue, fancyhdr \lhead) and the 0.4pt head rule; the boldface

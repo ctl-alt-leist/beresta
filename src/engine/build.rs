@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_works_cited_are_listed_at_the_end_as_they_are_cited() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor");
         std::fs::write(
             root.path().join("works.toml"),
             "[[papers]]\nhandle = \"page-1993\"\nauthors = \"Don N. Page\"\nyear = 1993\n\
@@ -256,7 +256,7 @@ mod tests {
         let profile = |style: &str| format!("[bibliography]\ncitation_style = \"{style}\"\n");
 
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             profile("numbered"),
         )
         .expect("the profile");
@@ -273,7 +273,7 @@ mod tests {
         assert!(numbered.contains("71."), "{numbered}");
 
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             profile("key"),
         )
         .expect("the profile");
@@ -290,8 +290,9 @@ mod tests {
     #[test]
     fn an_svg_figure_is_sized_by_its_view_and_printed_as_vectors() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
-        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "").expect("the profile");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor");
+        std::fs::write(root.path().join(".beresta/profiles/article.toml"), "")
+            .expect("the profile");
         std::fs::create_dir(root.path().join("+figures")).expect("the figures");
         std::fs::write(
             root.path().join("+figures/wide.svg"),

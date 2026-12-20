@@ -1,9 +1,9 @@
 //! The projects this device syncs, wherever they are. Whether a project
-//! syncs is its own choice, `sync = true` in its `.pinax/project.toml`, made
-//! by the writer and carried with it to every device. pinax keeps its own
+//! syncs is its own choice, `sync = true` in its `.beresta/project.toml`, made
+//! by the writer and carried with it to every device. beresta keeps its own
 //! record of where those projects are on this device, `projects.toml` in the state folder, each by its id and
 //! the folder it was last seen in. A project may be moved anywhere: opening
-//! it in pinax tells the record where it went, and a sync that finds it gone
+//! it in beresta tells the record where it went, and a sync that finds it gone
 //! looks for it in the projects folder. A project another device has left
 //! in the sync folder, and this one has never had, arrives in the projects
 //! folder at the place that device keeps it.
@@ -26,7 +26,7 @@ use crate::project::paths::PROJECT_DIRECTORY;
 pub const PROJECTS_FILE: &str = "projects.toml";
 
 /// The label of the background sync among the login agents.
-pub const AGENT_LABEL: &str = "org.pinax.sync";
+pub const AGENT_LABEL: &str = "org.beresta.sync";
 
 /// The file a sync holds locked, so the app and the background sync never
 /// sync one project at once.
@@ -104,8 +104,8 @@ impl Synced {
 }
 
 /// Tells the record that the project `id` is at `root`, if the project
-/// syncs and the record had it elsewhere, or not at all: what pinax does
-/// whenever it opens a project, so a project moved while pinax was closed,
+/// syncs and the record had it elsewhere, or not at all: what beresta does
+/// whenever it opens a project, so a project moved while beresta was closed,
 /// or brought to this device some other way, is followed.
 ///
 /// # Errors
@@ -206,7 +206,7 @@ pub enum Outcome {
     /// stopped it.
     Off,
     /// It is not where it was last seen, nor anywhere in the projects
-    /// folder; opening it in pinax tells the record where it went.
+    /// folder; opening it in beresta tells the record where it went.
     Missing,
     /// It could not sync, and why; it is tried again at the next sync.
     Failed(String),
@@ -227,7 +227,7 @@ pub struct Sync {
 pub const SEARCHED: usize = 10_000;
 
 /// The projects under `folder`, the folder itself among them when it is
-/// one: each directory holding `.pinax/`, not looking inside a project for
+/// one: each directory holding `.beresta/`, not looking inside a project for
 /// another, nor into scratch or hidden directories, nor through a link. The
 /// search goes breadth first and looks in at most [`SEARCHED`] directories.
 #[must_use]

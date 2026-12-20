@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use pinax::project::images::image_candidates;
+use beresta::project::images::image_candidates;
 use serde::Deserialize;
 
 use crate::read_cases;

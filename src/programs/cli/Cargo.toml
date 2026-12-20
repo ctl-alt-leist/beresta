@@ -1,6 +1,6 @@
 [package]
-name = "pinax-cli"
-description = "The pinax command"
+name = "beresta-cli"
+description = "The beresta command"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,13 +8,13 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "pinax"
+name = "beresta"
 path = "main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 notify = "8"
-pinax = { path = "../../engine" }
+beresta = { path = "../../engine" }
 thiserror = "2.0.21"
 
 [lints]

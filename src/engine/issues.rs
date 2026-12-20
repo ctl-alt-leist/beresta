@@ -1,5 +1,5 @@
 //! Issues: problems worth reporting that do not stop the work, such as a
-//! profile key pinax does not read or a citation the bibliography lacks.
+//! profile key beresta does not read or a citation the bibliography lacks.
 
 use std::fmt;
 

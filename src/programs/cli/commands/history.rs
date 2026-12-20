@@ -1,11 +1,11 @@
-//! `pinax history` and `pinax restore`: the project's revisions, and
+//! `beresta history` and `beresta restore`: the project's revisions, and
 //! bringing an earlier state back.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pinax::history::{Change, History, HistoryError};
+use beresta::history::{Change, History, HistoryError};
 
 /// Lists the revisions, latest first, after recording the folder; with
 /// `file`, only those that changed it.

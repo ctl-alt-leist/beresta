@@ -1,4 +1,4 @@
-//! The pinax app's workspace, apart from any window: the vault and its
+//! The beresta app's workspace, apart from any window: the vault and its
 //! file tree, the note being edited, the reader, the pages, and the
 //! panels, each saying what it draws as items. A shell gives it a window,
 //! keys, and a clipboard: the macOS app in `main.rs`, and the iPad's in Swift.

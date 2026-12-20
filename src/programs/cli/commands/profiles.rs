@@ -1,18 +1,18 @@
-//! `pinax profiles`: the profile in force, the sources of its settings, the
+//! `beresta profiles`: the profile in force, the sources of its settings, the
 //! profiles the project can be set through, the fonts it is set in and
 //! where each was found, the document's information, the bibliography, and
-//! any problems with them. It also writes pinax's default
+//! any problems with them. It also writes beresta's default
 //! profiles, lexicon, and fonts out to the configuration folder, where the
 //! writer can read them and copy one to change it.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use pinax::defaults;
-use pinax::document::layout::fonts::{self, FontBook, FontOrigin};
-use pinax::document::layout::style::Style;
-use pinax::project::profile::available;
-use pinax::project::{ProfileSource, Project};
+use beresta::defaults;
+use beresta::document::layout::fonts::{self, FontBook, FontOrigin};
+use beresta::document::layout::style::Style;
+use beresta::project::profile::available;
+use beresta::project::{ProfileSource, Project};
 
 use super::shown;
 
@@ -22,15 +22,15 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     let profile = &project.profile;
     let document = &project.document;
     let profiles = available(root);
-    // The defaults are read from pinax itself; one not written out is only
+    // The defaults are read from beresta itself; one not written out is only
     // not there to read.
-    if let Some(folder) = pinax::config::profiles() {
+    if let Some(folder) = beresta::config::profiles() {
         drop(defaults::write_profiles(&folder));
     }
-    if let Some(folder) = pinax::config::lexicon() {
+    if let Some(folder) = beresta::config::lexicon() {
         drop(defaults::write_lexicon(&folder));
     }
-    if let Some(folder) = pinax::config::fonts() {
+    if let Some(folder) = beresta::config::fonts() {
         drop(defaults::write_fonts(&folder));
     }
 
@@ -53,7 +53,7 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         let label = if position == 0 { "fonts" } else { "" };
         let family = font.family.as_deref().unwrap_or("(none of them)");
         let origin = match &font.origin {
-            Some(FontOrigin::Pinax) => "pinax".to_owned(),
+            Some(FontOrigin::Beresta) => "beresta".to_owned(),
             Some(FontOrigin::Project(path)) => shown(path, root),
             Some(FontOrigin::Configuration(path) | FontOrigin::Installed(path)) => {
                 path.display().to_string()

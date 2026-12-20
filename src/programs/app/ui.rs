@@ -1,11 +1,11 @@
 //! The app's chrome: its colors, its font, and the labels set in it. The
 //! chrome is drawn as the same items a page is, so one painter draws both.
 
-use pinax::document::layout::fonts::FontBook;
-use pinax::document::layout::pages::Item;
-use pinax::document::layout::style::FontChoice;
-use pinax::document::layout::text::{Setter, TextLook};
-use pinax::document::layout::units::Color;
+use beresta::document::layout::fonts::FontBook;
+use beresta::document::layout::pages::Item;
+use beresta::document::layout::style::FontChoice;
+use beresta::document::layout::text::{Setter, TextLook};
+use beresta::document::layout::units::Color;
 
 /// A color from its red, green, and blue.
 #[must_use]
@@ -116,7 +116,7 @@ impl Ui {
         &mut self,
         text: &str,
         look: LabelLook,
-    ) -> Vec<pinax::document::layout::pages::GlyphRun> {
+    ) -> Vec<beresta::document::layout::pages::GlyphRun> {
         let mut setter = Setter {
             book: &mut self.book,
             hyphenates: false,
@@ -135,7 +135,7 @@ impl Ui {
     pub fn width(&mut self, text: &str, look: LabelLook) -> f32 {
         self.shape(text, look)
             .iter()
-            .map(pinax::document::layout::pages::GlyphRun::width)
+            .map(beresta::document::layout::pages::GlyphRun::width)
             .sum()
     }
 

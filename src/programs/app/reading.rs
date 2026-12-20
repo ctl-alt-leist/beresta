@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pinax::document::layout::pages::Item;
-use pinax::editor::view::NoteView;
+use beresta::document::layout::pages::Item;
+use beresta::editor::view::NoteView;
 
 /// The space between one note and the next, in ems of the body text.
 const NOTE_GAP_EMS: f32 = 3.0;
@@ -122,7 +122,7 @@ mod tests {
             items: vec![Item::Fill {
                 origin: (0.0, 0.0),
                 size: (10.0, height),
-                color: pinax::document::layout::units::Color {
+                color: beresta::document::layout::units::Color {
                     red: 0,
                     green: 0,
                     blue: 0,

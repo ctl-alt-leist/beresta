@@ -1,12 +1,12 @@
 # Structure
 
-A fixture project for pinax's tests: it exercises the whole structural vocabulary
+A fixture project for beresta's tests: it exercises the whole structural vocabulary
 of the file tree, and it is not part of any real notebook. `README.md` is never
 content, so nothing here appears in the document.
 
 ```
-.pinax/profiles/book.toml   the default profile
-.pinax/profiles/article.toml  a second profile, extending book
+.beresta/profiles/book.toml   the default profile
+.beresta/profiles/article.toml  a second profile, extending book
 +document.toml              the document's title, authors, and type
 +references.toml            the bibliography, in the reading library's format
 +figures/                   images

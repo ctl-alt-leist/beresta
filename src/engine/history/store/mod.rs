@@ -1,7 +1,7 @@
 //! The revision store: immutable objects named by the hash of their bytes,
 //! and each device's log of the revisions its head has pointed to.
 //!
-//! The store lives in `.pinax/history/`, which the path rule keeps on the
+//! The store lives in `.beresta/history/`, which the path rule keeps on the
 //! device: `objects/` holds blobs, snapshots, and revisions under the first
 //! two characters of their names, `logs/` one log per device, this device's
 //! and copies of the others', and beside them the index, the settings, and
@@ -16,7 +16,7 @@ use std::str::FromStr;
 
 use crate::history::HistoryError;
 
-/// The directory, inside `.pinax/`, that holds the history.
+/// The directory, inside `.beresta/`, that holds the history.
 pub const HISTORY_DIRECTORY: &str = "history";
 
 /// The name of an object: the BLAKE3 hash of its bytes.
@@ -88,7 +88,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    const HEADER: &'static str = "pinax snapshot";
+    const HEADER: &'static str = "beresta snapshot";
 
     fn encode(&self) -> Vec<u8> {
         let mut text = format!("{}\n", Self::HEADER);
@@ -134,7 +134,7 @@ pub struct Revision {
 }
 
 impl Revision {
-    const HEADER: &'static str = "pinax revision";
+    const HEADER: &'static str = "beresta revision";
 
     fn encode(&self) -> Vec<u8> {
         let mut text = format!("{}\nsnapshot {}\n", Self::HEADER, self.snapshot);
@@ -490,7 +490,7 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let temporary = directory.join(format!(".{name}.pinax-{}", std::process::id()));
+    let temporary = directory.join(format!(".{name}.beresta-{}", std::process::id()));
     let written = fs::create_dir_all(directory)
         .and_then(|()| {
             let mut file = fs::File::create(&temporary)?;

@@ -1,4 +1,4 @@
-//! `pinax check`: problems in the project and in its document, lines
+//! `beresta check`: problems in the project and in its document, lines
 //! longer than the line length, figures written as HTML, departures from
 //! the house layout among them, and fonts only this device has, with a
 //! failing status when there are any.
@@ -7,12 +7,12 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use pinax::document::format::{lint, wrap};
-use pinax::document::layout::fonts::{self, FontBook};
-use pinax::document::layout::style::Style;
-use pinax::document::model::{BlockKind, Document};
-use pinax::issues::Issue;
-use pinax::project::Project;
+use beresta::document::format::{lint, wrap};
+use beresta::document::layout::fonts::{self, FontBook};
+use beresta::document::layout::style::Style;
+use beresta::document::model::{BlockKind, Document};
+use beresta::issues::Issue;
+use beresta::project::Project;
 
 /// Prints the problems in the project's configuration and in its document,
 /// such as a reference that names nothing, and fails when there are any.
@@ -69,10 +69,10 @@ fn long_lines(project: &Project, document: &Document) -> Vec<Issue> {
             let message = match named.as_slice() {
                 [] => None,
                 [line] => Some(format!(
-                    "line {line} runs past {width} characters; pinax format wraps it"
+                    "line {line} runs past {width} characters; beresta format wraps it"
                 )),
                 _ => Some(format!(
-                    "lines {} run past {width} characters; pinax format wraps them",
+                    "lines {} run past {width} characters; beresta format wraps them",
                     named.join(", ")
                 )),
             };
@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn a_figure_written_in_html_is_named_with_its_line() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("the profile");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor");
+        std::fs::write(root.path().join(".beresta/profiles/book.toml"), "").expect("the profile");
         std::fs::write(
             root.path().join("Note.md"),
             "Text.\n\n<figure>\n<img src=\"a.svg\">\n</figure>\n\n<div>kept</div>\n",

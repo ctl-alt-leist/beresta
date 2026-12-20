@@ -4,11 +4,11 @@
 # classes.dtx; values the style leaves to the class are marked "article".
 # Use it from a second profile:
 #
-#     # .pinax/profiles/journal.toml
+#     # .beresta/profiles/journal.toml
 #     extends = ["book", "external:jhep"]
 #
 # Text and math are both Computer Modern: NewComputerModern for the text,
-# New Computer Modern Math (which pinax carries) for the math. The text face
+# New Computer Modern Math (which beresta carries) for the math. The text face
 # is not carried; without it the stack falls to Latin Modern, then to the
 # device's serif.
 #
@@ -40,7 +40,7 @@ heading_font = "serif"
 heading_weight = "700"
 heading_color = "#000000"
 heading_line_height = 1.2
-title_size = "17.28pt"              # \LARGE (in sans serif, which pinax cannot select for the title)
+title_size = "17.28pt"              # \LARGE (in sans serif, which beresta cannot select for the title)
 chapter_size = "14.4pt"
 section_size = "12pt"               # \large\bfseries, flush left
 subsection_size = "10.95pt"         # \normalsize\bfseries

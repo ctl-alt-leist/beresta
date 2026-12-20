@@ -134,7 +134,7 @@ impl Word {
 
 /// The badness TeX gives a line stretched or shrunk by `ratio` of what its
 /// spaces allow. TeX caps it at 10000 and refuses a line past a tolerance;
-/// pinax takes every line, so the badness keeps growing, and a paragraph
+/// beresta takes every line, so the badness keeps growing, and a paragraph
 /// that must have loose lines spreads the slack over several rather than
 /// leaving two words stretched across one.
 fn badness(ratio: f32) -> f32 {

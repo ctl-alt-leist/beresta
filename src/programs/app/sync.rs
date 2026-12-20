@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pinax::history::projects::{self, AGENT_LABEL, Sync};
-use pinax::history::{Device, Settings};
+use beresta::history::projects::{self, AGENT_LABEL, Sync};
+use beresta::history::{Device, Settings};
 
 /// How long apart the app syncs, while it is open: the background sync,
 /// when it runs, syncs as soon as anything changes.
@@ -173,7 +173,7 @@ impl Syncs {
             is_vault_synced: !roots.is_empty()
                 && roots
                     .iter()
-                    .all(|root| pinax::history::identity::project_syncs(root)),
+                    .all(|root| beresta::history::identity::project_syncs(root)),
             is_in_background: agent_file().is_some_and(|file| file.is_file()),
         }
     }
@@ -233,7 +233,7 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
         .map_err(|error| error.to_string())
 }
 
-/// Has this device sync in the background, or stop, through the `pinax`
+/// Has this device sync in the background, or stop, through the `beresta`
 /// command beside the app, which keeps the login agent.
 ///
 /// # Errors
@@ -242,7 +242,7 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
 pub fn set_in_background(is_on: bool) -> Result<(), String> {
     let command = std::env::current_exe()
         .map_err(|error| error.to_string())?
-        .with_file_name("pinax");
+        .with_file_name("beresta");
     let output = std::process::Command::new(&command)
         .args(["sync", "--background", if is_on { "on" } else { "off" }])
         .output()
@@ -268,7 +268,7 @@ pub fn agent_file() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax::history::{
+    use beresta::history::{
         SyncReport,
         merge::{Conflict, ConflictKind},
     };

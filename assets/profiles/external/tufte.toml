@@ -7,13 +7,13 @@
 # and changes nearly everything; values it leaves to book.cls are marked
 # "book.cls" and come from classes.dtx. Use it from a second profile:
 #
-#     # .pinax/profiles/tufte.toml
+#     # .beresta/profiles/tufte.toml
 #     extends = ["book", "external:tufte"]
 #
-# or compile with `pinax build <project> --as external:tufte`.
+# or compile with `beresta build <project> --as external:tufte`.
 #
 # What cannot be matched: the sidenotes, margin notes, margin figures, and
-# margin captions that are the heart of the design (pinax has no margin
+# margin captions that are the heart of the design (beresta has no margin
 # column; the wide right margin is kept, empty); the chapter title set in
 # italic at the top of the chapter's first page rather than on a divider
 # page; old-style figures (mathpazo's osf); small-caps running heads with the
@@ -74,7 +74,7 @@ columns = 1
 # marginparwidth=12pc, top=1in, textheight=44\baselineskip (44 x 14pt).
 # Letter is 614.3pt x 795.0pt. Right = 614.3 - 72.27 - 312 = 230.0pt, of which
 # 24pt is the gap and 144pt the sidenote column. Bottom = 795.0 - 72.27 - 616.
-# `asymmetric`: the wide margin is on the right of every page, as pinax sets it.
+# `asymmetric`: the wide margin is on the right of every page, as beresta sets it.
 left = "1in"
 right = "230pt"
 top = "1in"
@@ -123,4 +123,4 @@ accent_color = "#000000"            # hyperref without colorlinks and pdfborder 
 caption_color = "#000000"
 
 [bibliography]
-citation_style = "numbered"         # \cite sets the full bibentry as a numbered sidenote; the number is the nearest pinax has
+citation_style = "numbered"         # \cite sets the full bibentry as a numbered sidenote; the number is the nearest beresta has

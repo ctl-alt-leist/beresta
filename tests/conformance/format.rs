@@ -2,9 +2,9 @@
 //! settings groups, directive headers, and the constructs a note's blocks
 //! hold, read as the model reads them.
 
-use pinax::document::format::directives::parse_header;
-use pinax::document::format::settings::{Settings, parse_group};
-use pinax::document::model::{BlockKind, read_note, reference_key};
+use beresta::document::format::directives::parse_header;
+use beresta::document::format::settings::{Settings, parse_group};
+use beresta::document::model::{BlockKind, read_note, reference_key};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

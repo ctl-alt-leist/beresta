@@ -1,27 +1,27 @@
-//! The pinax workspace for the iPad's Swift shell, through UniFFI. The shell
+//! The beresta workspace for the iPad's Swift shell, through UniFFI. The shell
 //! hands the workspace what the writer does, a tap, a scroll, a key, a menu
 //! item chosen, and takes back each frame as pixels to show. The workspace,
 //! its drawing, its keys, its menus, and everything it reads are the Mac's
-//! own, from the `pinax_app` library.
+//! own, from the `beresta_app` library.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use pinax::document::render::screen::Painter;
-use pinax::history::identity::Device;
-use pinax::history::{HistoryError, Settings, projects};
-use pinax_app::export::{self, Scope};
-use pinax_app::files::FileAction;
-use pinax_app::frame::{Offscreen, draw_workspace};
-use pinax_app::input::{Chosen, Clipboard};
-use pinax_app::keys::{self, Modifiers, NamedKey};
-use pinax_app::menus::{Choice, Deed, Entry, Press, layout};
-use pinax_app::note::Action;
-use pinax_app::state::{self, Remembered};
-use pinax_app::sync::{Outcome, When};
-use pinax_app::view::DESK;
-use pinax_app::workspace::{self, Workspace};
+use beresta::document::render::screen::Painter;
+use beresta::history::identity::Device;
+use beresta::history::{HistoryError, Settings, projects};
+use beresta_app::export::{self, Scope};
+use beresta_app::files::FileAction;
+use beresta_app::frame::{Offscreen, draw_workspace};
+use beresta_app::input::{Chosen, Clipboard};
+use beresta_app::keys::{self, Modifiers, NamedKey};
+use beresta_app::menus::{Choice, Deed, Entry, Press, layout};
+use beresta_app::note::Action;
+use beresta_app::state::{self, Remembered};
+use beresta_app::sync::{Outcome, When};
+use beresta_app::view::DESK;
+use beresta_app::workspace::{self, Workspace};
 use vello::Scene;
 
 uniffi::setup_scaffolding!();
@@ -462,7 +462,7 @@ impl Shell {
     /// it began: the zoom moves to the step nearest.
     pub fn pinch(&self, start: u32, scale: f32) {
         let start = usize::try_from(start).unwrap_or(0);
-        let zoom = pinax_app::workspace::ZOOM_STEPS
+        let zoom = beresta_app::workspace::ZOOM_STEPS
             .get(start)
             .copied()
             .unwrap_or(1.0);
@@ -501,7 +501,7 @@ impl Shell {
         let note =
             note.ok_or_else(|| failed("Open a note to export it, or its document".to_owned()))?;
         let target = export::target(&note, scope).map_err(failed)?;
-        let built = pinax::build::build(&target, profile.as_deref())
+        let built = beresta::build::build(&target, profile.as_deref())
             .map_err(|error| failed(format!("Export failed: {error}")))?;
 
         Ok(built.output.to_string_lossy().into_owned())
@@ -595,7 +595,7 @@ impl Shell {
         );
         let (width, height) = pixels(inner.workspace.size, scale);
         drop(guard);
-        let failed = |error: pinax_app::frame::FrameError| ShellError::Frame {
+        let failed = |error: beresta_app::frame::FrameError| ShellError::Frame {
             reason: error.to_string(),
         };
         if render.offscreen.is_none() {
@@ -862,17 +862,17 @@ pub fn menus() -> Vec<MenuLine> {
     lines
 }
 
-/// The version of pinax the shell is built from.
+/// The version of beresta the shell is built from.
 #[uniffi::export]
 #[must_use]
 pub fn version() -> String {
-    pinax::VERSION.to_owned()
+    beresta::VERSION.to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax_app::light::Lamp;
+    use beresta_app::light::Lamp;
 
     /// A pasteboard of its own, for a test.
     #[derive(Default)]
@@ -919,17 +919,17 @@ mod tests {
             "More. Text.\n"
         );
         assert!(shell.title().contains("Note"));
-        assert_eq!(version(), pinax::VERSION);
+        assert_eq!(version(), beresta::VERSION);
     }
 
     #[test]
     fn a_sync_brings_the_macs_projects_and_its_edits_to_the_vault() {
         let place = tempfile::tempdir().expect("a folder");
-        let cloud = place.path().join("Pinax");
+        let cloud = place.path().join("Beresta");
         let mac_home = place.path().join("Mac");
         let ipad_vault = place.path().join("iPad");
         let book = mac_home.join("Writing/Book");
-        std::fs::create_dir_all(book.join(".pinax")).expect("made");
+        std::fs::create_dir_all(book.join(".beresta")).expect("made");
         std::fs::create_dir_all(&ipad_vault).expect("made");
         std::fs::write(book.join("Fibers.md"), "Fibers.\n").expect("written");
         let mac = Device {
@@ -1059,7 +1059,7 @@ mod tests {
             Entry::Separator,
             Entry::Item(
                 "Fill the Screen",
-                Choice::Size(pinax_app::menus::Fit::Screen),
+                Choice::Size(beresta_app::menus::Fit::Screen),
             ),
         ];
         let mut lines = Vec::new();
@@ -1143,7 +1143,7 @@ mod tests {
         );
         let step = usize::try_from(shell.zoom_step()).expect("a step");
         assert_eq!(step, shell.lock().workspace.filling_zoom_step());
-        assert!(step > pinax_app::workspace::DEFAULT_ZOOM, "{step}");
+        assert!(step > beresta_app::workspace::DEFAULT_ZOOM, "{step}");
     }
 
     #[test]

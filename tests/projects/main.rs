@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pinax::defaults::Shelf;
-use pinax::project::{ProfileSource, Project, ProjectError, find_root};
+use beresta::defaults::Shelf;
+use beresta::project::{ProfileSource, Project, ProjectError, find_root};
 use toml::Value;
 
 fn repository() -> PathBuf {
@@ -71,7 +71,7 @@ fn a_project_is_found_from_any_path_inside_it() {
 
     assert_eq!(
         find_root(&note).unwrap(),
-        pinax::project::paths::normalize(&sample())
+        beresta::project::paths::normalize(&sample())
     );
     assert!(matches!(
         find_root(Path::new("/")),
@@ -161,7 +161,7 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
     let place = tempfile::tempdir().unwrap();
     let root = place.path().join("Paper");
     let library = place.path().join("library.toml");
-    std::fs::create_dir_all(root.join(".pinax/profiles")).unwrap();
+    std::fs::create_dir_all(root.join(".beresta/profiles")).unwrap();
     std::fs::write(&library, "[[papers]]\nhandle = \"page-1993\"\n").unwrap();
     std::fs::write(root.join("1. One.md"), "Text.\n").unwrap();
     let document = |text: &str| {
@@ -174,12 +174,12 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
          [style.typography]\nbase_size = \"13pt\"\n",
         library.display()
     ));
-    assert_eq!(project.profile.name, "pinax:article");
+    assert_eq!(project.profile.name, "beresta:article");
     assert_eq!(
         project.profile.sources,
         [
             ProfileSource::Base,
-            ProfileSource::Builtin(Shelf::Pinax, "article".to_owned()),
+            ProfileSource::Builtin(Shelf::Beresta, "article".to_owned()),
             ProfileSource::Document,
         ]
     );
@@ -201,9 +201,9 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
         .collect();
     assert_eq!(messages, ["document.type is now document.profile"]);
     assert!(project.bibliography.is_none());
-    std::fs::write(root.join(".pinax/book.toml"), "").unwrap();
+    std::fs::write(root.join(".beresta/book.toml"), "").unwrap();
     let project = document("[document]\nreferences = \"../library.toml\"\n");
-    assert_eq!(project.issues.len(), 1, "a profile left loose in .pinax/");
+    assert_eq!(project.issues.len(), 1, "a profile left loose in .beresta/");
     assert!(
         project.bibliography.is_some(),
         "a path from the project root"
@@ -212,7 +212,7 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
 
 #[test]
 fn every_sample_note_reads_whole() {
-    use pinax::document::model::{BlockKind, read_note};
+    use beresta::document::model::{BlockKind, read_note};
 
     let project = Project::open(&sample(), None).unwrap();
     let mut headings = [0; 6];
@@ -241,7 +241,7 @@ fn every_sample_note_reads_whole() {
 
 #[test]
 fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
-    use pinax::document::model::Document;
+    use beresta::document::model::Document;
 
     let project = Project::open(&sample(), None).unwrap();
     let document = Document::read(&project).unwrap();
@@ -285,7 +285,7 @@ fn the_sample_builds_with_every_command_of_its_math_known() {
     let copy = parent.path().join("sample");
     copy_tree(&sample(), &copy);
 
-    let build = pinax::build::build(&copy, None).unwrap();
+    let build = beresta::build::build(&copy, None).unwrap();
     let issues: Vec<String> = build
         .issues
         .iter()
@@ -298,10 +298,10 @@ fn the_sample_builds_with_every_command_of_its_math_known() {
 
 #[test]
 fn an_author_is_a_name_or_a_name_and_an_affiliation() {
-    use pinax::project::Author;
+    use beresta::project::Author;
 
     let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join(".pinax")).unwrap();
+    std::fs::create_dir(root.path().join(".beresta")).unwrap();
     let authors = |written: &str| {
         std::fs::write(
             root.path().join("+document.toml"),

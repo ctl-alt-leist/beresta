@@ -19,7 +19,7 @@ pub enum Scope {
 ///
 /// When the note is in no project, which has no document to build.
 pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
-    let root = pinax::project::find_root(note)
+    let root = beresta::project::find_root(note)
         .map_err(|_| format!("{} is in no project, so it has no PDF", display_name(note)))?;
 
     Ok(match scope {
@@ -35,8 +35,8 @@ pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
 ///
 /// When the build fails, with what failed.
 pub fn run(target: &Path, profile: Option<&str>) -> Result<String, String> {
-    let built =
-        pinax::build::build(target, profile).map_err(|error| format!("Export failed: {error}"))?;
+    let built = beresta::build::build(target, profile)
+        .map_err(|error| format!("Export failed: {error}"))?;
     let pages = if built.pages == 1 { "page" } else { "pages" };
 
     Ok(format!(
@@ -64,7 +64,7 @@ mod tests {
         let project = root.path().join("Book");
         // A project with no profile file of its own builds with the
         // defaults.
-        std::fs::create_dir_all(project.join(".pinax/profiles")).expect("made");
+        std::fs::create_dir_all(project.join(".beresta/profiles")).expect("made");
         let note = project.join("1. One.md");
         std::fs::write(&note, "# One\n\nSome text.\n").expect("written");
         std::fs::write(project.join("2. Two.md"), "# Two\n\nMore text.\n").expect("written");
@@ -87,8 +87,8 @@ mod tests {
         assert!(run(&root.path().join("Missing.md"), None).is_err());
         let refused = run(&note, Some("thesis")).expect_err("no such profile");
         assert!(refused.contains("thesis"), "{refused}");
-        std::fs::write(project.join(".pinax/profiles/thesis.toml"), "").expect("written");
+        std::fs::write(project.join(".beresta/profiles/thesis.toml"), "").expect("written");
         assert!(run(&note, Some("thesis")).is_ok());
-        assert!(run(&note, Some("pinax:article")).is_ok(), "pinax's own");
+        assert!(run(&note, Some("beresta:article")).is_ok(), "beresta's own");
     }
 }

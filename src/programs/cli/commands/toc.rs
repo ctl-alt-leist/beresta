@@ -1,10 +1,10 @@
-//! `pinax toc`: the project as a table of contents.
+//! `beresta toc`: the project as a table of contents.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use pinax::project::roles::Role;
-use pinax::project::{Entry, EntryKind, Project};
+use beresta::project::roles::Role;
+use beresta::project::{Entry, EntryKind, Project};
 
 /// The column the roles are written in.
 const ROLE_COLUMN: usize = 56;

@@ -12,7 +12,7 @@ final class Syncing {
     private let shell: Shell
     private let folder: URL
     private let synced: () -> Void
-    private let queue = DispatchQueue(label: "org.pinax.sync", qos: .utility)
+    private let queue = DispatchQueue(label: "org.beresta.sync", qos: .utility)
     private var isSyncing = false
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -43,7 +43,7 @@ final class Syncing {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
-    /// Syncs now, as the writer opening or returning to Pinax asks, and
+    /// Syncs now, as the writer opening or returning to Beresta asks, and
     /// each minute after, quietly.
     private func start() {
         timer?.invalidate()
@@ -68,7 +68,7 @@ final class Syncing {
                 Cloud.bringDown(folder)
                 let result = Result { try shell.sync(folder: folder.path, isAsked: isAsked) }
                 if case .failure(let error) = result {
-                    print("pinax: \(error)")
+                    print("beresta: \(error)")
                 }
                 DispatchQueue.main.async {
                     self?.isSyncing = false

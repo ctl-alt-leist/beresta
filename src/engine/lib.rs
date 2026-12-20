@@ -1,4 +1,4 @@
-//! The pinax engine: everything the programs and bindings share.
+//! The beresta engine: everything the programs and bindings share.
 //!
 //! One engine parses the source format, builds and numbers the document
 //! model, lays it out, and draws it, both on screen and to PDF, so that the

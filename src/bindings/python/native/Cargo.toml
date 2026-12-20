@@ -1,6 +1,6 @@
 [package]
-name = "pinax-python"
-description = "The pinax engine for Python, as the pinax._native extension module"
+name = "beresta-python"
+description = "The beresta engine for Python, as the beresta._native extension module"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -13,7 +13,7 @@ path = "lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pinax = { path = "../../../engine" }
+beresta = { path = "../../../engine" }
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
 
 [lints]

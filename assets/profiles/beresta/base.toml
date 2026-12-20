@@ -2,13 +2,13 @@
 #
 # Every profile is laid over this file, table by table, so a profile sets only
 # what it changes; a document's own [style] in +document.toml is laid over the
-# profile last. A key a profile sets that is not here is reported, since pinax
+# profile last. A key a profile sets that is not here is reported, since beresta
 # would not read it. A profile says how a document is set and names no file of
 # any one document: the title, the authors, and the references belong to the
 # document, in its +document.toml. Each key is named by its
 # path (`typography.headings.section_size`) and is read by the one layout
 # engine that draws both the editor and the PDF: nothing visual is hardcoded
-# anywhere in pinax.
+# anywhere in beresta.
 #
 # Lengths may use pt, px, cm, mm, in, em, or rem. A rem is 16px, as in print.
 # Font roles (`body_font`, `heading_font`, `code_font`) name a stack from
@@ -32,7 +32,7 @@ widows = 2                          # in print, the fewest lines carried to the 
 serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"]
 sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
 mono = ["Consolas", "Monaco", "Menlo", "Courier New", "monospace"]
-math = ["NewComputerModern Math"]   # an OpenType math font, which sets all the math; pinax carries it
+math = ["NewComputerModern Math"]   # an OpenType math font, which sets all the math; beresta carries it
 
 [typography.headings]
 heading_font = "sans"               # stack for headings
@@ -166,14 +166,14 @@ citation_style = "key"              # how a work is cited: by "key", [page-1993]
 references_heading_text = "References"  # the heading over the list of works cited that closes the document
 
 [source]
-line_length = 120                   # the longest a paragraph's source line runs; the editor and pinax format wrap to it
+line_length = 120                   # the longest a paragraph's source line runs; the editor and beresta format wrap to it
 
 [source.checks]
-# The house layout pinax check holds the source to; pinax format mends what is mechanical.
-heading_numbers = true              # a heading leaves its number to the profile (pinax format takes one out)
+# The house layout beresta check holds the source to; beresta format mends what is mechanical.
+heading_numbers = true              # a heading leaves its number to the profile (beresta format takes one out)
 figure_width = true                 # a ::: figure names its width
-table_columns = true                # a table's pipes line up (pinax format aligns them)
-display_rows = true                 # an aligned display's rows break with \\ \\ (pinax format doubles a lone \\)
+table_columns = true                # a table's pipes line up (beresta format aligns them)
+display_rows = true                 # an aligned display's rows break with \\ \\ (beresta format doubles a lone \\)
 display_relations = true            # a display sets one relation to a line, a scope qualifier aside
 display_line_length = 80            # the longest a display's source line runs; 0 for no limit
 

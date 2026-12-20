@@ -4,7 +4,7 @@
 <text x="64" y="45" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">project folder</text>
 <text x="64" y="66" font-size="13" fill="#6e7781" text-anchor="start">the notes, +document.toml, +figures/</text>
 <rect x="510" y="20" width="400" height="61" rx="6" fill="none" stroke="#8c959f" stroke-width="1.2"/>
-<text x="524" y="45" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">.pinax/ profile and defaults</text>
+<text x="524" y="45" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">.beresta/ profile and defaults</text>
 <text x="524" y="66" font-size="13" fill="#6e7781" text-anchor="start">fonts, sizes, spacing</text>
 <rect x="50" y="171" width="400" height="78" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
 <text x="64" y="196" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">project/</text>
@@ -61,7 +61,7 @@
 <path d="M 250 991 L 250 1020" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <path d="M 80 587 L 80 908" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="30" y="121" width="900" height="1004" rx="10" fill="none" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="46" y="145" font-size="13" fill="#6e7781" text-anchor="start" font-style="italic">the pinax engine</text>
+<text x="46" y="145" font-size="13" fill="#6e7781" text-anchor="start" font-style="italic">the beresta engine</text>
 <path d="M 250 1103 L 250 1161" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <text x="250" y="1183" font-size="13.5" fill="#6e7781" text-anchor="middle" font-style="italic">the PDF, written beside what was built</text>
 </svg>

@@ -1,18 +1,18 @@
 //! The vault: the folder the app is opened on, and every file in it but the
 //! hidden ones, in the order the file tree lists them.
 //!
-//! Any folder may be opened, a pinax project or not, however much it holds.
+//! Any folder may be opened, a beresta project or not, however much it holds.
 //! The tree is read breadth first up to a bound, so a folder of a hundred
 //! thousand files opens as quickly as a book; a folder past the bound is
-//! read when the writer opens it in the tree. A pinax project is read
+//! read when the writer opens it in the tree. A beresta project is read
 //! whole, as the writer made it; a link to a folder is followed only when
 //! the writer opens it, so a link back up the tree is never walked.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use pinax::project::order::sort_in_tree_order;
-use pinax::project::paths::PROJECT_DIRECTORY;
+use beresta::project::order::sort_in_tree_order;
+use beresta::project::paths::PROJECT_DIRECTORY;
 
 /// How many files and folders a vault reads before it waits for the writer
 /// to open a folder: more than any writer's vault holds, and few enough to
@@ -39,7 +39,7 @@ pub struct Node {
     pub is_read: bool,
     /// Whether it is a link to a folder elsewhere.
     pub is_link: bool,
-    /// Whether it is a folder found, as the tree was read, to be a pinax
+    /// Whether it is a folder found, as the tree was read, to be a beresta
     /// project.
     pub is_project: bool,
 }
@@ -85,7 +85,7 @@ pub struct Vault {
 
 impl Vault {
     /// The vault at `root`, read now, breadth first up to [`BOUND`] files
-    /// and folders, a pinax project whole. Folders that cannot be read are
+    /// and folders, a beresta project whole. Folders that cannot be read are
     /// shown empty.
     #[must_use]
     pub fn read(root: &Path) -> Self {
@@ -102,7 +102,7 @@ impl Vault {
     /// The vault at `root` read as [`Vault::read_with`] does, up to `bound`
     /// files and folders.
     fn read_within(root: &Path, opened: &HashSet<PathBuf>, bound: usize) -> Self {
-        let is_project = pinax::project::find_root(root).is_ok();
+        let is_project = beresta::project::find_root(root).is_ok();
         let mut nodes = list(root);
         let mut budget = bound.saturating_sub(nodes.len());
         if is_project {
@@ -143,7 +143,7 @@ impl Vault {
         was_read
     }
 
-    /// The pinax projects the vault holds, as far as its tree was read: the
+    /// The beresta projects the vault holds, as far as its tree was read: the
     /// one holding it, when it is inside a project.
     #[must_use]
     pub fn projects(&self) -> Vec<PathBuf> {
@@ -157,7 +157,7 @@ impl Vault {
             }
         }
         let mut found = Vec::new();
-        match pinax::project::find_root(&self.root) {
+        match beresta::project::find_root(&self.root) {
             Ok(root) => found.push(root),
             Err(_) => gather(&self.nodes, &mut found),
         }
@@ -219,7 +219,7 @@ fn collect_notes<'a>(nodes: &'a [Node], into: &mut Vec<&'a Node>) {
 }
 
 /// Whether a name is hidden from the tree: a dot file or folder, such as
-/// `.pinax` or `.git`.
+/// `.beresta` or `.git`.
 fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -281,7 +281,7 @@ fn read_whole(nodes: &mut [Node]) {
 }
 
 /// Reads the folders under `nodes` a level at a time while `budget` lasts,
-/// a pinax project whole whatever the budget, and never a link.
+/// a beresta project whole whatever the budget, and never a link.
 fn read_breadth_first(nodes: &mut [Node], budget: &mut usize) {
     let mut is_reading = true;
     while is_reading && *budget > 0 {
@@ -358,7 +358,7 @@ pub(crate) mod tests {
     #[test]
     fn hidden_files_are_left_out_and_notes_are_found_in_folders() {
         let root = vault_of(&[
-            ".pinax/profiles/book.toml",
+            ".beresta/profiles/book.toml",
             ".DS_Store",
             "Part/Note.md",
             "data.json",
@@ -380,7 +380,7 @@ pub(crate) mod tests {
         let root = vault_of(&[
             "A/B/C/deep.md",
             "A/a.md",
-            "Book/.pinax/project.toml",
+            "Book/.beresta/project.toml",
             "Book/Part/Chapter/note.md",
             "Z/z.md",
         ]);

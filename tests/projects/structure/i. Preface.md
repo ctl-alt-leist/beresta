@@ -1,6 +1,6 @@
 # Preface
 
-This fixture exercises the full structural vocabulary of pinax:
+This fixture exercises the full structural vocabulary of beresta:
 front matter, Parts, chapters, a chapter-within-a-chapter, and an appendix. It
 is compiled in the test suite and during manual verification.
 

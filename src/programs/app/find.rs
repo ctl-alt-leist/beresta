@@ -7,9 +7,9 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use pinax::document::layout::pages::Item;
-use pinax::document::layout::units::Color;
-use pinax::document::render::screen::PAPER;
+use beresta::document::layout::pages::Item;
+use beresta::document::layout::units::Color;
+use beresta::document::render::screen::PAPER;
 
 use crate::search::{Hit, matches, search};
 use crate::sidebar::{HEADER, WIDTH};

@@ -1,7 +1,7 @@
 """Draws the documents' diagrams as SVG into docs/+figures, in one palette that reads on light and dark pages.
 
 Run it with `uv run python tools/figures.py` after changing a diagram here. Text is a muted gray, the main flow a muted blue,
-what comes back a muted red, and nothing has a background, so GitHub's light and dark themes and pinax's pages all show
+what comes back a muted red, and nothing has a background, so GitHub's light and dark themes and beresta's pages all show
 the same figure. sync-flow.svg is drawn by hand in the same palette.
 """
 
@@ -161,7 +161,9 @@ def build():
     h = figure.box(
         left, 20, lw, "project folder", "the notes, +document.toml, +figures/", tinted=False
     )
-    figure.box(right, 20, rw, ".pinax/ profile and defaults", "fonts, sizes, spacing", tinted=False)
+    figure.box(
+        right, 20, rw, ".beresta/ profile and defaults", "fonts, sizes, spacing", tinted=False
+    )
     top = 20 + h + 40
 
     columns = [
@@ -264,7 +266,7 @@ def build():
     down(figure, left + lw / 2, later)
     figure.arrow([(left + 30, flow_top + flow_h + 2), (left + 30, pages_top - 3)])
     end = later[-1][0] + later[-1][1]
-    figure.frame(30, top, 900, end + 24 - top, "the pinax engine")
+    figure.frame(30, top, 900, end + 24 - top, "the beresta engine")
     figure.arrow([(left + lw / 2, end + 2), (left + lw / 2, end + 60)])
     figure.text(
         left + lw / 2,
@@ -311,7 +313,7 @@ def history():
                 "or joined to the open revision while it is recent, unnamed, and unsent"
             ),
         ),
-        (".pinax/history/", "objects/, logs/, index, sent, conflicts, home.toml, lock"),
+        (".beresta/history/", "objects/, logs/, index, sent, conflicts, home.toml, lock"),
         (
             "History::take",
             (
@@ -337,7 +339,7 @@ def history():
     down(figure, left + lw / 2, placed[4:])
     figure.arrow([(left + lw / 2, 20 + h + 2), (left + lw / 2, placed[0][0] - 3)])
     end = placed[-1][0] + placed[-1][1]
-    figure.frame(40, top, 490, end + 24 - top, "the pinax engine: history/")
+    figure.frame(40, top, 490, end + 24 - top, "the beresta engine: history/")
 
     # Storage, beside the engine.
     store_top, _store_h = placed[2]
@@ -446,11 +448,11 @@ def mac():
     figure = Figure(820, 330)
     h = figure.box(30, 130, 210, "make install-app")
     outs = [
-        ("cargo build --release", "the app and the pinax command, built for this Mac"),
+        ("cargo build --release", "the app and the beresta command, built for this Mac"),
         (
-            "/Applications/pinax.app",
+            "/Applications/beresta.app",
             (
-                "replaced in place: Contents/MacOS holds pinax-app, the window, and pinax, the "
+                "replaced in place: Contents/MacOS holds beresta-app, the window, and beresta, the "
                 "command the background sync runs"
             ),
         ),

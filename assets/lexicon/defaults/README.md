@@ -1,10 +1,10 @@
-# pinax's default lexicon
+# beresta's default lexicon
 
-Words pinax takes as spelled rightly beyond its English dictionary: the terms
+Words beresta takes as spelled rightly beyond its English dictionary: the terms
 of mathematics and physics, and the names of those who made them, harvested
 into `mathematics.txt`, `physics.txt`, and `scientists.txt`, and the words of
 physics as it is written that those lack, kept by hand in `writing.txt`. They are
-written here so they can be read; pinax reads its own copies, built into it,
+written here so they can be read; beresta reads its own copies, built into it,
 and rewrites this folder whenever it differs from them, so an edit made here
 does not last.
 
@@ -15,8 +15,8 @@ verb's past and participle (`renormalize/DSG` covers renormalized and
 renormalizing).
 
 To add words of your own, put a `.txt` file beside this folder, in
-`~/.config/pinax/lexicon/` for every project or a project's
-`.pinax/lexicon/` for that project, a word to a line. Every `.txt` file in
+`~/.config/beresta/lexicon/` for every project or a project's
+`.beresta/lexicon/` for that project, a word to a line. Every `.txt` file in
 those folders counts, so a list can be copied in and shared as it is. A word
 learned from a right click goes into `learned.txt` there.
 

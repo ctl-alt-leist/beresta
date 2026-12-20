@@ -6,11 +6,11 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::PAPER;
-use pinax::history::projects::projects;
-use pinax::history::{Activity, Change, History};
-use pinax::project::paths::PROJECT_DIRECTORY;
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::PAPER;
+use beresta::history::projects::projects;
+use beresta::history::{Activity, Change, History};
+use beresta::project::paths::PROJECT_DIRECTORY;
 
 use crate::note::CARET;
 use crate::ui::{self, BORDER, FAINT, LabelLook, MUTED, Ui};
@@ -407,7 +407,7 @@ fn date(time: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax::history::Edit;
+    use beresta::history::Edit;
 
     fn activity(device: &str, is_this: bool, revisions: usize, time: Option<u64>) -> Activity {
         Activity {
@@ -477,12 +477,12 @@ mod tests {
                 ("b.md".to_owned(), Change::Removed),
                 ("c.md".to_owned(), Change::Changed),
                 ("d.md".to_owned(), Change::Changed),
-                (".pinax/project.toml".to_owned(), Change::Changed),
+                (".beresta/project.toml".to_owned(), Change::Changed),
             ]),
             "a.md (new), b.md (removed), c.md, and 1 more"
         );
         assert_eq!(
-            touched(&changes(&[".pinax/project.toml"])),
+            touched(&changes(&[".beresta/project.toml"])),
             "the project's settings"
         );
 

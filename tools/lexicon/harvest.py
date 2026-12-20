@@ -1,7 +1,7 @@
-"""Harvest pinax's default lexicon from Wikidata.
+"""Harvest beresta's default lexicon from Wikidata.
 
 Wikidata's data is public domain (CC0), so the words it yields may ship with
-pinax. Three lists are made, a word to a line, each with the endings it takes
+beresta. Three lists are made, a word to a line, each with the endings it takes
 after a slash in the en_US dictionary's own letters:
 
 - ``mathematics.txt``: words of the English labels of theorems, concepts, and
@@ -15,10 +15,10 @@ The verbs a subject's nouns come from are added too, renormalize from
 renormalization, since the prose says renormalized as often as the noun.
 
 Only items with an English Wikipedia article are taken, which keeps out the
-long tail of entries no reader would meet, and only words pinax's English
+long tail of entries no reader would meet, and only words beresta's English
 dictionary does not already know are kept. The dictionary is asked through
 the engine's ``unknown_words`` example, so the lists are judged against
-exactly the dictionary pinax spells with.
+exactly the dictionary beresta spells with.
 
 Run from the repository root, with the network:
 
@@ -42,7 +42,7 @@ from collections import Counter
 from pathlib import Path
 
 ENDPOINT = "https://query.wikidata.org/sparql"
-AGENT = "pinax-lexicon/0.1 (a spelling word list; run by hand)"
+AGENT = "beresta-lexicon/0.1 (a spelling word list; run by hand)"
 FOLDER = Path("assets/lexicon/defaults")
 
 # An item counts when it has an English Wikipedia article.
@@ -334,7 +334,7 @@ BRITISH = ("metre", "isation")
 
 
 def unknown(words: set[str]) -> set[str]:
-    """The words pinax's English dictionary does not know, in their own
+    """The words beresta's English dictionary does not know, in their own
     spelling or in an American one."""
     # Names are left as they are: Noether is no British nether.
     variants = {
@@ -355,9 +355,9 @@ def unknown(words: set[str]) -> set[str]:
 
 
 def lacks(words: set[str]) -> set[str]:
-    """The words pinax's English dictionary does not take as written."""
+    """The words beresta's English dictionary does not take as written."""
     result = subprocess.run(
-        ["cargo", "run", "-q", "-p", "pinax", "--example", "unknown_words"],
+        ["cargo", "run", "-q", "-p", "beresta", "--example", "unknown_words"],
         input="\n".join(sorted(words)),
         capture_output=True,
         text=True,

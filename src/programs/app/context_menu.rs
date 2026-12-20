@@ -4,9 +4,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use pinax::document::layout::pages::Item;
-use pinax::document::render::screen::PAPER;
-use pinax::project::profile::{Collection, Listed};
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::PAPER;
+use beresta::project::profile::{Collection, Listed};
 
 use crate::files::FileAction;
 use crate::spelling::Place;
@@ -148,7 +148,7 @@ impl ContextMenu {
     ) -> Self {
         let mut entries = Vec::new();
         let mut headings = Vec::new();
-        for collection in [Collection::Pinax, Collection::User, Collection::External] {
+        for collection in [Collection::Beresta, Collection::User, Collection::External] {
             let held: Vec<&Listed> = profiles
                 .iter()
                 .filter(|listed| listed.collection == collection)
@@ -366,15 +366,16 @@ mod tests {
             collection,
         };
         let profiles = [
-            listed("pinax:article", "Article", Collection::Pinax),
-            listed("pinax:book", "Book", Collection::Pinax),
+            listed("beresta:article", "Article", Collection::Beresta),
+            listed("beresta:book", "Book", Collection::Beresta),
             listed("external:jhep", "JHEP", Collection::External),
         ];
-        let menu = ContextMenu::of_profiles(&profiles, "pinax:book", (10.0, 10.0), (800.0, 600.0));
+        let menu =
+            ContextMenu::of_profiles(&profiles, "beresta:book", (10.0, 10.0), (800.0, 600.0));
         let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(
             texts,
-            ["Pinax", "   Article", "✓ Book", "External", "   JHEP"],
+            ["Beresta", "   Article", "✓ Book", "External", "   JHEP"],
             "no heading over a collection that holds none"
         );
         assert_eq!(menu.headings, [0, 3]);

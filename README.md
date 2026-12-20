@@ -1,10 +1,10 @@
-# Pinax
+# Beresta
 
-Pinax is a writing system for science: it organizes, edits, typesets, versions, and syncs a folder of notes written in
+Beresta is a writing system for science: it organizes, edits, typesets, versions, and syncs a folder of notes written in
 Markdown with TeX math. One engine draws both the live editor and the printed PDF, so the page you write on is the page
 that prints.
 
-![Pinax showing a paper set in the Physical Review style](docs/+figures/app.png)
+![Beresta showing a paper set in the Physical Review style](docs/+figures/app.png)
 
 ## What it is
 
@@ -13,40 +13,40 @@ that prints.
   sidebar holds the project's files; the pages view shows the document as it prints.
 - **The engine** is one Rust library that reads a project, numbers it as one document (sections, equations, figures,
   references, citations), lays it out with TeX's rules for math and paragraphs, and draws it to the screen or to PDF.
-- **The `pinax` command** builds, checks, formats, and syncs projects from the terminal, and the **Python package**,
-  `import pinax`, opens the engine to figure scripts and tooling.
+- **The `beresta` command** builds, checks, formats, and syncs projects from the terminal, and the **Python package**,
+  `import beresta`, opens the engine to figure scripts and tooling.
 
 ## How it works
 
-- **A project is a folder.** A directory holding `.pinax/` is a project. Its outline (parts, chapters, appendices,
+- **A project is a folder.** A directory holding `.beresta/` is a project. Its outline (parts, chapters, appendices,
   front matter) comes from the names in its file tree, and `+document.toml` says what the document is. Any program can
-  edit the files, and Pinax sees the change at once. See [Projects](docs/3.%20Projects.md).
+  edit the files, and Beresta sees the change at once. See [Projects](docs/3.%20Projects.md).
 - **The source is Markdown** with math, figures, numbered equations, references, and citations, and nothing else
   added without need. See [Source Format](docs/4.%20Source%20Format.md).
-- **Profiles set the look.** Every visual value is a TOML key, and a profile sets them for a kind of document: Pinax's
+- **Profiles set the look.** Every visual value is a TOML key, and a profile sets them for a kind of document: Beresta's
   own article and book, and a library of journals' (Physical Review, JHEP, SciPost, Quantum, and others), each read from
   its LaTeX class. See [Presentation](docs/6.%20Presentation.md).
 - **History and sync are built in.** Each project keeps its own history on every device and syncs over a folder, an S3
   bucket, or WebDAV, with no server to run. See [History and Sync](docs/8.%20History%20and%20Sync.md).
 
-A sample article written and set in Pinax, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
+A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
 [source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
-[PDF](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.pdf) Pinax made of it.
+[PDF](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.pdf) Beresta made of it.
 
 ## Where it is going
 
-Pinax is meant to be the one place a scientist writes: notes that grow into papers and books, set to the standard of
+Beresta is meant to be the one place a scientist writes: notes that grow into papers and books, set to the standard of
 TeX without leaving the page, kept in plain files that outlast any program, and in step across every device they work
 on. It is young and changing quickly; [the plan](docs/1.%20Plan.md) has the order of work and where it stands.
 
 ## Installing
 
-Pinax builds from source with Rust (stable) and [uv](https://docs.astral.sh/uv/), on macOS or Linux.
+Beresta builds from source with Rust (stable) and [uv](https://docs.astral.sh/uv/), on macOS or Linux.
 
 ```bash
-make install-app   # build the app and install it to /Applications/pinax.app (or ~/.local/bin on Linux)
-make install       # install the pinax command with cargo
-uv sync            # build the Python package into .venv, for `import pinax`
+make install-app   # build the app and install it to /Applications/beresta.app (or ~/.local/bin on Linux)
+make install       # install the beresta command with cargo
+uv sync            # build the Python package into .venv, for `import beresta`
 ```
 
 Running `make install-app` again updates the installed app in place. The iPad app is built with Xcode, as
@@ -55,11 +55,11 @@ Running `make install-app` again updates the installed app in place. The iPad ap
 ## Using it
 
 ```bash
-pinax build <project>     # the PDF, written beside what was built
-pinax check <project>     # problems in the notes, references, and profiles
-pinax format <project>    # tables aligned and lines wrapped
-pinax sync --start        # sync the projects here
-pinax-app <folder>        # open a folder in the app
+beresta build <project>     # the PDF, written beside what was built
+beresta check <project>     # problems in the notes, references, and profiles
+beresta format <project>    # tables aligned and lines wrapped
+beresta sync --start        # sync the projects here
+beresta-app <folder>        # open a folder in the app
 ```
 
 <details>
@@ -86,20 +86,20 @@ pinax-app <folder>        # open a folder in the app
 ## Developing
 
 ```bash
-make build    # the pinax command and the app, in release
+make build    # the beresta command and the app, in release
 make test     # the Rust tests and the Python package's
 make lint     # rustfmt, clippy (pedantic), and ruff
 make format   # rustfmt and ruff
 ```
 
-The design is in [docs/](docs/1.%20Plan.md), read in order from the plan; the docs are themselves a Pinax project and
+The design is in [docs/](docs/1.%20Plan.md), read in order from the plan; the docs are themselves a Beresta project and
 build into one book. How a change travels to the Mac and the iPad is in [Development](docs/10.%20Development.md), and
 the rules the code follows are in [Code Standards](docs/9.%20Code%20Standards.md). Changes are recorded in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-Pinax is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your
+Beresta is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your
 option. The fonts, dictionary, and word lists it carries keep their own licenses, beside them in `assets/`.
 
 ---

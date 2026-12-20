@@ -1,5 +1,5 @@
 //! Rewrites of a display's TeX before it is set: numbered environments are
-//! set starred, since pinax numbers equations itself, and the doubled row
+//! set starred, since beresta numbers equations itself, and the doubled row
 //! breaks the source writes for breathing room become one break and the
 //! profile's row gap. The cases are in `tests/conformance/`.
 

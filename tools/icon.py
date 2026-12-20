@@ -28,7 +28,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 ICON = ROOT / "src/programs/app/icon"
-CATALOG = ROOT / "platforms/apple/pinax/Assets.xcassets"
+CATALOG = ROOT / "platforms/apple/beresta/Assets.xcassets"
 
 SIZE = 1024
 

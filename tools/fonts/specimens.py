@@ -2,20 +2,20 @@
 # requires-python = ">=3.12"
 # dependencies = ["fonttools", "pypdf"]
 # ///
-"""Set pinax's specimen book of math fonts, `docs/+figures/math-fonts.pdf`.
+"""Set beresta's specimen book of math fonts, `docs/+figures/math-fonts.pdf`.
 
 Each font of `fonts.toml` is fetched from CTAN, its package cached under
-`target/fonts/`, and set by pinax itself: a scratch project carries the math
-font and its text face in its own `.pinax/fonts/`, so the page shows exactly
+`target/fonts/`, and set by beresta itself: a scratch project carries the math
+font and its text face in its own `.beresta/fonts/`, so the page shows exactly
 those fonts whatever this machine has installed, and `sample.md` is built
-through pinax's default profile with the project's fonts laid over it. The
+through beresta's default profile with the project's fonts laid over it. The
 pages are joined into one book, a bookmark to each font, and a table of them
 is printed for `docs/6. Presentation.md`.
 
 Run from the repository root, with the network the first time:
 
-    cargo build --release -p pinax-cli
-    uv run tools/fonts/specimens.py [path/to/pinax]
+    cargo build --release -p beresta-cli
+    uv run tools/fonts/specimens.py [path/to/beresta]
 """
 
 import subprocess
@@ -72,7 +72,7 @@ def extract(package: str, member: str, folder: Path) -> Path:
 
 
 def family(path: Path) -> str:
-    """The family the font names itself by, as pinax matches it."""
+    """The family the font names itself by, as beresta matches it."""
     names = TTFont(path)["name"]
     found = names.getDebugName(16) or names.getDebugName(1) or path.stem
 
@@ -95,24 +95,24 @@ def license_of(path: Path) -> str:
 
 
 def document(title: str, math: str, text: str | None) -> str:
-    """The `+document.toml` of a specimen: pinax's default profile, its
+    """The `+document.toml` of a specimen: beresta's default profile, its
     fonts replaced by the specimen's."""
     serif = f'serif = ["{text}"]\n' if text else ""
     result = (
-        f'[document]\ntitle = "{title}"\nprofile = "pinax:book"\n\n'
+        f'[document]\ntitle = "{title}"\nprofile = "beresta:book"\n\n'
         f'[style.typography.fonts]\n{serif}math = ["{math}"]\n'
     )
 
     return result
 
 
-def page(entry: dict, scratch: Path, pinax: Path) -> tuple[Path, dict]:
-    """The specimen page of `entry`, built by pinax, and what the table
+def page(entry: dict, scratch: Path, beresta: Path) -> tuple[Path, dict]:
+    """The specimen page of `entry`, built by beresta, and what the table
     says of it."""
     project = scratch / entry["package"] / entry["name"].replace(",", "")
-    fonts = project / ".pinax" / "fonts"
+    fonts = project / ".beresta" / "fonts"
     fonts.mkdir(parents=True)
-    (project / ".pinax" / "profiles").mkdir()
+    (project / ".beresta" / "profiles").mkdir()
 
     math_path = extract(entry["package"], entry["math"], fonts)
     text_paths = [extract(*source.split(":", 1), fonts) for source in entry["text"]]
@@ -131,7 +131,7 @@ def page(entry: dict, scratch: Path, pinax: Path) -> tuple[Path, dict]:
     )
     note = project / "1. Specimen.md"
     note.write_text(heading + sample)
-    subprocess.run([pinax, "build", note], check=True, capture_output=True)
+    subprocess.run([beresta, "build", note], check=True, capture_output=True)
     row = {
         "name": entry["name"],
         "math": math,
@@ -165,13 +165,13 @@ def table(rows: list[dict]) -> str:
 
 
 def main() -> None:
-    pinax = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target/release/pinax"
+    beresta = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target/release/beresta"
     entries = tomllib.loads((HERE / "fonts.toml").read_text())["font"]
     writer = PdfWriter()
     rows = []
     with tempfile.TemporaryDirectory() as scratch:
         for entry in entries:
-            pdf, row = page(entry, Path(scratch), pinax)
+            pdf, row = page(entry, Path(scratch), beresta)
             writer.append(pdf, outline_item=entry["name"])
             rows.append(row)
             print(f"set {entry['name']}", file=sys.stderr)

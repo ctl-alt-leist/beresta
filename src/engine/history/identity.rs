@@ -18,7 +18,7 @@ use crate::project::paths::{PROJECT_DIRECTORY, PROJECT_FILE};
 
 /// The variable naming this device, for a test or a second setup on one
 /// machine: its id is made from the name, and it is shown by it.
-pub const DEVICE_VARIABLE: &str = "PINAX_DEVICE";
+pub const DEVICE_VARIABLE: &str = "BERESTA_DEVICE";
 
 /// The letters of an id: digits and lowercase letters, without the `i`,
 /// `l`, `o`, and `u` that read as other characters.
@@ -92,7 +92,7 @@ pub struct Device {
 }
 
 impl Device {
-    /// This device: named by `PINAX_DEVICE` when it is set, and otherwise by
+    /// This device: named by `BERESTA_DEVICE` when it is set, and otherwise by
     /// the machine, its id made from the machine's own identifier, which a
     /// copied folder or a disk moved to a new machine does not carry.
     #[must_use]
@@ -100,12 +100,12 @@ impl Device {
         static THIS: OnceLock<Device> = OnceLock::new();
         let device = match std::env::var(DEVICE_VARIABLE) {
             Ok(name) if !name.is_empty() => Self {
-                id: Id::of(format!("pinax device {name}").as_bytes()).to_string(),
+                id: Id::of(format!("beresta device {name}").as_bytes()).to_string(),
                 name,
             },
             _ => THIS
                 .get_or_init(|| Self {
-                    id: Id::of(format!("pinax device {}", machine()).as_bytes()).to_string(),
+                    id: Id::of(format!("beresta device {}", machine()).as_bytes()).to_string(),
                     name: machine_name(),
                 })
                 .clone(),
@@ -203,7 +203,7 @@ fn command(program: &str, arguments: &[&str]) -> Option<String> {
 // Projects
 // ============================================================================
 
-/// What `.pinax/project.toml` holds: the project's id, and whether it syncs,
+/// What `.beresta/project.toml` holds: the project's id, and whether it syncs,
 /// which it does only when the writer has said so.
 #[derive(Default, Serialize, Deserialize)]
 struct ProjectFile {
@@ -234,7 +234,7 @@ pub fn project_id(root: &Path) -> Option<String> {
     read_project_file(root).map(|file| file.id)
 }
 
-/// Whether the project at `root` syncs, as its `.pinax/project.toml` says;
+/// Whether the project at `root` syncs, as its `.beresta/project.toml` says;
 /// a project syncs only once the writer has chosen it.
 #[must_use]
 pub fn project_syncs(root: &Path) -> bool {
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn a_project_is_given_an_id_once() {
         let root = tempfile::tempdir().expect("a folder");
-        fs::create_dir_all(root.path().join(".pinax")).expect("a project");
+        fs::create_dir_all(root.path().join(".beresta")).expect("a project");
         assert_eq!(project_id(root.path()), None);
         let id = project_id_or_new(root.path()).expect("given");
         assert_eq!(project_id_or_new(root.path()).expect("kept"), id);

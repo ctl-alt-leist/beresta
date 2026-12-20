@@ -8,8 +8,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pinax::document::layout::pages::{Item, Page};
-use pinax::document::model::CitationStyle;
+use beresta::document::layout::pages::{Item, Page};
+use beresta::document::model::CitationStyle;
 
 use crate::context_menu::{ContextMenu, Offer};
 use crate::files::{self, FileAction, Renaming};
@@ -26,13 +26,13 @@ use crate::spelling::{Sources, Spelling};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
 use crate::view::PageView;
-use pinax::document::layout::fonts::FontBook;
-use pinax::document::render::screen::PAPER;
-use pinax::document::render::svg;
-use pinax::editor::Editor;
-use pinax::editor::follow::Destination;
-use pinax::editor::outline::{self, Heading};
-use pinax::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
+use beresta::document::layout::fonts::FontBook;
+use beresta::document::render::screen::PAPER;
+use beresta::document::render::svg;
+use beresta::editor::Editor;
+use beresta::editor::follow::Destination;
+use beresta::editor::outline::{self, Heading};
+use beresta::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -356,18 +356,18 @@ pub struct Workspace {
     is_pressing_note: bool,
 }
 
-/// Writes pinax's defaults, its profiles, its lexicon, and its fonts, into
+/// Writes beresta's defaults, its profiles, its lexicon, and its fonts, into
 /// the writer's configuration folder, where they can read them; one that
-/// cannot be written is still read from pinax itself.
+/// cannot be written is still read from beresta itself.
 pub fn write_defaults() {
-    if let Some(profiles) = pinax::config::profiles() {
-        drop(pinax::defaults::write_profiles(&profiles));
+    if let Some(profiles) = beresta::config::profiles() {
+        drop(beresta::defaults::write_profiles(&profiles));
     }
-    if let Some(lexicon) = pinax::config::lexicon() {
-        drop(pinax::defaults::write_lexicon(&lexicon));
+    if let Some(lexicon) = beresta::config::lexicon() {
+        drop(beresta::defaults::write_lexicon(&lexicon));
     }
-    if let Some(fonts) = pinax::config::fonts() {
-        drop(pinax::defaults::write_fonts(&fonts));
+    if let Some(fonts) = beresta::config::fonts() {
+        drop(beresta::defaults::write_fonts(&fonts));
     }
 }
 
@@ -426,7 +426,7 @@ impl Workspace {
     ) -> Self {
         let mut workspace = Self::new(root, size);
         workspace.zoom_to(remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
-        workspace.spelling = Spelling::new(pinax::config::lexicon());
+        workspace.spelling = Spelling::new(beresta::config::lexicon());
         workspace.spelling.is_on = remembered.spelling.unwrap_or(true);
         let note = note
             .map(Path::to_owned)
@@ -1021,7 +1021,7 @@ impl Workspace {
         self.save();
         let laid_out = self.note_path().map(|path| {
             let profile = self.note.as_ref().and_then(NotePane::profile_in_force);
-            pinax::build::lay_out(&path, profile)
+            beresta::build::lay_out(&path, profile)
         });
         let (_, _, width, height) = self.desk();
         match laid_out {
@@ -2361,12 +2361,12 @@ fn is_image(path: &Path) -> bool {
 }
 
 /// Whether `path` is a file the note's style comes from: a profile in a
-/// `.pinax/profiles` folder, or a document's `+document.toml`.
+/// `.beresta/profiles` folder, or a document's `+document.toml`.
 fn is_profile(path: &Path) -> bool {
     let is_toml = path
         .extension()
         .is_some_and(|extension| extension == "toml");
-    // Profiles may sit in folders of their own inside `.pinax/profiles`.
+    // Profiles may sit in folders of their own inside `.beresta/profiles`.
     let in_anchor = path.ancestors().skip(1).any(|folder| {
         folder
             .file_name()
@@ -2389,7 +2389,7 @@ mod tests {
     use crate::sidebar::{HEADER, ROW, WIDTH};
     use crate::spelling::Place;
     use crate::vault::tests::vault_of;
-    use pinax::document::layout::pages::Item;
+    use beresta::document::layout::pages::Item;
 
     fn workspace(files: &[&str]) -> (tempfile::TempDir, Workspace) {
         let root = vault_of(files);
@@ -2603,7 +2603,7 @@ mod tests {
     #[test]
     fn a_note_left_and_opened_again_keeps_its_undo_history_unless_changed_elsewhere() {
         use crate::note::Action;
-        use pinax::editor::Command;
+        use beresta::editor::Command;
 
         let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
         let one = root.path().join("One.md");
@@ -2721,8 +2721,8 @@ mod tests {
     #[test]
     fn a_pdf_opens_in_pages_in_place_of_the_note_and_a_note_opens_after_it() {
         let (root, mut workspace) = workspace(&["One.md", "Two.md"]);
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
-        let pdf = pinax::build::build(&root.path().join("Two.md"), None)
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
+        let pdf = beresta::build::build(&root.path().join("Two.md"), None)
             .expect("the note builds")
             .output;
         workspace.open(&root.path().join("One.md"));
@@ -2790,10 +2790,10 @@ mod tests {
     #[test]
     fn the_sync_light_ends_the_status_bar_and_tells_what_the_sync_did_on_hover() {
         let (root, mut workspace) =
-            workspace(&["Book/.pinax/profiles/article.toml", "Book/1. One.md"]);
+            workspace(&["Book/.beresta/profiles/article.toml", "Book/1. One.md"]);
         workspace.open(&root.path().join("Book/1. One.md"));
         let status =
-            |workspace: &mut Workspace| -> Vec<(String, pinax::document::layout::units::Color)> {
+            |workspace: &mut Workspace| -> Vec<(String, beresta::document::layout::units::Color)> {
                 workspace
                     .status_bar()
                     .iter()
@@ -2803,7 +2803,7 @@ mod tests {
                     })
                     .collect()
             };
-        let has_light = |texts: &[(String, pinax::document::layout::units::Color)]| {
+        let has_light = |texts: &[(String, beresta::document::layout::units::Color)]| {
             texts.iter().any(|(text, _)| text == LIGHT)
         };
         assert!(!has_light(&status(&mut workspace)), "dark before any sync");
@@ -2853,21 +2853,21 @@ mod tests {
     #[test]
     fn a_profile_chosen_from_the_status_bar_sets_every_note_its_project_has_it_for() {
         let (root, mut workspace) = workspace(&[
-            "Book/.pinax/profiles/article.toml",
-            "Book/.pinax/profiles/book.toml",
+            "Book/.beresta/profiles/article.toml",
+            "Book/.beresta/profiles/book.toml",
             "Book/1. One.md",
             "Book/2. Two.md",
-            "Loose/.pinax/profiles/article.toml",
+            "Loose/.beresta/profiles/article.toml",
             "Loose/Other.md",
         ]);
         let book = root.path().join("Book");
-        std::fs::write(book.join(".pinax/profiles/article.toml"), "").expect("written");
+        std::fs::write(book.join(".beresta/profiles/article.toml"), "").expect("written");
         std::fs::write(
-            book.join(".pinax/profiles/book.toml"),
+            book.join(".beresta/profiles/book.toml"),
             "[typography]\nbase_size = \"14pt\"\n\n[layout]\npaper_size = \"a5\"\n",
         )
         .expect("written");
-        std::fs::write(root.path().join("Loose/.pinax/profiles/article.toml"), "")
+        std::fs::write(root.path().join("Loose/.beresta/profiles/article.toml"), "")
             .expect("written");
         workspace.open(&book.join("1. One.md"));
         let pane = workspace.note.as_ref().expect("a note");
@@ -2878,8 +2878,13 @@ mod tests {
             .collect();
         assert_eq!(
             names[..4],
-            ["pinax:article", "pinax:book", "user:article", "user:book"],
-            "pinax's own, then the project's"
+            [
+                "beresta:article",
+                "beresta:book",
+                "user:article",
+                "user:book"
+            ],
+            "beresta's own, then the project's"
         );
         assert_eq!(
             (pane.profile.as_str(), workspace.shown().profile),
@@ -2897,7 +2902,7 @@ mod tests {
         assert_eq!(
             texts[..7],
             [
-                "Pinax",
+                "Beresta",
                 "Article",
                 "Book",
                 "User",
@@ -2949,9 +2954,9 @@ mod tests {
     /// `config/`; the vault, and the project's root.
     fn spelled_among_references(text: &str) -> (tempfile::TempDir, Workspace, PathBuf) {
         let (root, mut workspace) =
-            workspace(&["Book/.pinax/profiles/article.toml", "Book/One.md"]);
+            workspace(&["Book/.beresta/profiles/article.toml", "Book/One.md"]);
         let book = root.path().join("Book");
-        std::fs::write(book.join(".pinax/profiles/article.toml"), "").expect("written");
+        std::fs::write(book.join(".beresta/profiles/article.toml"), "").expect("written");
         std::fs::write(
             book.join("+document.toml"),
             "[document]\nreferences = \"works.toml\"\n",
@@ -3037,7 +3042,7 @@ mod tests {
             matches!(offer, Offer::Learn(_, Place::Project))
         });
         assert_eq!(
-            std::fs::read_to_string(book.join(".pinax/lexicon/learned.txt"))
+            std::fs::read_to_string(book.join(".beresta/lexicon/learned.txt"))
                 .ok()
                 .as_deref(),
             Some("quindles\n")
@@ -3073,7 +3078,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("a folder")).expect("it is made");
             std::fs::write(path, text).expect("it is written");
         };
-        write(".pinax/profiles/book.toml", "");
+        write(".beresta/profiles/book.toml", "");
         write(
             "+document.toml",
             "[document]\nreferences = \"library.toml\"\n",
@@ -3091,7 +3096,7 @@ mod tests {
         write("Notes/Three.md", "Three.\n");
         let two = "# Two\n\nWords.\n\n::: figure ray.svg\n\nA ray.\n\n:::\n";
         write("Two.md", two);
-        let pdf = pinax::build::build(&root.path().join("Two.md"), None)
+        let pdf = beresta::build::build(&root.path().join("Two.md"), None)
             .expect("the note builds")
             .output;
         let mut workspace = Workspace::new(root.path(), (1200.0, 800.0));
@@ -3178,7 +3183,7 @@ mod tests {
 
     #[test]
     fn an_image_opens_on_the_desk_no_wider_than_it_and_a_note_opens_after_it() {
-        let (root, mut workspace) = workspace(&["One.md", ".pinax/"]);
+        let (root, mut workspace) = workspace(&["One.md", ".beresta/"]);
         let image = root.path().join("wide.svg");
         std::fs::write(
             &image,
@@ -3212,7 +3217,7 @@ mod tests {
 
     #[test]
     fn the_reader_shows_the_project_from_the_note_and_returns_where_it_was_read() {
-        let root = crate::vault::tests::vault_of(&[".pinax/"]);
+        let root = crate::vault::tests::vault_of(&[".beresta/"]);
         std::fs::write(
             root.path().join("+document.toml"),
             "[document]\ntitle = \"The Book\"\n",
@@ -3379,7 +3384,7 @@ mod tests {
 
     #[test]
     fn a_figure_changed_on_disk_is_drawn_anew_at_the_next_keystroke() {
-        let (root, mut workspace) = workspace(&[".pinax/profiles/article.toml"]);
+        let (root, mut workspace) = workspace(&[".beresta/profiles/article.toml"]);
         let svg = |height: u32| {
             format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="{height}"></svg>"#
@@ -3405,7 +3410,7 @@ mod tests {
 
     #[test]
     fn the_open_note_takes_in_an_edit_and_a_profile_restyles_it() {
-        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md"]);
+        let (root, mut workspace) = workspace(&[".beresta/profiles/book.toml", "One.md"]);
         let one = root.path().join("One.md");
         workspace.open(&one);
         std::fs::write(&one, "changed").expect("written");
@@ -3414,11 +3419,11 @@ mod tests {
             workspace.note.as_ref().expect("a note").editor.text(),
             "changed"
         );
-        let profile = root.path().join(".pinax/profiles/book.toml");
+        let profile = root.path().join(".beresta/profiles/book.toml");
         assert!(workspace.take_in(&[profile]));
         assert!(is_profile(&root.path().join("+document.toml")));
         assert!(is_profile(
-            &root.path().join(".pinax/profiles/journals/prl.toml")
+            &root.path().join(".beresta/profiles/journals/prl.toml")
         ));
         assert!(!is_profile(&root.path().join("data.toml")));
     }
@@ -3668,9 +3673,9 @@ mod tests {
 
     #[test]
     fn the_view_switch_shows_the_notes_pages_and_the_note_again() {
-        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md", "Two.md"]);
+        let (root, mut workspace) = workspace(&[".beresta/profiles/book.toml", "One.md", "Two.md"]);
         std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(root.path().join(".beresta/profiles/book.toml"), "").expect("written");
         workspace.open(&root.path().join("One.md"));
         let left = workspace.sidebar.width() + 14.0;
         let status = 800.0 - 0.5 * STATUS;
@@ -3686,9 +3691,9 @@ mod tests {
 
     #[test]
     fn a_view_chosen_outright_is_shown_whatever_was_shown_before() {
-        let (root, mut workspace) = workspace(&[".pinax/profiles/book.toml", "One.md"]);
+        let (root, mut workspace) = workspace(&[".beresta/profiles/book.toml", "One.md"]);
         std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
-        std::fs::write(root.path().join(".pinax/profiles/book.toml"), "").expect("written");
+        std::fs::write(root.path().join(".beresta/profiles/book.toml"), "").expect("written");
         workspace.open(&root.path().join("One.md"));
         assert_eq!(workspace.shown().desk, Desk::Editor);
         for desk in [
@@ -3764,7 +3769,7 @@ mod tests {
     #[test]
     fn the_citation_switch_prints_works_by_number_or_by_key_in_every_note() {
         let (root, mut workspace) = workspace(&[
-            ".pinax/profiles/article.toml",
+            ".beresta/profiles/article.toml",
             "1. One.md",
             "2. Two.md",
             "works.toml",
@@ -3774,7 +3779,7 @@ mod tests {
             "[[papers]]\nhandle = \"page-1993\"\n\n[[papers]]\nhandle = \"wald-1984\"\n",
         )
         .expect("written");
-        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "").expect("written");
+        std::fs::write(root.path().join(".beresta/profiles/article.toml"), "").expect("written");
         std::fs::write(
             root.path().join("+document.toml"),
             "[document]\nreferences = \"works.toml\"\n",

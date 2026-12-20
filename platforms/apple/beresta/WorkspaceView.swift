@@ -21,7 +21,7 @@ final class ShellView: UIView {
     /// Draws again when the sync light next changes.
     private var lightTimer: Timer?
     /// The frames are drawn here, one at a time.
-    private let drawing = DispatchQueue(label: "org.pinax.draw", qos: .userInteractive)
+    private let drawing = DispatchQueue(label: "org.beresta.draw", qos: .userInteractive)
     /// Whether a frame is being drawn, and whether another was asked for
     /// meanwhile; both kept on the main thread.
     private var isDrawing = false
@@ -267,7 +267,7 @@ final class ShellView: UIView {
     /// Shows a frame drawn, and draws the next if one was asked for.
     private func show(_ image: CGImage?, failure result: Result<Frame, Error>) {
         if case .failure(let error) = result {
-            print("pinax: \(error)")
+            print("beresta: \(error)")
         }
         layer.contents = image
         layer.contentsScale = window?.screen.scale ?? 2

@@ -1,6 +1,6 @@
 // The vault: whatever folder the writer opens, anywhere Files reaches, or
-// else the projects folder in Pinax's own folder on the iPad, which Files
-// shows as On My iPad › Pinax › Projects, filled and kept current through
+// else the projects folder in Beresta's own folder on the iPad, which Files
+// shows as On My iPad › Beresta › Projects, filled and kept current through
 // the sync folder the writer picks once in iCloud Drive.
 
 import SwiftUI
@@ -97,9 +97,9 @@ struct Welcome: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("Pinax")
+            Text("Beresta")
                 .font(.system(size: 34, weight: .semibold, design: .serif))
-            Text("Choose the folder your Mac syncs through, iCloud Drive › Pinax, and your projects come to this iPad and stay in step with the Mac. Or open any folder of notes where it is.")
+            Text("Choose the folder your Mac syncs through, iCloud Drive › Beresta, and your projects come to this iPad and stay in step with the Mac. Or open any folder of notes where it is.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
@@ -114,7 +114,7 @@ struct Welcome: View {
     }
 }
 
-/// Where Pinax keeps things on the iPad.
+/// Where Beresta keeps things on the iPad.
 enum Places {
     private static let syncKey = "syncFolder"
     private static let vaultKey = "vault"
@@ -129,12 +129,12 @@ enum Places {
     }
 
     /// The folder open as the vault: in development, the folder
-    /// `PINAX_VAULT` names; else the folder the writer last opened, if it
+    /// `BERESTA_VAULT` names; else the folder the writer last opened, if it
     /// can still be had; else the projects folder, once there is a sync
     /// folder to fill it from.
     static func vault(syncFolder: URL?) -> URL? {
         var vault: URL?
-        if let path = ProcessInfo.processInfo.environment["PINAX_VAULT"] {
+        if let path = ProcessInfo.processInfo.environment["BERESTA_VAULT"] {
             vault = URL(fileURLWithPath: path, isDirectory: true)
         } else if let opened = resolve(vaultKey) {
             vault = opened

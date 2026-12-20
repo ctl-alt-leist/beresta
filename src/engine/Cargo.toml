@@ -1,6 +1,6 @@
 [package]
-name = "pinax"
-description = "The pinax engine: the source format, the document model, typesetting, projects, history, and the editor"
+name = "beresta"
+description = "The beresta engine: the source format, the document model, typesetting, projects, history, and the editor"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

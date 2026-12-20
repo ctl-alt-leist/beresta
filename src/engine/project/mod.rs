@@ -1,6 +1,6 @@
 //! Projects: a folder of notes read as one document.
 //!
-//! A project is a directory holding `.pinax/`. Its contents and their order
+//! A project is a directory holding `.beresta/`. Its contents and their order
 //! come from the file tree ([`roles`], [`order`], [`tree`]) under the path rule
 //! ([`paths`]); what the document is comes from `+document.toml`
 //! ([`document_info`]); how it is set comes from its profile ([`profile`]);
@@ -34,7 +34,7 @@ use crate::project::paths::{PROJECT_DIRECTORY, normalize};
 /// bibliography, and its contents in document order.
 #[derive(Clone, Debug)]
 pub struct Project {
-    /// The directory holding `.pinax/`.
+    /// The directory holding `.beresta/`.
     pub root: PathBuf,
     /// What the document is, from `+document.toml`.
     pub document: DocumentInfo,
@@ -158,13 +158,13 @@ impl Project {
 }
 
 /// The root of the project `start` belongs to: the nearest directory, from
-/// `start` upward, that holds `.pinax/`. A relative `start` is taken from
+/// `start` upward, that holds `.beresta/`. A relative `start` is taken from
 /// the current directory, and symlinks keep the names they were given.
 ///
 /// # Errors
 ///
 /// When the current directory cannot be read, or no directory above
-/// `start` holds `.pinax/`.
+/// `start` holds `.beresta/`.
 pub fn find_root(start: &Path) -> Result<PathBuf, ProjectError> {
     let absolute = std::path::absolute(start).map_err(|source| ProjectError::Read {
         path: start.to_path_buf(),

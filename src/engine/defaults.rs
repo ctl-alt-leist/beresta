@@ -1,16 +1,16 @@
 //! The built-in defaults, embedded from `assets/` so that the engine carries
 //! exactly one copy of them and every program reads the same values: the
-//! base every profile rests on, the built-in profiles (pinax's own,
-//! `pinax:book` and `pinax:article`, and the external library of journals'
-//! and publishers'), the default lexicon, and the math font pinax carries.
+//! base every profile rests on, the built-in profiles (beresta's own,
+//! `beresta:book` and `beresta:article`, and the external library of journals'
+//! and publishers'), the default lexicon, and the math font beresta carries.
 //!
 //! The defaults are also written out, into the configuration folder's
-//! `profiles/pinax/` and `profiles/external/`, `lexicon/defaults/`, and
+//! `profiles/beresta/` and `profiles/external/`, `lexicon/defaults/`, and
 //! `fonts/defaults/`, so the
 //! writer can read them
-//! and copy one to change it. pinax reads its own embedded copies, never
+//! and copy one to change it. beresta reads its own embedded copies, never
 //! those files, so a default means the same thing to every writer of one
-//! version of pinax; the files are rewritten whenever they differ.
+//! version of beresta; the files are rewritten whenever they differ.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -22,17 +22,17 @@ use crate::history::store::write_atomically;
 
 /// The base: every key a profile may set, with its value. Every profile is
 /// laid over it.
-pub const BASE: &str = include_str!("../../assets/profiles/pinax/base.toml");
+pub const BASE: &str = include_str!("../../assets/profiles/beresta/base.toml");
 
 /// The folder, within a lexicon folder or a fonts folder, that holds
-/// pinax's defaults.
+/// beresta's defaults.
 pub const DEFAULTS_FOLDER: &str = "defaults";
 
-/// A profile built into pinax: its name, the title a menu shows, and its
+/// A profile built into beresta: its name, the title a menu shows, and its
 /// text.
 #[derive(Clone, Copy, Debug)]
 pub struct Builtin {
-    /// Its name within its shelf, as `article` in `pinax:article`.
+    /// Its name within its shelf, as `article` in `beresta:article`.
     pub name: &'static str,
     /// What a person reads, as `Article`.
     pub title: &'static str,
@@ -40,27 +40,27 @@ pub struct Builtin {
     pub text: &'static str,
 }
 
-/// The shelves of profiles built into pinax: its own, which every document
+/// The shelves of profiles built into beresta: its own, which every document
 /// can rest on, and the external library, each a journal's, a publisher's,
 /// or a known book design's, read from its own class files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Shelf {
-    /// pinax's own profiles, `pinax:<name>`.
-    Pinax,
+    /// beresta's own profiles, `beresta:<name>`.
+    Beresta,
     /// The journals', publishers', and designers', `external:<name>`.
     External,
 }
 
 impl Shelf {
-    /// Both shelves, pinax's own first.
-    pub const ALL: [Self; 2] = [Self::Pinax, Self::External];
+    /// Both shelves, beresta's own first.
+    pub const ALL: [Self; 2] = [Self::Beresta, Self::External];
 
     /// The word that names the shelf in a profile's name, before the colon,
     /// and the folder it is written out to.
     #[must_use]
     pub const fn prefix(self) -> &'static str {
         match self {
-            Self::Pinax => "pinax",
+            Self::Beresta => "beresta",
             Self::External => "external",
         }
     }
@@ -69,7 +69,7 @@ impl Shelf {
     #[must_use]
     pub const fn profiles(self) -> &'static [Builtin] {
         match self {
-            Self::Pinax => &PINAX,
+            Self::Beresta => &BERESTA,
             Self::External => &EXTERNAL,
         }
     }
@@ -101,10 +101,10 @@ macro_rules! builtin {
     };
 }
 
-/// pinax's own profiles.
-const PINAX: [Builtin; 2] = [
-    builtin!("pinax", "article", "Article"),
-    builtin!("pinax", "book", "Book"),
+/// beresta's own profiles.
+const BERESTA: [Builtin; 2] = [
+    builtin!("beresta", "article", "Article"),
+    builtin!("beresta", "book", "Book"),
 ];
 
 /// The external library, by title.
@@ -143,7 +143,7 @@ const LEXICON: [(&str, &str); 4] = [
     ),
 ];
 
-/// The fonts pinax carries, by file name within `defaults/`: New Computer
+/// The fonts beresta carries, by file name within `defaults/`: New Computer
 /// Modern Math, which sets all of the default profiles' math, under the
 /// GUST Font License, so that math is set the same way on every device.
 pub const FONTS: [(&str, &[u8]); 1] = [(
@@ -152,7 +152,7 @@ pub const FONTS: [(&str, &[u8]); 1] = [(
 )];
 
 /// What the written-out defaults say of themselves.
-const PINAX_README: &str = include_str!("../../assets/profiles/pinax/README.md");
+const BERESTA_README: &str = include_str!("../../assets/profiles/beresta/README.md");
 const EXTERNAL_README: &str = include_str!("../../assets/profiles/external/README.md");
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
@@ -174,9 +174,9 @@ pub fn lexicon_lines() -> impl Iterator<Item = &'static str> {
 }
 
 /// Writes the built-in profiles into `folder`, each shelf into a folder of
-/// its own name, `pinax/` with the base, and each with a note saying what
+/// its own name, `beresta/` with the base, and each with a note saying what
 /// it is, when they differ from what is there; a `.toml` file there that is
-/// not one of them is taken away, so those folders are always pinax's own.
+/// not one of them is taken away, so those folders are always beresta's own.
 /// The folder the profiles were once written to, `defaults/`, is taken
 /// away. True when anything was written.
 ///
@@ -187,10 +187,10 @@ pub fn write_profiles(folder: &Path) -> Result<bool, HistoryError> {
     let mut is_written = false;
     for shelf in Shelf::ALL {
         let readme = match shelf {
-            Shelf::Pinax => PINAX_README,
+            Shelf::Beresta => BERESTA_README,
             Shelf::External => EXTERNAL_README,
         };
-        let base = (shelf == Shelf::Pinax).then_some(("base.toml".to_owned(), BASE.as_bytes()));
+        let base = (shelf == Shelf::Beresta).then_some(("base.toml".to_owned(), BASE.as_bytes()));
         let files: Vec<(String, &[u8])> = shelf
             .profiles()
             .iter()
@@ -231,7 +231,7 @@ pub fn write_lexicon(folder: &Path) -> Result<bool, HistoryError> {
     )
 }
 
-/// Writes the fonts pinax carries into `folder`'s `defaults/`, with their
+/// Writes the fonts beresta carries into `folder`'s `defaults/`, with their
 /// licenses, as [`write_profiles`] writes the profiles.
 ///
 /// # Errors
@@ -331,26 +331,26 @@ mod tests {
             Some("Physical Review")
         );
         assert!(
-            Shelf::Pinax.find("physical-review").is_none(),
+            Shelf::Beresta.find("physical-review").is_none(),
             "each shelf its own"
         );
         assert!(
-            Shelf::Pinax.find("base").is_none(),
+            Shelf::Beresta.find("base").is_none(),
             "the base is beneath every profile, not one"
         );
     }
 
     #[test]
-    fn the_profiles_written_out_are_pinaxs_own_and_kept_so() {
+    fn the_profiles_written_out_are_berestas_own_and_kept_so() {
         let folder = tempfile::tempdir().expect("a folder");
         let old = folder.path().join("defaults");
         std::fs::create_dir_all(&old).expect("made");
         std::fs::write(old.join("article.toml"), "").expect("written");
         assert!(write_profiles(folder.path()).expect("written"));
         assert!(!old.exists(), "the old folder is taken away");
-        let pinax = folder.path().join("pinax");
+        let beresta = folder.path().join("beresta");
         for name in ["article.toml", "book.toml", "base.toml", "README.md"] {
-            assert!(pinax.join(name).is_file(), "{name}");
+            assert!(beresta.join(name).is_file(), "{name}");
         }
         let external = folder.path().join("external");
         for name in [
@@ -361,27 +361,30 @@ mod tests {
         ] {
             assert!(external.join(name).is_file(), "{name}");
         }
-        assert!(!external.join("base.toml").exists(), "the base is pinax's");
+        assert!(
+            !external.join("base.toml").exists(),
+            "the base is beresta's"
+        );
         assert!(
             !write_profiles(folder.path()).expect("read"),
             "nothing differs"
         );
 
-        std::fs::write(pinax.join("book.toml"), "# changed\n").expect("written");
+        std::fs::write(beresta.join("book.toml"), "# changed\n").expect("written");
         std::fs::write(external.join("mine.toml"), "").expect("written");
-        std::fs::write(pinax.join("notes.md"), "kept").expect("written");
+        std::fs::write(beresta.join("notes.md"), "kept").expect("written");
         assert!(write_profiles(folder.path()).expect("written"));
         assert_eq!(
-            std::fs::read_to_string(pinax.join("book.toml"))
+            std::fs::read_to_string(beresta.join("book.toml"))
                 .ok()
                 .as_deref(),
-            Shelf::Pinax.find("book").map(|builtin| builtin.text)
+            Shelf::Beresta.find("book").map(|builtin| builtin.text)
         );
         assert!(
             !external.join("mine.toml").exists(),
-            "only pinax's profiles"
+            "only beresta's profiles"
         );
-        assert!(pinax.join("notes.md").exists(), "other files are left");
+        assert!(beresta.join("notes.md").exists(), "other files are left");
 
         let lexicon = folder.path().join("lexicon");
         assert!(write_lexicon(&lexicon).expect("written"));
@@ -390,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fonts_pinax_carries_are_written_with_their_licenses_and_kept_so() {
+    fn the_fonts_beresta_carries_are_written_with_their_licenses_and_kept_so() {
         let folder = tempfile::tempdir().expect("a folder");
         let fonts = folder.path().join("fonts");
         assert!(write_fonts(&fonts).expect("written"));
@@ -409,7 +412,7 @@ mod tests {
         std::fs::write(defaults.join("Stray.TTF"), "").expect("written");
         std::fs::write(defaults.join("NewCMMath-Regular.otf"), "").expect("written");
         assert!(write_fonts(&fonts).expect("written"));
-        assert!(!defaults.join("Stray.TTF").exists(), "only pinax's fonts");
+        assert!(!defaults.join("Stray.TTF").exists(), "only beresta's fonts");
         assert_eq!(
             std::fs::read(defaults.join("NewCMMath-Regular.otf"))
                 .ok()

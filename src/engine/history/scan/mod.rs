@@ -209,7 +209,7 @@ pub fn shared_files(root: &Path) -> Result<Vec<(String, PathBuf)>, HistoryError>
             let membership = Membership::of(Path::new(&path));
             let is_directory = kind.is_some_and(|kind| kind.is_dir());
             let is_file = kind.is_some_and(|kind| kind.is_file());
-            // `.pinax/` is the device's own, but the profiles in it are
+            // `.beresta/` is the device's own, but the profiles in it are
             // shared, so it is opened while its other directories are not.
             let opens = is_directory && (membership.is_shared() || path == PROJECT_DIRECTORY);
             if opens {
@@ -259,8 +259,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let root = directory.path();
         for (path, text) in [
-            (".pinax/profiles/book.toml", "[layout]\n"),
-            (".pinax/build/out.pdf", "built"),
+            (".beresta/profiles/book.toml", "[layout]\n"),
+            (".beresta/build/out.pdf", "built"),
             ("+document.toml", "title = \"T\"\n"),
             ("1. Fibers.md", "# Fibers\n"),
             ("2. Field/1. Links.md", "Links.\n"),
@@ -292,7 +292,7 @@ mod tests {
             [
                 "+document.toml",
                 "+figures/torus.svg",
-                ".pinax/profiles/book.toml",
+                ".beresta/profiles/book.toml",
                 "1. Fibers.md",
                 "2. Field/1. Links.md",
             ]

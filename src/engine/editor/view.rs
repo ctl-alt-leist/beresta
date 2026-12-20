@@ -1943,7 +1943,7 @@ mod tests {
     /// The default style, as a project with an empty profile has it.
     fn style() -> Style {
         let root = tempfile::tempdir().expect("a temporary directory");
-        let anchor = root.path().join(".pinax/profiles");
+        let anchor = root.path().join(".beresta/profiles");
         std::fs::create_dir_all(&anchor).expect("the anchor is made");
         std::fs::write(anchor.join("article.toml"), "").expect("the profile is written");
         let mut issues = Vec::new();
@@ -2420,9 +2420,9 @@ mod tests {
     /// As `view_among`, with `files` written into the project first.
     fn view_among_with(text: &str, cursor: Option<usize>, files: &[(&str, &str)]) -> NoteView {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -2580,7 +2580,7 @@ mod tests {
         let library = "[[papers]]\nhandle = \"page-1993\"\ntitle = \"Information\"\nauthors = \"Don N. Page\"\nyear = 1993\n\n[[papers]]\nhandle = \"wilson-1974\"\ntitle = \"Confinement\"\nauthors = \"Kenneth Wilson\"\nyear = 1974\n";
         let files = [
             (
-                ".pinax/profiles/article.toml",
+                ".beresta/profiles/article.toml",
                 "[typography]\nparagraph_indent = \"1.5em\"\n[equations]\nnumbered = true\n[bibliography]\ncitation_style = \"numbered\"\n",
             ),
             (
@@ -2707,7 +2707,7 @@ mod tests {
         let text = "# Title\n\n## First\n\n## Second\n\nText.\n";
         let profile = "[typography.headings]\nsection_numbered = true\n\
             section_number_style = \"upper-roman\"\nnumber_suffix_text = \". \"\n";
-        let files = [(".pinax/profiles/article.toml", profile)];
+        let files = [(".beresta/profiles/article.toml", profile)];
         let drawn = view_among_with(text, None, &files);
         let shown = texts(&drawn);
         assert!(shown.contains("I.First"), "{shown}");

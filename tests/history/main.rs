@@ -4,23 +4,23 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pinax::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
-use pinax::history::merge::ConflictKind;
-use pinax::history::projects::{
+use beresta::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
+use beresta::history::merge::ConflictKind;
+use beresta::history::projects::{
     Outcome, Synced, is_synced, join, place_of, start, stop, sync_all, sync_project,
 };
-use pinax::history::storage::{FolderStorage, Storage};
-use pinax::history::{Change, History, Settings};
+use beresta::history::storage::{FolderStorage, Storage};
+use beresta::history::{Change, History, Settings};
 
 /// A device: its own copy of the project.
 struct Device {
     root: PathBuf,
-    device: pinax::history::Device,
+    device: beresta::history::Device,
 }
 
 /// A device known as `name`.
-fn named(name: &str) -> pinax::history::Device {
-    pinax::history::Device {
+fn named(name: &str) -> beresta::history::Device {
+    beresta::history::Device {
         id: format!("{name}-id"),
         name: name.to_owned(),
     }
@@ -31,7 +31,7 @@ impl Device {
     /// `name`.
     fn new(place: &Path, name: &str, project: &str) -> Self {
         let root = place.join(name);
-        fs::create_dir_all(root.join(".pinax")).expect("the project is made");
+        fs::create_dir_all(root.join(".beresta")).expect("the project is made");
         set_project_id(&root, project, true).expect("the project is named");
 
         Self {
@@ -55,7 +55,7 @@ impl Device {
             .expect("the history opens")
     }
 
-    fn sync(&self, storage: &FolderStorage) -> pinax::history::SyncReport {
+    fn sync(&self, storage: &FolderStorage) -> beresta::history::SyncReport {
         self.history().sync(storage, None).expect("the sync runs")
     }
 }
@@ -141,7 +141,9 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
     let world = world();
     world.desk.write("1. Fibers.md", NOTE);
     world.desk.write("+figures/torus.svg", "<svg/>");
-    world.desk.write(".pinax/profiles/book.toml", "[layout]\n");
+    world
+        .desk
+        .write(".beresta/profiles/book.toml", "[layout]\n");
     world.desk.write("_scratch/idea.md", "Mine.\n");
     world.desk.sync(&world.storage);
     let report = world.pad.sync(&world.storage);
@@ -158,7 +160,7 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
         Some("<svg/>")
     );
     assert_eq!(
-        world.pad.read(".pinax/profiles/book.toml").as_deref(),
+        world.pad.read(".beresta/profiles/book.toml").as_deref(),
         Some("[layout]\n")
     );
     assert_eq!(world.pad.read("_scratch/idea.md"), None);
@@ -295,7 +297,7 @@ fn each_device_is_told_with_its_last_edit_this_one_first() {
     // A device renamed since it last wrote its log is told by its new name.
     let renamed = History::open_as(
         &world.desk.root,
-        pinax::history::Device {
+        beresta::history::Device {
             id: "desk-id".to_owned(),
             name: "desk, renamed".to_owned(),
         },
@@ -409,7 +411,7 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
     );
     let on_pad = settings(&folder, &base.join("Pad Projects"), &base.join("pad state"));
     let book = base.join("Desk Projects/Physics/Gauge Fields");
-    fs::create_dir_all(book.join(".pinax")).expect("a project");
+    fs::create_dir_all(book.join(".beresta")).expect("a project");
     fs::write(book.join("1. Fibers.md"), NOTE).expect("written");
 
     assert_eq!(
@@ -450,7 +452,7 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
         Vec::<PathBuf>::new()
     );
     let copied_home = base.join("Copied");
-    fs::create_dir_all(copied_home.join("Physics/Gauge Fields/.pinax")).expect("a project");
+    fs::create_dir_all(copied_home.join("Physics/Gauge Fields/.beresta")).expect("a project");
     let on_copied = settings(&folder, &copied_home, &base.join("copied state"));
     assert_eq!(
         join(&on_copied, &named("copied")).expect("joined"),
@@ -503,7 +505,7 @@ fn a_synced_project_moved_anywhere_is_followed() {
         &base.join("state"),
     );
     let book = base.join("Projects/Book");
-    fs::create_dir_all(book.join(".pinax")).expect("a project");
+    fs::create_dir_all(book.join(".beresta")).expect("a project");
     fs::write(book.join("1. Fibers.md"), NOTE).expect("written");
     start(&on_desk, &desk, &book).expect("started");
     let id = project_id(&book).expect("given an id");
@@ -519,7 +521,7 @@ fn a_synced_project_moved_anywhere_is_followed() {
         "{synced:?}"
     );
 
-    // Moved out of it, the sync says it is missing, and opening it in pinax
+    // Moved out of it, the sync says it is missing, and opening it in beresta
     // tells the record where it went.
     let away = base.join("Elsewhere/Book");
     fs::create_dir_all(away.parent().expect("a parent")).expect("made");
@@ -553,7 +555,7 @@ fn a_synced_project_moved_anywhere_is_followed() {
     // followed when opened if it syncs, and not if it does not.
     for (name, is_synced) in [("Cloned", true), ("Kept", false)] {
         let root = base.join(name);
-        fs::create_dir_all(root.join(".pinax")).expect("a project");
+        fs::create_dir_all(root.join(".beresta")).expect("a project");
         set_project_id(&root, &format!("{}-0000", name.to_lowercase()), is_synced).expect("named");
         History::open_as(&root, desk.clone(), on_desk.clone()).expect("opened");
         assert_eq!(
@@ -592,14 +594,14 @@ fn a_project_already_syncing_is_left_to_that_sync() {
         &base.join("state"),
     );
     let book = base.join("Projects/Book");
-    fs::create_dir_all(book.join(".pinax/history")).expect("a project");
+    fs::create_dir_all(book.join(".beresta/history")).expect("a project");
     let synced = sync_project(&on_desk, &named("desk"), &book);
     assert!(
         matches!(synced.outcome, Outcome::Off),
         "a project syncs only once chosen: {synced:?}"
     );
     set_project_syncs(&book, true).expect("chosen");
-    let lock = fs::File::create(book.join(".pinax/history/lock")).expect("made");
+    let lock = fs::File::create(book.join(".beresta/history/lock")).expect("made");
     lock.lock().expect("locked");
 
     let synced = sync_project(&on_desk, &named("desk"), &book);

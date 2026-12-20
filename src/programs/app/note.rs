@@ -10,23 +10,23 @@ use crate::keys::{Key, Modifiers};
 use std::time::{Duration, Instant};
 
 use crate::reading::Reading;
-use pinax::document::format::wrap::DEFAULT_LINE_LENGTH;
-use pinax::document::layout::fonts::FontBook;
-use pinax::document::layout::pages::Item;
-use pinax::document::layout::style::Style;
-use pinax::document::layout::units::Color;
-use pinax::document::model::{CitationStyle, Document};
-use pinax::editor::asides::{self, Aside, Sources};
-use pinax::editor::completion::Names;
-use pinax::editor::follow::{self, Destination};
-use pinax::editor::highlight::{self, Language};
-use pinax::editor::view::{KeptBlocks, NoteView, Setting, measure};
-use pinax::editor::{Command, Editor, Unit, text};
-use pinax::project::images::reachable_images;
+use beresta::document::format::wrap::DEFAULT_LINE_LENGTH;
+use beresta::document::layout::fonts::FontBook;
+use beresta::document::layout::pages::Item;
+use beresta::document::layout::style::Style;
+use beresta::document::layout::units::Color;
+use beresta::document::model::{CitationStyle, Document};
+use beresta::editor::asides::{self, Aside, Sources};
+use beresta::editor::completion::Names;
+use beresta::editor::follow::{self, Destination};
+use beresta::editor::highlight::{self, Language};
+use beresta::editor::view::{KeptBlocks, NoteView, Setting, measure};
+use beresta::editor::{Command, Editor, Unit, text};
+use beresta::project::images::reachable_images;
 
 use crate::completing::Completing;
-use pinax::project::Project;
-use pinax::project::profile::{self, Listed, Profile};
+use beresta::project::Project;
+use beresta::project::profile::{self, Listed, Profile};
 
 /// The space beside the column, in points, as the earlier editor left it.
 pub const GUTTER: f32 = 24.0;
@@ -156,7 +156,7 @@ pub fn file_text(text: &str, shows_final_line: bool) -> std::borrow::Cow<'_, str
 /// The profiles the project holding `path` can be set through, in the
 /// order a menu lists them; none for a note in no project.
 fn profiles_of(path: &Path) -> Vec<Listed> {
-    pinax::project::find_root(path).map_or_else(|_| Vec::new(), |root| profile::available(&root))
+    beresta::project::find_root(path).map_or_else(|_| Vec::new(), |root| profile::available(&root))
 }
 
 /// What a note is set among: its project, the project read as one
@@ -945,7 +945,7 @@ impl NotePane {
     /// next change or on closing.
     pub fn save(&mut self) {
         let file = file_text(self.editor.text(), self.style.final_empty_line);
-        let written = pinax::history::store::write_atomically(&self.path, file.as_bytes());
+        let written = beresta::history::store::write_atomically(&self.path, file.as_bytes());
         if written.is_ok() {
             self.editor.text().clone_into(&mut self.saved);
         }
@@ -1344,8 +1344,8 @@ impl NotePane {
 mod tests {
     use super::*;
     use crate::keys::NamedKey;
-    use pinax::document::layout::pages::Item;
-    use pinax::editor::jumps::Landmark;
+    use beresta::document::layout::pages::Item;
+    use beresta::editor::jumps::Landmark;
 
     fn plain() -> Modifiers {
         Modifiers::NONE
@@ -1444,9 +1444,9 @@ mod tests {
     #[test]
     fn a_reference_shows_its_equation_as_it_prints_while_the_pointer_rests_on_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -1492,7 +1492,7 @@ mod tests {
     #[test]
     fn a_mark_shows_its_work_or_its_footnote_while_the_pointer_rests_on_it() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
             root.path().join("+document.toml"),
             "[document]\nreferences = \"library.toml\"\n",
@@ -1644,8 +1644,8 @@ mod tests {
 
     fn pane(text: &str) -> (tempfile::TempDir, NotePane) {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
-        std::fs::write(root.path().join(".pinax/profiles/article.toml"), "")
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
+        std::fs::write(root.path().join(".beresta/profiles/article.toml"), "")
             .expect("the profile is written");
         let path = root.path().join("Note.md");
         std::fs::write(&path, text).expect("the note is written");
@@ -1889,7 +1889,7 @@ mod tests {
     #[test]
     fn the_last_line_break_is_kept_in_the_file_and_shown_only_when_asked() {
         let root = tempfile::tempdir().expect("a folder");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("made");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("made");
         let path = root.path().join("Note.md");
         std::fs::write(&path, "# Title\n\nLast line.\n").expect("written");
         let mut pane = NotePane::open(path.clone()).expect("it opens");
@@ -1910,7 +1910,7 @@ mod tests {
 
         // The profile can show the line again, the text unchanged.
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[editor]\nfinal_empty_line = true\n",
         )
         .expect("written");
@@ -1975,7 +1975,7 @@ mod tests {
         let (root, mut pane) = pane("text");
         let before = pane.style.text.size;
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[typography]\nbase_size = \"20pt\"\n",
         )
         .expect("written");
@@ -2000,9 +2000,9 @@ mod tests {
     #[test]
     fn an_equation_typed_above_another_numbers_it_again() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(root.path().join(".pinax/profiles")).expect("the anchor is made");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
-            root.path().join(".pinax/profiles/article.toml"),
+            root.path().join(".beresta/profiles/article.toml"),
             "[equations]\nnumbered = true\n",
         )
         .expect("the profile is written");
@@ -2041,9 +2041,9 @@ mod tests {
     #[test]
     fn typing_wraps_the_paragraph_to_the_projects_line_length() {
         let folder = tempfile::tempdir().expect("a temporary directory");
-        std::fs::create_dir_all(folder.path().join(".pinax/profiles")).expect("the anchor");
+        std::fs::create_dir_all(folder.path().join(".beresta/profiles")).expect("the anchor");
         std::fs::write(
-            folder.path().join(".pinax/profiles/article.toml"),
+            folder.path().join(".beresta/profiles/article.toml"),
             "[source]\nline_length = 12\n",
         )
         .expect("the profile");
