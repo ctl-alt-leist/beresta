@@ -68,7 +68,7 @@ final class Syncing {
                 Cloud.bringDown(folder)
                 let result = Result { try shell.sync(folder: folder.path, isAsked: isAsked) }
                 if case .failure(let error) = result {
-                    print("beresta: \(error)")
+                    writeLog(line: "sync: \(error)")
                 }
                 DispatchQueue.main.async {
                     self?.isSyncing = false

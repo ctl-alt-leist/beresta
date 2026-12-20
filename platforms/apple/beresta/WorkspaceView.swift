@@ -16,6 +16,9 @@ final class ShellView: UIView {
     private let pickVault: (URL?) -> Void
     /// The note to open once the workspace is made.
     private let opening: URL?
+    /// The menus, laid over the sidebar's ⋯ so that a tap there opens
+    /// them: the menu bar needs a keyboard or a pointer.
+    private let menuButton = UIButton(type: .custom)
     private var shell: Shell?
     /// The zoom step a pinch began at.
     private var pinchStart: UInt32 = 0
@@ -50,6 +53,13 @@ final class ShellView: UIView {
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panned)))
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
+        let home = UIAction(title: "Projects", image: UIImage(systemName: "folder")) { [weak self] _ in
+            self?.pickVault(nil)
+        }
+        menuButton.menu = Menus.touch(home: home)
+        menuButton.showsMenuAsPrimaryAction = true
+        menuButton.isHidden = true
+        addSubview(menuButton)
         Self.current = self
     }
 
@@ -217,6 +227,7 @@ final class ShellView: UIView {
                 applicationActivities: nil
             )
         case .failure(let error):
+            writeLog(line: "export: \(error)")
             let alert = UIAlertController(title: "Export", message: "\(error)", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             controller = alert
@@ -277,8 +288,16 @@ final class ShellView: UIView {
 
     /// Shows a frame drawn, and draws the next if one was asked for.
     private func show(_ image: CGImage?, failure result: Result<Frame, Error>) {
+        let place = shell?.menuPlace()
+        menuButton.isHidden = place == nil
+        if let place {
+            menuButton.frame = CGRect(
+                x: CGFloat(place.x), y: CGFloat(place.y),
+                width: CGFloat(place.width), height: CGFloat(place.height)
+            )
+        }
         if case .failure(let error) = result {
-            print("beresta: \(error)")
+            writeLog(line: "frame: \(error)")
         }
         layer.contents = image
         layer.contentsScale = window?.screen.scale ?? 2
