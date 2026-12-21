@@ -79,38 +79,54 @@ final class Syncing {
     }
 }
 
-/// iCloud Drive on the iPad keeps a file it has not brought down as a hidden
-/// placeholder, `.name.icloud`, which cannot be read in its place.
+/// iCloud Drive keeps a file it has not brought down either as a hidden
+/// placeholder, `.name.icloud`, or, as later systems do, under its own name
+/// with no bytes in it; neither can be read until it is downloaded.
 enum Cloud {
     /// The longest a sync waits for iCloud to bring files down.
     static let patience: TimeInterval = 30
 
-    /// Asks iCloud to bring down every file under `folder` that it holds
-    /// only as a placeholder, and waits until they are here, or a while.
+    /// Asks iCloud to bring down every file under `folder` that it has not,
+    /// and waits until they are here, or a while.
     static func bringDown(_ folder: URL) {
         let deadline = Date().addingTimeInterval(patience)
-        var waiting = placeholders(in: folder)
+        var waiting = absent(in: folder)
+        if !waiting.isEmpty {
+            writeLog(line: "sync: asked iCloud for \(waiting.count) files")
+        }
         for file in waiting {
             try? FileManager.default.startDownloadingUbiquitousItem(at: file)
         }
         while !waiting.isEmpty && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.25)
-            waiting = waiting.filter { !FileManager.default.fileExists(atPath: $0.path) }
+            waiting = waiting.filter { !isHere($0) }
         }
     }
 
-    /// The files under `folder` that iCloud holds only as placeholders, by
-    /// the names they will have once brought down.
-    private static func placeholders(in folder: URL) -> [URL] {
-        let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+    /// The files under `folder` that iCloud has not brought down, by the
+    /// names they have once it does.
+    private static func absent(in folder: URL) -> [URL] {
+        let keys: [URLResourceKey] = [.ubiquitousItemDownloadingStatusKey]
+        let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)
         var found: [URL] = []
         while let item = items?.nextObject() as? URL {
             let name = item.lastPathComponent
             if name.hasPrefix("."), name.hasSuffix(".icloud") {
                 let real = String(name.dropFirst().dropLast(".icloud".count))
                 found.append(item.deletingLastPathComponent().appendingPathComponent(real))
+            } else if !isHere(item) {
+                found.append(item)
             }
         }
         return found
+    }
+
+    /// Whether `file` is on the device with its bytes: a file iCloud does
+    /// not keep, or one it has brought down.
+    private static func isHere(_ file: URL) -> Bool {
+        let values = try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        let status = values?.ubiquitousItemDownloadingStatus
+        let exists = FileManager.default.fileExists(atPath: file.path)
+        return exists && (status == nil || status == .current || status == .downloaded)
     }
 }
