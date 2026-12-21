@@ -51,10 +51,12 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
             )
             // Below the status bar, and down to the bottom edge.
             shell.translatesAutoresizingMaskIntoConstraints = false
+            view.keyboardLayoutGuide.usesBottomSafeArea = false
             view.addSubview(shell)
             NSLayoutConstraint.activate([
                 shell.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-                shell.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                // Above the keyboard while it shows, so the cursor stays in view.
+                shell.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
                 shell.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 shell.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ])

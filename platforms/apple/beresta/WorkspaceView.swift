@@ -4,7 +4,7 @@
 
 import UIKit
 
-final class ShellView: UIView {
+final class ShellView: UIView, UIKeyInput {
     /// The workspace in the window, which the menus act on.
     private(set) weak static var current: ShellView?
 
@@ -104,7 +104,51 @@ final class ShellView: UIView {
         let point = gesture.location(in: self)
         shell?.tap(x: Float(point.x), y: Float(point.y))
         answer()
+        // The keyboard comes with the cursor in a note and goes without it,
+        // so reading never raises it.
+        _ = becomeFirstResponder()
+        reloadInputViews()
         redraw()
+    }
+
+    // MARK: The on-screen keyboard
+
+    /// No keyboard while reading: an empty view stands in its place, and the
+    /// system's keyboard is offered only with the cursor in a note. A
+    /// hardware keyboard's keys come through `pressesBegan` either way.
+    private let noKeyboard = UIView(frame: .zero)
+
+    override var inputView: UIView? {
+        shell?.isEditing() == true ? nil : noKeyboard
+    }
+
+    var hasText: Bool { true }
+
+    // Markdown and TeX are typed as written: nothing is corrected, quoted
+    // curly, or capitalized behind the writer's back.
+    var autocorrectionType: UITextAutocorrectionType = .no
+    var autocapitalizationType: UITextAutocapitalizationType = .none
+    var smartQuotesType: UITextSmartQuotesType = .no
+    var smartDashesType: UITextSmartDashesType = .no
+    var spellCheckingType: UITextSpellCheckingType = .no
+
+    func insertText(_ text: String) {
+        if text == "\n" {
+            _ = shell?.key(press: Self.named("Enter"))
+        } else {
+            shell?.typeText(text: text)
+        }
+        redraw()
+    }
+
+    func deleteBackward() {
+        _ = shell?.key(press: Self.named("Backspace"))
+        redraw()
+    }
+
+    /// A key the on-screen keyboard means by name, with nothing held.
+    private static func named(_ key: String) -> KeyPress {
+        KeyPress(key: key, text: nil, shift: false, control: false, alt: false, command: false)
     }
 
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {

@@ -23,7 +23,7 @@ use beresta_app::state::{self, Remembered};
 use beresta_app::sync::{Outcome, When};
 use beresta_app::ui::Button;
 use beresta_app::view::DESK;
-use beresta_app::workspace::{self, Workspace};
+use beresta_app::workspace::{self, Desk, Workspace};
 use vello::Scene;
 
 uniffi::setup_scaffolding!();
@@ -548,6 +548,20 @@ impl Shell {
     /// (`x`, `y`).
     pub fn scroll(&self, x: f32, y: f32, amount: f32) {
         self.lock().workspace.wheel((x, y), amount);
+    }
+
+    /// Whether a note is open with the cursor in it, so the iPad offers its
+    /// keyboard; reading leaves it away.
+    #[must_use]
+    pub fn is_editing(&self) -> bool {
+        let inner = self.lock();
+        let workspace = &inner.workspace;
+
+        workspace.desk_shows() == Desk::Editor
+            && workspace
+                .note
+                .as_ref()
+                .is_some_and(|pane| pane.editor.has_cursor())
     }
 
     /// Text typed at the cursor of the open note.
@@ -1267,6 +1281,48 @@ mod tests {
         assert!(Sidebar::vault_button().contains(middle));
         shell.lock().workspace.sidebar.is_hidden = true;
         assert_eq!(shell.menu_place(), None);
+    }
+
+    #[test]
+    fn the_keyboard_is_wanted_only_with_the_cursor_in_a_note() {
+        let vault = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(vault.path().join(".beresta")).expect("a project");
+        std::fs::write(vault.path().join("Note.md"), "Text.\n").expect("written");
+        let note = vault.path().canonicalize().expect("real").join("Note.md");
+        let shell = shell(vault.path(), (1200.0, 800.0));
+        assert!(!shell.is_editing(), "nothing open");
+        shell.open(&note.to_string_lossy());
+        shell
+            .lock()
+            .workspace
+            .note
+            .as_mut()
+            .expect("open")
+            .editor
+            .set_has_cursor(false);
+        assert!(!shell.is_editing(), "reading the note");
+        shell
+            .lock()
+            .workspace
+            .note
+            .as_mut()
+            .expect("open")
+            .editor
+            .set_has_cursor(true);
+        assert!(shell.is_editing(), "the cursor in it");
+        shell.type_text("More. ".to_owned());
+        let text = shell
+            .lock()
+            .workspace
+            .note
+            .as_ref()
+            .expect("open")
+            .editor
+            .text()
+            .to_owned();
+        assert!(text.contains("More. "), "{text}");
+        shell.lock().workspace.show_pages();
+        assert!(!shell.is_editing(), "the pages shown");
     }
 
     #[test]
