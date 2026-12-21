@@ -1094,10 +1094,10 @@ impl NotePane {
         })
     }
 
-    /// The work `key`'s PDF in the library, or else the address it can be
-    /// read at.
+    /// The work `key`'s PDF beside the bibliography, or else in the
+    /// library at `library`, or else the address it can be read at.
     #[must_use]
-    pub fn work(&self, key: &str) -> Option<Opened> {
+    pub fn work(&self, key: &str, library: Option<&Path>) -> Option<Opened> {
         let bibliography = self
             .among
             .as_ref()
@@ -1105,6 +1105,7 @@ impl NotePane {
 
         bibliography
             .paper(key)
+            .or_else(|| library.and_then(|root| in_library(root, key)))
             .map(Opened::File)
             .or_else(|| bibliography.address(key).map(Opened::Address))
     }
@@ -1338,6 +1339,15 @@ impl NotePane {
 
         items
     }
+}
+
+/// The PDF of the work `handle` in the library at `root`, when the library
+/// has it here: a project's references copy the entries of the works it
+/// cites, whose files stay in the library.
+fn in_library(root: &Path, handle: &str) -> Option<PathBuf> {
+    let library = beresta::library::Library::open(root).ok()?;
+
+    library.work(handle).and_then(|work| library.path_of(work))
 }
 
 #[cfg(test)]

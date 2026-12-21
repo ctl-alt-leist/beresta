@@ -17,6 +17,7 @@ pub mod find;
 pub mod frame;
 pub mod input;
 pub mod keys;
+pub mod library;
 pub mod light;
 pub mod menus;
 pub mod note;

@@ -16,6 +16,7 @@ use crate::backdrop;
 use crate::context_menu::{ContextMenu, Offer};
 use crate::files::{self, FileAction, Renaming};
 use crate::find::{FindBar, SearchPanel};
+use crate::library::{LibraryOffer, LibraryView, Spot};
 use crate::note::{GUTTER, NotePane, Opened};
 use crate::outline::Outline;
 use crate::pdf::PdfPages;
@@ -81,6 +82,8 @@ pub enum Focus {
     Find,
     /// The vault search.
     Search,
+    /// The library's search field, or a group's name being written.
+    Library,
 }
 
 /// What a press lands on.
@@ -102,6 +105,9 @@ enum Target {
     OutlineSpace,
     /// The file tree.
     Tree,
+    /// The library, shown in place of the note: what of it is there, if
+    /// anything.
+    Library(Option<Spot>),
     /// The note.
     Note,
     /// Nothing that answers a press.
@@ -175,6 +181,8 @@ pub enum Desk {
     Pages,
     /// The note's whole project, read as one document.
     Reader,
+    /// The library, its works listed to be found, read, and cited.
+    Library,
 }
 
 /// What the sidebar shows: one of three, as the View menu's Sidebar items
@@ -337,6 +345,14 @@ pub struct Workspace {
     pub outline: Option<Outline>,
     /// The reader, while the project is read in place of the note.
     pub reading: Option<Reading>,
+    /// The library, once it is opened, whether or not it is shown.
+    pub library: Option<LibraryView>,
+    /// The folder this device's projects are in, when the platform says
+    /// where, as the iPad keeps them in its own folder; else the settings
+    /// say.
+    pub projects: Option<PathBuf>,
+    /// Text to put on the clipboard, which the shell puts there.
+    pub wants_copy: Option<String>,
     /// The menu a right click opened, on a row of the file tree or on a
     /// misspelled word.
     pub context_menu: Option<ContextMenu>,
@@ -395,8 +411,7 @@ impl Workspace {
     pub fn new(root: &Path, size: (f32, f32)) -> Self {
         let vault = Vault::read(root);
         let syncs = crate::sync::Syncs::of(&vault);
-
-        Self {
+        let mut workspace = Self {
             vault,
             sidebar: Sidebar::default(),
             note: None,
@@ -419,6 +434,9 @@ impl Workspace {
             search: None,
             outline: None,
             reading: None,
+            library: None,
+            projects: None,
+            wants_copy: None,
             context_menu: None,
             spelling: Spelling::new(None),
             wants_reveal: None,
@@ -433,7 +451,13 @@ impl Workspace {
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
+        };
+        // A library opens to its works.
+        if beresta::library::is_library(root) {
+            workspace.show_library_at(root);
         }
+
+        workspace
     }
 
     /// The vault at `root` opened as the writer left it, in a window `size`
@@ -491,6 +515,7 @@ impl Workspace {
     /// Opens the file at `path`: a note for editing, the note open before
     /// saved first if it has changes.
     pub fn open(&mut self, path: &Path) {
+        self.hide_library();
         let is_pdf = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
@@ -677,6 +702,7 @@ impl Workspace {
     #[must_use]
     pub fn title(&self) -> String {
         let vault = self.vault.name();
+        let library = self.library.as_ref().filter(|view| view.is_shown);
         let reading = self.reading.as_ref().map(|reading| reading.title.clone());
         let shown = reading
             .or_else(|| self.note.as_ref().map(NotePane::title))
@@ -686,6 +712,12 @@ impl Workspace {
                         .map(|name| name.to_string_lossy().into_owned())
                 })
             });
+        // The library is named unless it is the vault.
+        let shown = match library {
+            Some(view) if view.library.root == self.vault.root => None,
+            Some(_) => Some("Library".to_owned()),
+            None => shown,
+        };
 
         shown.map_or(vault.clone(), |name| format!("{name} — {vault}"))
     }
@@ -1007,7 +1039,9 @@ impl Workspace {
             .paged
             .as_ref()
             .is_some_and(|paged| matches!(paged.source, Source::Note));
-        if self.reading.is_some() {
+        if self.is_library_shown() {
+            Desk::Library
+        } else if self.reading.is_some() {
             Desk::Reader
         } else if is_paged {
             Desk::Pages
@@ -1045,6 +1079,9 @@ impl Workspace {
     /// at; the pages need an open note.
     pub fn show_desk(&mut self, desk: Desk) {
         if desk != self.desk_shows() {
+            if self.is_library_shown() {
+                self.hide_library();
+            }
             if self.reading.is_some() {
                 self.leave_reading(None);
             }
@@ -1054,6 +1091,7 @@ impl Workspace {
             match desk {
                 Desk::Pages if self.note.is_some() => self.show_pages(),
                 Desk::Reader => self.toggle_reading(),
+                Desk::Library => self.toggle_library(),
                 Desk::Pages | Desk::Editor => {}
             }
         }
@@ -1196,6 +1234,28 @@ impl Workspace {
     /// citation shows its works as the bibliography file writes them. True
     /// when what is drawn changed.
     pub fn press_secondary(&mut self, point: (f32, f32)) -> bool {
+        let offers = match self.target_at(point) {
+            Target::Library(spot) => Some(self.library_offers(spot)),
+            _ => None,
+        };
+        let changed = if let Some(offers) = offers {
+            let entries = offers
+                .into_iter()
+                .map(|(text, offer)| (text, offer.map(Offer::Library)))
+                .collect::<Vec<_>>();
+            self.context_menu =
+                (!entries.is_empty()).then(|| ContextMenu::new(entries, point, self.size));
+            self.context_menu.is_some()
+        } else {
+            self.press_secondary_beneath(point)
+        };
+
+        changed
+    }
+
+    /// A right press at `point` on what lies under the library: the file
+    /// tree, or the note.
+    fn press_secondary_beneath(&mut self, point: (f32, f32)) -> bool {
         let on_tree = self.target_at(point) == Target::Tree;
         let path = on_tree.then(|| {
             self.sidebar
@@ -1272,6 +1332,7 @@ impl Workspace {
             }
             Offer::Profile(name) => self.choose_profile(name),
             Offer::Ignore(word) => self.spelling.ignore(&word),
+            Offer::Library(offer) => self.take_library_offer(&offer),
         }
     }
 
@@ -1543,7 +1604,11 @@ impl Workspace {
             .note
             .as_ref()
             .and_then(|pane| pane.reference_place(key));
-        let work = self.note.as_ref().and_then(|pane| pane.work(key));
+        let library = self.library_root();
+        let work = self
+            .note
+            .as_ref()
+            .and_then(|pane| pane.work(key, library.as_deref()));
         match (place, work) {
             (Some((path, offset)), _) => {
                 if self.note_path().as_deref() != Some(path.as_path()) {
@@ -1589,8 +1654,16 @@ impl Workspace {
             .as_ref()
             .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
 
+        let in_library = self.is_library_shown()
+            && (region == Region::Desk || (region == Region::Sidebar && point.1 >= HEADER));
+
         match (region, self.control_at(point)) {
             (_, Some(control)) => Target::Control(control),
+            _ if in_library => Target::Library(
+                self.library
+                    .as_ref()
+                    .and_then(|view| view.spot_at(point, self.desk())),
+            ),
             _ if on_find_bar => Target::FindBar,
             _ if outline.is_some() => outline
                 .and_then(|panel| panel.row_at(point.1, self.headings().len()))
@@ -1650,6 +1723,10 @@ impl Workspace {
                 true
             }
             Target::OutlineSpace => true,
+            Target::Library(spot) => {
+                self.press_library(spot);
+                true
+            }
             Target::Tree => {
                 let file = self.sidebar.click(&self.vault, point.1);
                 self.vault.read_opened(&self.sidebar.expanded);
@@ -1916,6 +1993,226 @@ impl Workspace {
         self.show_panel(Panel::Search);
     }
 
+    /// Whether the library is shown in place of the note.
+    #[must_use]
+    pub fn is_library_shown(&self) -> bool {
+        self.library.as_ref().is_some_and(|view| view.is_shown)
+    }
+
+    /// The library browsed here: the vault, when it is one, or else the
+    /// library among this device's projects.
+    fn library_root(&self) -> Option<PathBuf> {
+        // Tests keep out of the device's library, as they keep out of its log.
+        let settings = || {
+            beresta::history::Settings::load()
+                .ok()
+                .filter(|_| !cfg!(test))
+        };
+        if beresta::library::is_library(&self.vault.root) {
+            Some(self.vault.root.clone())
+        } else {
+            self.projects
+                .clone()
+                .or_else(|| settings().and_then(|settings| settings.projects_folder()))
+                .and_then(|folder| beresta::library::find_in(&folder))
+        }
+    }
+
+    /// Shows the library, or hides it when it is shown.
+    pub fn toggle_library(&mut self) {
+        if self.is_library_shown() {
+            self.hide_library();
+        } else if let Some(view) = self.library.as_mut() {
+            view.is_shown = true;
+            self.focus = Focus::Library;
+        } else if let Some(root) = self.library_root() {
+            self.show_library_at(&root);
+        } else {
+            self.say("No library among this device's projects".to_owned());
+        }
+    }
+
+    /// Opens the library at `root` and shows it; one that cannot be read
+    /// leaves a message.
+    pub fn show_library_at(&mut self, root: &Path) {
+        match LibraryView::open(root) {
+            Ok(view) => {
+                self.library = Some(view);
+                self.focus = Focus::Library;
+                self.context_menu = None;
+            }
+            Err(error) => self.say(format!("The library: {error}")),
+        }
+    }
+
+    /// Hides the library, keeping it as it was for when it is shown again.
+    fn hide_library(&mut self) {
+        if let Some(view) = self.library.as_mut() {
+            view.is_shown = false;
+            if let Err(error) = view.commit_naming() {
+                self.message = Some(error.to_string());
+            }
+        }
+        if self.focus == Focus::Library {
+            self.focus = Focus::Note;
+        }
+    }
+
+    /// Whether a work can be cited: when a note lies under the library.
+    fn can_cite(&self) -> bool {
+        self.note.is_some() && self.paged.is_none() && self.reading.is_none()
+    }
+
+    /// A press on the library at `spot`: a work opens, a filter comes away,
+    /// and a row of the sidebar is chosen.
+    fn press_library(&mut self, spot: Option<Spot>) {
+        let naming = self.library.as_ref().and_then(|view| view.naming.clone());
+        let is_on_naming = naming.as_ref().is_some_and(|naming| {
+            spot == Some(Spot::Side(crate::library::SideRow::Group(
+                naming.group.clone(),
+            )))
+        });
+        if !is_on_naming {
+            self.commit_library_naming();
+        }
+        self.focus = Focus::Library;
+        let handle = match &spot {
+            Some(Spot::Work(n)) => self
+                .library
+                .as_ref()
+                .and_then(|view| view.work_at(*n))
+                .map(|work| work.handle.clone()),
+            _ => None,
+        };
+        let made = self.library.as_mut().map(|view| match spot {
+            Some(Spot::Filter(filter)) => {
+                view.remove(&filter);
+                Ok(())
+            }
+            Some(Spot::Side(crate::library::SideRow::Shelf(chosen))) => {
+                view.choose_shelf(chosen);
+                Ok(())
+            }
+            Some(Spot::Side(crate::library::SideRow::Group(name))) if !is_on_naming => {
+                view.choose_group(&name);
+                Ok(())
+            }
+            Some(Spot::Side(crate::library::SideRow::Tag(tag))) => {
+                view.toggle_tag(&tag);
+                Ok(())
+            }
+            Some(Spot::Side(crate::library::SideRow::NewGroup)) => view.new_group(&[]),
+            _ => Ok(()),
+        });
+        if let Some(Err(error)) = made {
+            self.say(error.to_string());
+        }
+        if let Some(handle) = handle {
+            self.open_work(&handle);
+        }
+    }
+
+    /// Gives the group being named the name written.
+    pub fn commit_library_naming(&mut self) {
+        let named = self.library.as_mut().map(LibraryView::commit_naming);
+        if let Some(Err(error)) = named {
+            self.say(error.to_string());
+        }
+    }
+
+    /// What a right press on the library at `spot` offers: a work's
+    /// actions, or a group's.
+    fn library_offers(&self, spot: Option<Spot>) -> Vec<(String, Option<LibraryOffer>)> {
+        let can_cite = self.can_cite();
+        self.library
+            .as_ref()
+            .map_or_else(Vec::new, |view| match spot {
+                Some(Spot::Work(n)) => view
+                    .work_at(n)
+                    .map_or_else(Vec::new, |work| view.work_offers(&work.handle, can_cite)),
+                Some(Spot::Side(crate::library::SideRow::Group(name))) => {
+                    LibraryView::group_offers(&name)
+                }
+                _ => Vec::new(),
+            })
+    }
+
+    /// Does what a library item of the context menu offers.
+    fn take_library_offer(&mut self, offer: &LibraryOffer) {
+        match offer {
+            LibraryOffer::Open(handle) => self.open_work(handle),
+            LibraryOffer::Cite(handle) => self.cite_work(handle),
+            LibraryOffer::CopyKey(handle) => {
+                self.wants_copy = Some(format!("[@{handle}]"));
+                self.say(format!("Copied [@{handle}]"));
+            }
+            _ => {
+                let taken = self
+                    .library
+                    .as_mut()
+                    .map(|view| view.take_group_offer(offer));
+                if let Some(Err(error)) = taken {
+                    self.say(error.to_string());
+                }
+                self.focus = Focus::Library;
+            }
+        }
+    }
+
+    /// Opens the file of the work `handle` to read; one not on this device
+    /// leaves a message.
+    pub fn open_work(&mut self, handle: &str) {
+        let path = self.library.as_ref().and_then(|view| {
+            view.library
+                .work(handle)
+                .and_then(|work| view.library.path_of(work))
+        });
+        match path {
+            Some(path) => self.open(&path),
+            None => self.say(format!("The file of {handle} is not on this device")),
+        }
+    }
+
+    /// Cites the work `handle` at the note's cursor, its entry copied into
+    /// the references of the note's project, and goes back to the note.
+    pub fn cite_work(&mut self, handle: &str) {
+        let project = self
+            .note_path()
+            .and_then(|path| beresta::project::find_root(&path).ok());
+        let cited = match (self.library.as_ref(), project) {
+            (Some(view), Some(project)) => view
+                .library
+                .cite(&project, handle)
+                .map_err(|error| error.to_string()),
+            _ => Err("Only a note in a project cites from the library".to_owned()),
+        };
+        match cited {
+            Ok(is_new) => {
+                self.hide_library();
+                let height = self.visible_height();
+                if let Some(pane) = self.note.as_mut() {
+                    pane.paste(&format!("[@{handle}]"), Instant::now());
+                    pane.reveal_cursor(height);
+                }
+                let said = if is_new {
+                    format!("Cited {handle}, its entry added to the project's references")
+                } else {
+                    format!("Cited {handle}")
+                };
+                self.say(said);
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    /// Changes the library's query, or a group's name being written, by
+    /// `change`.
+    pub fn edit_library(&mut self, change: &FieldChange) {
+        if let Some(view) = self.library.as_mut() {
+            view.edit(change);
+        }
+    }
+
     /// Closes the vault search, the file tree shown again.
     pub fn close_search(&mut self) {
         self.search = None;
@@ -1986,6 +2283,15 @@ impl Workspace {
             panel.hovered = row;
             changed
         });
+        let spot = match self.target_at(point) {
+            Target::Library(spot) => spot,
+            _ => None,
+        };
+        let spot_changed = self.library.as_mut().is_some_and(|view| {
+            let changed = spot != view.hovered;
+            view.hovered = spot;
+            changed
+        });
         let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
         let menu_changed = self.context_menu.as_mut().is_some_and(|menu| {
             let item = menu.index_at(point);
@@ -1995,6 +2301,7 @@ impl Workspace {
         });
 
         control_changed
+            || spot_changed
             || row_changed
             || result_changed
             || heading_changed
@@ -2031,9 +2338,22 @@ impl Workspace {
 
     /// Scrolls what is under `point` by `amount`.
     pub fn wheel(&mut self, point: (f32, f32), amount: f32) {
+        let (_, _, _, desk_height) = self.desk();
+        let window_height = self.size.1;
+        let region = self.region_at(point);
+        let library = self.library.as_mut().filter(|view| view.is_shown);
+        match (region, library) {
+            (Region::Sidebar, Some(view)) => view.scroll_side_by(amount, window_height),
+            (Region::Desk | Region::Title, Some(view)) => view.scroll_by(amount, desk_height),
+            (region, _) => self.wheel_beneath(region, amount),
+        }
+    }
+
+    /// Scrolls what is in `region` under the library by `amount`.
+    fn wheel_beneath(&mut self, region: Region, amount: f32) {
         let height = self.visible_height();
         let zoom = self.zoom();
-        match self.region_at(point) {
+        match region {
             Region::Sidebar => {
                 let count = self.headings().len();
                 match (self.search.as_mut(), self.outline.as_mut()) {
@@ -2162,7 +2482,11 @@ impl Workspace {
     pub fn chrome_items(&mut self) -> Vec<Item> {
         let (left, _, width, desk_height) = self.desk();
         let mut items = Vec::new();
-        if !self.is_showing() {
+        let desk = self.desk();
+        let is_library_focused = self.focus == Focus::Library;
+        if let Some(view) = self.library.as_mut().filter(|view| view.is_shown) {
+            items.extend(view.desk_items(&mut self.ui, desk, is_library_focused));
+        } else if !self.is_showing() {
             items.extend(backdrop::items((left, TITLE), (width, desk_height)));
             let look = LabelLook {
                 size: 13.0,
@@ -2193,8 +2517,16 @@ impl Workspace {
                 .and_then(|pane| outline::current(&headings, pane.editor.selection().main().head));
             items.extend(panel.items(&mut self.ui, &headings, current, self.size.1));
         }
+        let library = self
+            .library
+            .as_ref()
+            .filter(|view| view.is_shown && !self.sidebar.is_hidden);
+        if let Some(view) = library {
+            items.extend(view.side_items(&mut self.ui, self.size.1, is_library_focused));
+        }
         items.extend(self.title_bar());
-        if let Some(bar) = self.find.as_ref().filter(|_| self.note.is_some()) {
+        let has_find = self.note.is_some() && !self.is_library_shown();
+        if let Some(bar) = self.find.as_ref().filter(|_| has_find) {
             let origin = FindBar::origin(left + width, TITLE);
             let tally = self.find_tally();
             let is_focused = self.focus == Focus::Find;
@@ -2465,10 +2797,14 @@ fn is_profile(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::{Key, NamedKey};
+    use crate::library::SideRow;
+    use crate::menus::Press;
     use crate::sidebar::{HEADER, ROW, WIDTH};
     use crate::spelling::Place;
     use crate::vault::tests::vault_of;
     use beresta::document::layout::pages::Item;
+    use beresta::library::Shelf;
 
     fn workspace(files: &[&str]) -> (tempfile::TempDir, Workspace) {
         let root = vault_of(files);
@@ -2821,6 +3157,141 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("Gone.md"))
         );
+    }
+
+    /// A point on the library's spot `wanted`, sought down the middle of the
+    /// list and then of the sidebar.
+    fn point_on_spot(workspace: &Workspace, wanted: &Spot) -> (f32, f32) {
+        let view = workspace.library.as_ref().expect("the library");
+        let desk = workspace.desk();
+        let middle = desk.0 + 0.5 * desk.2;
+        let points = (0..800_u16).map(|y| (middle, f32::from(y)));
+        let side = (0..800_u16).map(|y| (40.0, f32::from(y)));
+        points
+            .chain(side)
+            .find(|point| view.spot_at(*point, desk).as_ref() == Some(wanted))
+            .expect("the spot is drawn")
+    }
+
+    #[test]
+    fn the_library_is_found_among_the_projects_the_platform_names() {
+        let library = crate::library::tests::library_of_three();
+        let projects = tempfile::tempdir().expect("a folder");
+        std::os::unix::fs::symlink(library.path(), projects.path().join("Library"))
+            .expect("linked");
+        let project = projects.path().join("Notes");
+        std::fs::create_dir_all(project.join(".beresta")).expect("made");
+        std::fs::write(project.join("One.md"), "# One\n").expect("written");
+        let mut workspace = Workspace::new(&project, (1200.0, 800.0));
+
+        // Without the folder named, a test's workspace has no library.
+        workspace.toggle_library();
+        assert!(!workspace.is_library_shown());
+        workspace.projects = Some(projects.path().to_owned());
+        workspace.toggle_library();
+        assert!(workspace.is_library_shown());
+        let view = workspace.library.as_ref().expect("the library");
+        assert_eq!(view.library.root, projects.path().join("Library"));
+    }
+
+    #[test]
+    fn a_cited_work_without_its_file_in_the_project_opens_from_the_library() {
+        let library = crate::library::tests::library_of_three();
+        let projects = tempfile::tempdir().expect("a folder");
+        std::os::unix::fs::symlink(library.path(), projects.path().join("Library"))
+            .expect("linked");
+        let project = projects.path().join("Notes");
+        std::fs::create_dir_all(project.join(".beresta/profiles")).expect("made");
+        std::fs::write(project.join("Two.md"), "# Two\n").expect("written");
+        let pdf = beresta::build::build(&project.join("Two.md"), None)
+            .expect("the note builds")
+            .output;
+        std::fs::copy(&pdf, library.path().join("page.pdf")).expect("copied");
+        std::fs::write(
+            project.join("+references.toml"),
+            "[[papers]]\nhandle = \"page-1993\"\nyear = 1993\n",
+        )
+        .expect("written");
+        std::fs::write(
+            project.join("+document.toml"),
+            "[document]\nreferences = \"+references.toml\"\n",
+        )
+        .expect("written");
+        let one = project.join("One.md");
+        std::fs::write(&one, "See [@page-1993].\n").expect("written");
+        let mut workspace = Workspace::new(&project, (1200.0, 800.0));
+        workspace.projects = Some(projects.path().to_owned());
+        workspace.open(&one);
+
+        let point = point_on(&workspace, "[@page");
+        assert!(workspace.follow(point), "the citation leads somewhere");
+        let shown = workspace.shown_file().expect("a file is shown");
+        assert_eq!(
+            std::fs::canonicalize(shown).expect("there"),
+            std::fs::canonicalize(library.path().join("page.pdf")).expect("there")
+        );
+    }
+
+    #[test]
+    fn a_press_on_a_work_opens_it_and_a_right_press_groups_it() {
+        let folder = crate::library::tests::library_of_three();
+        let project = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir_all(project.path().join(".beresta/profiles")).expect("made");
+        std::fs::write(project.path().join("Two.md"), "# Two\n").expect("written");
+        let pdf = beresta::build::build(&project.path().join("Two.md"), None)
+            .expect("the note builds")
+            .output;
+        std::fs::copy(&pdf, folder.path().join("page.pdf")).expect("copied");
+        let mut workspace = Workspace::new(folder.path(), (1200.0, 800.0));
+        let _ = workspace.chrome_items();
+
+        // The articles shelf, then the one article on it.
+        let articles = point_on_spot(&workspace, &Spot::Side(SideRow::Shelf(Shelf::Articles)));
+        workspace.press(articles, false);
+        let view = workspace.library.as_ref().expect("the library");
+        assert_eq!(view.found.len(), 1);
+        let work = point_on_spot(&workspace, &Spot::Work(0));
+        assert!(workspace.press_secondary(work));
+        let menu = workspace.context_menu.as_ref().expect("the work's menu");
+        let offer = Offer::Library(LibraryOffer::NewGroupWith("page-1993".to_owned()));
+        let at = menu.point_of(&offer).expect("offered");
+        workspace.press(at, false);
+        let mut clipboard = crate::input::tests::Held::default();
+        for _ in 0.."New Group".len() {
+            workspace.key(
+                &Press {
+                    key: Key::Named(NamedKey::Backspace),
+                    text: None,
+                    modifiers: crate::keys::Modifiers::NONE,
+                },
+                &mut clipboard,
+            );
+        }
+        workspace.key(&Press::typed("Holography"), &mut clipboard);
+        let group = point_on_spot(
+            &workspace,
+            &Spot::Side(SideRow::Group("New Group".to_owned())),
+        );
+        // A press elsewhere gives the group its name.
+        workspace.press(articles, false);
+        let groups = std::fs::read_to_string(folder.path().join("+groups.toml")).expect("written");
+        assert!(
+            groups.contains("Holography") && groups.contains("page-1993"),
+            "{groups}"
+        );
+        assert!(group.1 > 0.0);
+
+        workspace.press(work, false);
+        assert!(!workspace.is_library_shown());
+        assert_eq!(
+            workspace
+                .shown_file()
+                .and_then(|path| std::fs::canonicalize(path).ok()),
+            std::fs::canonicalize(folder.path().join("page.pdf")).ok()
+        );
+        assert_ne!(workspace.desk_shows(), Desk::Library);
+        workspace.show_desk(Desk::Library);
+        assert!(workspace.is_library_shown());
     }
 
     #[test]

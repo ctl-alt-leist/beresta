@@ -268,6 +268,7 @@ impl Choice {
             Self::Desk(Desk::Editor) => Deed::Show(View::Desk(Desk::Editor)),
             Self::Desk(Desk::Pages) => press("p", COMMAND | shift),
             Self::Desk(Desk::Reader) => press("r", COMMAND),
+            Self::Desk(Desk::Library) => press("b", COMMAND | shift),
             Self::Citations(style) => Deed::Show(View::Citations(style)),
             Self::Spelling => Deed::ToggleSpelling,
             Self::Profile(n) => Deed::Profile(n),
@@ -480,6 +481,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Mark("Reader", Choice::Desk(Desk::Reader)),
                     ],
                 ),
+                Mark("Library", Choice::Desk(Desk::Library)),
                 Menu("Profile", vec![Entry::Profiles]),
                 Menu(
                     "Citations",

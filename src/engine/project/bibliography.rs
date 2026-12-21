@@ -31,7 +31,10 @@ pub struct Reference {
     pub doi: Option<String>,
     /// Its address.
     pub url: Option<String>,
-    /// The name of its PDF, which sits beside the bibliography's file.
+    /// Its PDF, as a path from the folder of the bibliography's file: a
+    /// name beside it, or, in a library's catalog, which writes it `file`,
+    /// a path from the library's root.
+    #[serde(alias = "file")]
     pub file_name: Option<String>,
 }
 

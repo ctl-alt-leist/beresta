@@ -684,6 +684,9 @@ impl App {
                 if let Some(path) = workspace.wants_reveal.take() {
                     reveal_in_finder(&path);
                 }
+                if let Some(text) = workspace.wants_copy.take() {
+                    self.clipboard.set_text(text);
+                }
                 if workspace.note_path() != before || follows {
                     self.remember();
                     self.update_title();

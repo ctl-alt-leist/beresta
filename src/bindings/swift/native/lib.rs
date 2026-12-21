@@ -354,6 +354,7 @@ impl Shell {
             ..inner.remembered.clone()
         };
         inner.workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        inner.workspace.projects = Some(self.projects.clone());
         drop(inner);
         self.remember();
     }
@@ -683,6 +684,7 @@ impl Shell {
             .as_deref()
             .map_or_else(Remembered::default, Remembered::load);
         let mut workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        workspace.projects = Some(real(projects));
         if remembered.zoom_step.is_none() {
             workspace.zoom_to(workspace.filling_zoom_step());
         }
@@ -1038,6 +1040,26 @@ mod tests {
         );
         assert!(shell.title().contains("Note"));
         assert_eq!(version(), beresta::VERSION);
+    }
+
+    #[test]
+    fn the_workspace_knows_the_projects_folder_whichever_vault_is_open() {
+        let projects = tempfile::tempdir().expect("a folder");
+        let project = projects.path().join("Notes");
+        std::fs::create_dir_all(&project).expect("made");
+        let shell = Shell::with_state(
+            &projects.path().to_string_lossy(),
+            &project.to_string_lossy(),
+            (600.0, 400.0),
+            2.0,
+            Arc::new(Held::default()),
+            None,
+        );
+        let real = std::fs::canonicalize(projects.path()).expect("there");
+        assert_eq!(shell.lock().workspace.projects.as_deref(), Some(&*real));
+
+        shell.open_vault(&projects.path().to_string_lossy());
+        assert_eq!(shell.lock().workspace.projects.as_deref(), Some(&*real));
     }
 
     #[test]
