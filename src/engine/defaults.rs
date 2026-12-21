@@ -143,13 +143,26 @@ const LEXICON: [(&str, &str); 4] = [
     ),
 ];
 
-/// The fonts beresta carries, by file name within `defaults/`: New Computer
-/// Modern Math, which sets all of the default profiles' math, under the
-/// GUST Font License, so that math is set the same way on every device.
-pub const FONTS: [(&str, &[u8]); 1] = [(
-    "NewCMMath-Regular.otf",
-    include_bytes!("../../assets/fonts/defaults/NewCMMath-Regular.otf"),
-)];
+/// The fonts beresta carries, by file name within `defaults/`, so that math
+/// is set the same way on every device: New Computer Modern Math, which sets
+/// the default profiles' math, and TeX Gyre Pagella Math, under the GUST Font
+/// License; and STIX Two Math, under the SIL Open Font License. The last two
+/// set the math of journals' profiles, and macOS has the one and iPadOS
+/// neither.
+pub const FONTS: [(&str, &[u8]); 3] = [
+    (
+        "NewCMMath-Regular.otf",
+        include_bytes!("../../assets/fonts/defaults/NewCMMath-Regular.otf"),
+    ),
+    (
+        "STIXTwoMath-Regular.otf",
+        include_bytes!("../../assets/fonts/defaults/STIXTwoMath-Regular.otf"),
+    ),
+    (
+        "texgyrepagella-math.otf",
+        include_bytes!("../../assets/fonts/defaults/texgyrepagella-math.otf"),
+    ),
+];
 
 /// What the written-out defaults say of themselves.
 const BERESTA_README: &str = include_str!("../../assets/profiles/beresta/README.md");
@@ -157,10 +170,16 @@ const EXTERNAL_README: &str = include_str!("../../assets/profiles/external/READM
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
-const FONTS_LICENSES: [(&str, &str); 1] = [(
-    "GUST-FONT-LICENSE.txt",
-    include_str!("../../assets/fonts/defaults/GUST-FONT-LICENSE.txt"),
-)];
+const FONTS_LICENSES: [(&str, &str); 2] = [
+    (
+        "GUST-FONT-LICENSE.txt",
+        include_str!("../../assets/fonts/defaults/GUST-FONT-LICENSE.txt"),
+    ),
+    (
+        "STIX-OFL.txt",
+        include_str!("../../assets/fonts/defaults/STIX-OFL.txt"),
+    ),
+];
 
 /// The base, parsed once.
 pub static BASE_TABLE: LazyLock<Table> = LazyLock::new(|| {

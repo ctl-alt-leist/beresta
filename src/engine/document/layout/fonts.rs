@@ -657,6 +657,22 @@ mod tests {
     }
 
     #[test]
+    fn each_carried_math_font_is_found_in_berestas_own_copy() {
+        // The journals' profiles ask for these by name; iPadOS has neither,
+        // and the copies a Mac has are taken over by beresta's own.
+        for family in [MATH, "STIX Two Math", "TeX Gyre Pagella Math"] {
+            let mut book = FontBook::new();
+            let choice = FontChoice {
+                families: vec![family.to_owned()],
+                weight: 400,
+                italic: false,
+            };
+            let id = book.resolve(&choice).expect(family);
+            assert_eq!(book.origin(id), Some(FontOrigin::Beresta), "{family}");
+        }
+    }
+
+    #[test]
     fn a_kept_paragraph_is_found_only_for_its_own_pieces_and_measure() {
         use crate::document::layout::style::Align;
         use crate::document::layout::text::{Piece, SetLine};

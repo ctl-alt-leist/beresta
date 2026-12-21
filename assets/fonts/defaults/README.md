@@ -1,7 +1,9 @@
 # beresta's default fonts
 
-The font beresta carries with it, so that mathematics is set the same way on every device whatever
-fonts the device has: New Computer Modern Math, which sets all of the math. It is written here so it
+The fonts beresta carries with it, so that mathematics is set the same way on every device whatever
+fonts the device has: New Computer Modern Math, which sets the math of beresta's own profiles, and
+STIX Two Math and TeX Gyre Pagella Math, which set the math of the journals' profiles that ask for
+them. It is written here so it
 can be read and used by other programs; beresta reads its own copy, built into it, and rewrites this
 folder whenever it differs from it, so a change made here does not last.
 
@@ -22,5 +24,7 @@ A font put in `~/.config/beresta/fonts/` stays on this device. One a project nee
 opened belongs in the project's `.beresta/fonts/`, when its license allows it to be copied there.
 beresta's documentation shows 21 free math fonts, set on a page each, in `docs/+figures/math-fonts.pdf`.
 
-New Computer Modern Math is by Antonis Tsolomitis, after Donald Knuth's Computer Modern, and is
-licensed under the GUST Font License, in `GUST-FONT-LICENSE.txt`.
+New Computer Modern Math is by Antonis Tsolomitis, after Donald Knuth's Computer Modern, and TeX
+Gyre Pagella Math is by the GUST e-foundry, after Palatino; both are licensed under the GUST Font
+License, in `GUST-FONT-LICENSE.txt`. STIX Two Math is by the STIX Fonts Project and is licensed
+under the SIL Open Font License, in `STIX-OFL.txt`. All three come from CTAN.
