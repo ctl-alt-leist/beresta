@@ -1081,6 +1081,17 @@ impl NotePane {
         self.reveal_cursor(height);
     }
 
+    /// Puts the cursor at `offset` and scrolls so that its line sits a fifth
+    /// of the way down a window `height` of the column's points tall, as a
+    /// heading chosen in the outline does, whether or not it was in sight.
+    pub fn place_at(&mut self, offset: usize, height: f64) {
+        self.go_to(offset, height);
+        if let Some(caret) = self.view.caret(offset) {
+            let top = f64::from(self.top() + caret.top);
+            self.scroll_to(top - crate::view::PLACED * height, height);
+        }
+    }
+
     /// Where the figure or equation `key` is written in the project: the
     /// path of its note, and the offset in it; none outside a project or
     /// for a key that names nothing.

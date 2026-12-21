@@ -385,6 +385,7 @@ mod tests {
                     color: black,
                 },
             }],
+            marks: Vec::new(),
         };
         let view = PageView::new(vec![page], (100.0, 100.0), (148.0, 148.0));
         let mode = Mode::Pages {

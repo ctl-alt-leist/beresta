@@ -599,6 +599,7 @@ impl Workspace {
                         origin: (0.0, 0.0),
                         size,
                     }],
+                    marks: Vec::new(),
                 };
                 let page_size = (f64::from(size.0), f64::from(size.1));
                 let mut view =
@@ -1093,6 +1094,33 @@ impl Workspace {
                 Desk::Reader => self.toggle_reading(),
                 Desk::Library => self.toggle_library(),
                 Desk::Pages | Desk::Editor => {}
+            }
+        }
+    }
+
+    /// Brings the heading written at `offset` in the open note into view, a
+    /// fifth of the way down: in the note, and on its pages when they are
+    /// shown.
+    fn place_heading(&mut self, offset: usize) {
+        let height = self.visible_height();
+        let written = self.note.as_mut().map(|pane| {
+            pane.place_at(offset, height);
+            let root = pane.among.as_ref().map(|among| among.project.root.clone());
+            root.and_then(|root| pane.path.strip_prefix(root).ok().map(Path::to_path_buf))
+        });
+        let paged = self
+            .paged
+            .as_mut()
+            .filter(|paged| matches!(paged.source, Source::Note));
+        if let (Some(Some(note)), Some(paged)) = (written, paged) {
+            let found = paged.view.pages.iter().enumerate().find_map(|(n, page)| {
+                page.marks
+                    .iter()
+                    .find(|mark| mark.written.offset == offset && mark.written.note == note)
+                    .map(|mark| (n, f64::from(mark.y)))
+            });
+            if let Some((n, y)) = found {
+                paged.view.place(n, y);
             }
         }
     }
@@ -1714,11 +1742,10 @@ impl Workspace {
                 true
             }
             Target::OutlineRow(n) => {
-                let height = self.visible_height();
                 let heading = self.headings().get(n).map(|heading| heading.offset);
-                if let (Some(offset), Some(pane)) = (heading, self.note.as_mut()) {
+                if let Some(offset) = heading {
                     self.focus = Focus::Note;
-                    pane.go_to(offset, height);
+                    self.place_heading(offset);
                 }
                 true
             }
@@ -3817,6 +3844,87 @@ mod tests {
         workspace.toggle_outline();
         workspace.toggle_outline();
         assert!(workspace.outline.is_none());
+    }
+
+    /// A long note, with headings far apart, open in a workspace showing
+    /// the outline.
+    fn long_note() -> (tempfile::TempDir, Workspace, String) {
+        let (root, mut workspace) = workspace(&["One.md", ".beresta/"]);
+        let filler = "Words enough to fill a line of the page and then some more. ".repeat(30);
+        let text = format!(
+            "# One\n\n{filler}\n\n{filler}\n\n## Two\n\n{filler}\n\n{filler}\n\n## Three\n\n{filler}\n\nEnd.\n"
+        );
+        std::fs::write(root.path().join("One.md"), &text).expect("the note is written");
+        workspace.open(&root.path().join("One.md"));
+        workspace.toggle_outline();
+
+        (root, workspace, text)
+    }
+
+    /// How far down the window the cursor's line is, as a share of it.
+    fn cursor_down(workspace: &Workspace) -> f64 {
+        let pane = workspace.note.as_ref().expect("a note");
+        let head = pane.editor.selection().main().head;
+        let caret = pane.view.caret(head).expect("a caret");
+        let top = f64::from(pane.top() + caret.top);
+
+        (top - pane.scroll) / workspace.visible_height()
+    }
+
+    #[test]
+    fn a_heading_chosen_in_the_outline_sits_a_fifth_of_the_way_down_the_note() {
+        let (_root, mut workspace, text) = long_note();
+        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        workspace.press(row(1.0), false);
+        let pane = workspace.note.as_ref().expect("a note");
+        assert_eq!(
+            pane.editor.selection().main().head,
+            text.find("## Two").expect("written")
+        );
+        assert!(
+            (cursor_down(&workspace) - 0.2).abs() < 0.01,
+            "{}",
+            cursor_down(&workspace)
+        );
+        // Chosen again while in sight, it is set in the same place.
+        if let Some(pane) = workspace.note.as_mut() {
+            pane.scroll_by(-100.0, 800.0);
+        }
+        workspace.press(row(1.0), false);
+        assert!((cursor_down(&workspace) - 0.2).abs() < 0.01);
+        // The first, at the top of the note, cannot go lower than the top.
+        workspace.press(row(0.0), false);
+        assert_eq!(workspace.note.as_ref().expect("a note").scroll, 0.0);
+    }
+
+    #[test]
+    fn a_heading_chosen_in_the_outline_is_found_on_the_pages() {
+        let (_root, mut workspace, text) = long_note();
+        workspace.show_pages();
+        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        workspace.press(row(2.0), false);
+        let paged = workspace.paged.as_ref().expect("the pages");
+        let three = text.find("## Three").expect("written");
+        let (n, y) = paged
+            .view
+            .pages
+            .iter()
+            .enumerate()
+            .find_map(|(n, page)| {
+                page.marks
+                    .iter()
+                    .find(|mark| mark.written.offset == three)
+                    .map(|mark| (n, mark.y))
+            })
+            .expect("the heading is marked");
+        assert!(n > 0, "on a later page");
+        let shown = paged.view.page_origin(n).1 + f64::from(y) * paged.view.zoom;
+        let window = paged.view.window.1;
+        assert!(
+            (shown / window - 0.2).abs() < 0.01,
+            "page {n} at {y}: {shown} of {window}"
+        );
+        assert!(workspace.paged.is_some(), "the pages stay shown");
     }
 
     #[test]

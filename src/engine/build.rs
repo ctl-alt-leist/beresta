@@ -331,6 +331,57 @@ mod tests {
     }
 
     #[test]
+    fn each_heading_is_marked_on_its_page_by_where_it_was_written() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor");
+        let filler = "Words enough to fill a line of the page and then some more. ".repeat(40);
+        let text =
+            format!("# One\n\n{filler}\n\n{filler}\n\n## Two\n\n{filler}\n\n# Three\n\nEnd.\n");
+        let note = root.path().join("1. One.md");
+        std::fs::write(&note, &text).expect("the note");
+
+        let laid_out = lay_out(&note, None).expect("it lays out");
+        let marks: Vec<(usize, usize, f32)> = laid_out
+            .pages
+            .iter()
+            .enumerate()
+            .flat_map(|(n, page)| {
+                page.marks
+                    .iter()
+                    .map(move |mark| (n, mark.written.offset, mark.y))
+            })
+            .collect();
+        let offsets: Vec<usize> = marks.iter().map(|mark| mark.1).collect();
+        let expected: Vec<usize> = ["# One", "## Two", "# Three"]
+            .iter()
+            .map(|heading| text.find(heading).expect("written"))
+            .collect();
+        assert_eq!(offsets, expected);
+        assert!(marks.iter().all(|mark| mark.2 > 0.0));
+        assert!(
+            marks[2].0 > marks[0].0,
+            "the last is on a later page: {marks:?}"
+        );
+        let written = &laid_out.pages[marks[0].0].marks[0].written;
+        assert_eq!(written.note, Path::new("1. One.md"));
+        // Each mark sits at the top of the heading's own text.
+        let page = &laid_out.pages[marks[1].0];
+        let heading_top = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                crate::document::layout::pages::Item::Text { origin, run, .. }
+                    if run.text.contains("Two") =>
+                {
+                    Some(origin.1)
+                }
+                _ => None,
+            })
+            .expect("the heading is drawn");
+        assert!(heading_top > marks[1].2 && heading_top - marks[1].2 < 40.0);
+    }
+
+    #[test]
     fn the_pdf_goes_beside_what_was_built() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let chapter = directory.path().join("The Gauge Principle");

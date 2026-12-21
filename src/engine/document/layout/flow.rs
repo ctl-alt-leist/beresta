@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::document::layout::fonts::{FontBook, FontId, MathKey};
-use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::pages::{Item, Page, Written};
 use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
 use crate::document::layout::style::{
     Align, FontChoice, PageNumbers, RuleStyle, RunningHeads, Style,
@@ -365,6 +365,7 @@ impl<'a> Flow<'a> {
                                     level: 1,
                                     heading: 0,
                                     title: label,
+                                    written: None,
                                 });
                             }
                         }
@@ -447,7 +448,8 @@ impl<'a> Flow<'a> {
             BlockKind::Heading { level, content } => {
                 let level = (usize::from(*level) + note.place.heading_offset).min(6);
                 let number = note.numbers.headings.get(&block.span.start);
-                self.note_heading(content, number.map(String::as_str), level, frame);
+                let written = (note, block.span.start);
+                self.note_heading(content, number.map(String::as_str), level, frame, written);
                 if level == 1 {
                     self.set_byline(frame);
                 }
@@ -551,7 +553,12 @@ impl<'a> Flow<'a> {
         number: Option<&str>,
         level: usize,
         frame: Frame,
+        (note, offset): (&DocumentNote, usize),
     ) {
+        let written = Written {
+            note: note.place.relative.clone(),
+            offset,
+        };
         let mut pieces = Vec::new();
         let look = self.heading_look(level);
         if let Some(number) = number {
@@ -565,7 +572,7 @@ impl<'a> Flow<'a> {
         } else {
             pieces.extend(words);
         }
-        self.heading(&pieces, level, frame);
+        self.heading(&pieces, level, frame, Some(written));
     }
 
     /// A quotation: its blocks set beyond a rule at its left.
@@ -703,10 +710,10 @@ impl<'a> Flow<'a> {
     fn heading_text(&mut self, text: &str, level: usize) {
         let look = self.heading_look(level);
         let frame = self.column();
-        self.heading(&words(text, &look), level, frame);
+        self.heading(&words(text, &look), level, frame, None);
     }
 
-    fn heading(&mut self, pieces: &[Piece], level: usize, frame: Frame) {
+    fn heading(&mut self, pieces: &[Piece], level: usize, frame: Frame, written: Option<Written>) {
         let headings = &self.style.headings;
         self.space(headings.space_before);
         // The section's start lets the paginator keep its figures within it.
@@ -723,6 +730,7 @@ impl<'a> Flow<'a> {
             level,
             heading: 0,
             title,
+            written,
         });
         let align = headings.levels[level - 1].align;
         self.lines(pieces, frame, 0.0, align, headings.line_height, true);
