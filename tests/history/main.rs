@@ -883,3 +883,136 @@ fn a_log_taken_off_the_device_is_written_again_only_when_it_changed() {
     let report = world.pad.history().sync(&storage, None).expect("synced");
     assert_eq!(report.unfound, [log]);
 }
+
+#[test]
+fn a_package_s_sources_sync_and_what_its_tools_make_and_its_data_do_not() {
+    let world = world();
+    let desk = &world.desk;
+    desk.write("+code/pyproject.toml", "[project]\nname = \"gauge\"\n");
+    desk.write("+code/9.4_field_torus.py", "print(1)\n");
+    desk.write("+code/venv/lib/site.py", "made\n");
+    desk.write("+code/build/lib/gauge.py", "made\n");
+    desk.write("+code/__pycache__/vortex.cpython-313.pyc", "made\n");
+    desk.write("+code/.venv/bin/python", "made\n");
+    desk.write("+code/results/run.npy", "data\n");
+    desk.write("+figures/build/torus.svg", "<svg/>\n");
+    desk.sync(&world.storage);
+
+    let pad = &world.pad;
+    pad.sync(&world.storage);
+    assert_eq!(
+        pad.read("+code/9.4_field_torus.py").as_deref(),
+        Some("print(1)\n")
+    );
+    assert!(pad.read("+code/pyproject.toml").is_some());
+    assert!(
+        pad.read("+figures/build/torus.svg").is_some(),
+        "not a package's"
+    );
+    for made in [
+        "+code/venv/lib/site.py",
+        "+code/build/lib/gauge.py",
+        "+code/__pycache__/vortex.cpython-313.pyc",
+        "+code/results/run.npy",
+    ] {
+        assert_eq!(pad.read(made), None, "{made}");
+    }
+    let left: Vec<String> = beresta::history::scan::unsynced(&desk.root)
+        .expect("listed")
+        .into_iter()
+        .map(|(path, rule)| format!("{path} ({rule})"))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "+code/.venv (the path rule: hidden)",
+            "+code/__pycache__ (the path rule: scratch)",
+            "+code/build (built in: a package's toolchain, build)",
+            "+code/results/run.npy (built in: data, *.npy)",
+            "+code/venv (built in: a package's toolchain, venv)",
+        ]
+    );
+}
+
+#[test]
+fn what_the_writer_leaves_out_stays_on_each_device_and_a_kept_path_syncs() {
+    let world = world();
+    let desk = &world.desk;
+    desk.write("+code/results/table.txt", "rows\n");
+    desk.write("+code/results/final.txt", "the figure's\n");
+    desk.sync(&world.storage);
+    let pad = &world.pad;
+    pad.sync(&world.storage);
+    assert!(pad.read("+code/results/table.txt").is_some());
+
+    desk.write(
+        ".beresta/sync.toml",
+        "[leave]\npaths = [\"+code/results\"]\n\n[keep]\npaths = [\"+code/results/final.txt\"]\n",
+    );
+    desk.write("+code/results/table.txt", "more rows\n");
+    desk.write("+code/results/final.txt", "the figure's, again\n");
+    desk.sync(&world.storage);
+    pad.sync(&world.storage);
+    assert_eq!(
+        pad.read("+code/results/table.txt").as_deref(),
+        Some("rows\n"),
+        "left out, so the pad keeps its own copy and is sent no change"
+    );
+    assert_eq!(
+        pad.read("+code/results/final.txt").as_deref(),
+        Some("the figure's, again\n"),
+        "kept"
+    );
+    assert!(pad.read(".beresta/sync.toml").is_some(), "the rules sync");
+    let left: Vec<String> = beresta::history::scan::unsynced(&desk.root)
+        .expect("listed")
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(left, ["+code/results"], "the folder once, for all it holds");
+}
+
+#[test]
+fn a_project_that_is_itself_a_package_leaves_out_what_its_toolchain_makes() {
+    let world = world();
+    let desk = &world.desk;
+    desk.write("Cargo.toml", "[package]\nname = \"notes\"\n");
+    desk.write("target/debug/notes", "made\n");
+    desk.write("1. Fibers.md", NOTE);
+    desk.sync(&world.storage);
+    let pad = &world.pad;
+    pad.sync(&world.storage);
+    assert!(pad.read("1. Fibers.md").is_some());
+    assert_eq!(pad.read("target/debug/notes"), None);
+}
+
+#[test]
+fn rules_that_cannot_be_read_stop_the_sync_rather_than_guess() {
+    let world = world();
+    let desk = &world.desk;
+    desk.write("1. Fibers.md", NOTE);
+    desk.write(".beresta/sync.toml", "[leave]\npaths = [\"+code/*.npy\"]\n");
+    let failed = desk.history().sync(&world.storage, None);
+    assert!(failed.is_err());
+}
+
+#[test]
+fn a_folder_that_becomes_a_package_keeps_what_its_toolchain_made_on_each_device() {
+    let world = world();
+    let desk = &world.desk;
+    desk.write("+code/build/notes.txt", "the writer's\n");
+    desk.sync(&world.storage);
+    let pad = &world.pad;
+    pad.sync(&world.storage);
+    assert!(pad.read("+code/build/notes.txt").is_some());
+
+    desk.write("+code/pyproject.toml", "[project]\nname = \"gauge\"\n");
+    desk.sync(&world.storage);
+    pad.sync(&world.storage);
+    assert!(pad.read("+code/pyproject.toml").is_some());
+    assert_eq!(
+        pad.read("+code/build/notes.txt").as_deref(),
+        Some("the writer's\n"),
+        "left out now, and kept"
+    );
+}

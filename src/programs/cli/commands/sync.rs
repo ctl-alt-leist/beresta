@@ -14,6 +14,7 @@ use beresta::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync
 use beresta::history::{Device, History, HistoryError, SETTINGS_FILE, Settings};
 use beresta::project::find_root;
 use beresta::project::paths::Membership;
+use beresta::project::unsynced::SyncRules;
 use notify::{RecursiveMode, Watcher as _};
 
 /// How long a burst of changes must fall quiet before it is synced: a
@@ -226,7 +227,15 @@ fn sync_touched(settings: &Settings, device: &Device, changed: &[PathBuf]) -> Ve
             }
         } else if let Some(root) = synced_root {
             let relative = path.strip_prefix(root).unwrap_or(path);
-            if Membership::of(relative).is_shared() {
+            // A change the sync leaves out, a script's `__pycache__`, wakes
+            // no sync.
+            let is_synced = Membership::of(relative).is_shared()
+                && SyncRules::read(root).is_ok_and(|rules| {
+                    rules
+                        .left_out_at(root, &relative.to_string_lossy())
+                        .is_none()
+                });
+            if is_synced {
                 roots.insert(root.clone());
             }
         } else {
@@ -317,6 +326,26 @@ fn report(
     }
 
     Ok(())
+}
+
+/// Lists what the project holding `path` leaves out of its sync, each with
+/// the rule that does, a folder once for all it holds.
+///
+/// # Errors
+///
+/// The project, its folders, or its sync rules cannot be read, or the output
+/// written.
+pub fn unsynced(path: &Path, output: &mut impl Write) -> Result<ExitCode, HistoryError> {
+    let root = find_root(path)?;
+    let left = beresta::history::scan::unsynced(&root)?;
+    if left.is_empty() {
+        writeln!(output, "nothing is left out").map_err(|error| HistoryError::io(&root, error))?;
+    }
+    for (path, rule) in &left {
+        writeln!(output, "{path}  ({rule})").map_err(|error| HistoryError::io(&root, error))?;
+    }
+
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Lists the conflicts left to settle in the project holding `path`.

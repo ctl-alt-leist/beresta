@@ -347,3 +347,35 @@ fn a_change_saved_on_one_device_reaches_the_other_while_both_watch() {
     assert!(first, "the project reached the other device");
     assert!(second, "the change reached the other device");
 }
+
+#[test]
+fn sync_unsynced_lists_what_is_left_out_and_the_rule_for_each() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    for (path, text) in [
+        (".beresta/sync.toml", "[leave]\nnames = [\"*.csv\"]\n"),
+        ("+code/pyproject.toml", ""),
+        ("+code/run.py", ""),
+        ("+code/venv/lib.py", ""),
+        ("+code/table.csv", ""),
+        ("_draft.md", ""),
+        ("1. Fibers.md", ""),
+    ] {
+        std::fs::create_dir_all(root.join(path).parent().expect("a parent")).expect("made");
+        std::fs::write(root.join(path), text).expect("written");
+    }
+    let output = beresta(&["sync", "--unsynced", &root.display().to_string()]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        stdout(&output),
+        "\
++code/table.csv  (leave.names: *.csv)
++code/venv  (built in: a package's toolchain, venv)
+_draft.md  (the path rule: scratch)
+"
+    );
+}
