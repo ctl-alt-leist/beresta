@@ -80,9 +80,23 @@ install_macos() {
 </dict>
 </plist>
 PLIST
-    # A bundle changed after linking must be signed again to run; a local
-    # build is signed for this machine alone.
-    codesign --force --sign - "$BUNDLE" > /dev/null 2>&1
+    # A bundle changed after linking must be signed again to run. macOS
+    # keeps a permission given to the app, to iCloud Drive or to Documents,
+    # against what its signature requires: signed by a developer identity,
+    # that is the identifier and the team, which every build shares, so the
+    # permission is given once; signed ad hoc, it is that one build, and each
+    # install is asked again. The command is signed as the app, since the
+    # background sync runs it and needs the permissions the app was given.
+    IDENTITY="${BERESTA_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning \
+        | awk '/"Apple Development/ { print $2; exit }')}"
+    if [ -z "$IDENTITY" ]; then
+        IDENTITY="-"
+        echo "install: no Apple Development identity; signing ad hoc, so macOS" \
+            "will ask for its permissions again" >&2
+    fi
+    codesign --force --sign "$IDENTITY" --identifier org.beresta.app \
+        "$BUNDLE/Contents/MacOS/beresta"
+    codesign --force --sign "$IDENTITY" "$BUNDLE"
 
     WAS_RUNNING=0
     if pgrep -xq "$EXECUTABLE"; then
