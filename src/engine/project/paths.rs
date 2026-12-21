@@ -28,6 +28,10 @@ pub const FONTS_DIRECTORY: &str = "fonts";
 /// syncs to, so it is known however its folder is named or moved.
 pub const PROJECT_FILE: &str = "project.toml";
 
+/// The file in `.beresta/` that makes a folder a library, a catalog of works
+/// to read and cite, rather than a project, and holds its settings.
+pub const LIBRARY_FILE: &str = "library.toml";
+
 /// The endings of a font file, matched without regard to case.
 pub const FONT_EXTENSIONS: [&str; 4] = ["otf", "ttf", "otc", "ttc"];
 
@@ -174,7 +178,7 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         _ => false,
     };
     let membership = if name == PROJECT_DIRECTORY {
-        if below == [PROJECT_FILE] {
+        if below == [PROJECT_FILE] || below == [LIBRARY_FILE] {
             Membership::Auxiliary
         } else if is_profile {
             Membership::Profile
@@ -318,6 +322,7 @@ mod tests {
         );
         assert_eq!(membership(".beresta/lexicon.txt"), Membership::Local);
         assert!(membership(".beresta/project.toml").is_shared());
+        assert!(membership(".beresta/library.toml").is_shared());
         assert_eq!(
             membership(".beresta/history/project.toml"),
             Membership::Local

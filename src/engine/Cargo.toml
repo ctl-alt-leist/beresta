@@ -34,6 +34,7 @@ image = { version = "0.25", optional = true, default-features = false, features 
 krilla-svg = "0.8"
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
 usvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
+deunicode = "1.6.2"
 
 [features]
 screen = ["dep:vello", "dep:image", "dep:resvg"]
