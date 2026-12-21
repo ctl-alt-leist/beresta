@@ -2486,6 +2486,14 @@ impl Workspace {
                 .any(|path| path.starts_with(root) || path.starts_with(&real));
             is_changed && view.reload().is_ok()
         });
+        // A library whose files a sync is still bringing opens as a folder;
+        // it opens to its works once they show it to be one.
+        let library_arrived =
+            self.library.is_none() && beresta::library::is_library(&self.vault.root);
+        if library_arrived {
+            let root = self.vault.root.clone();
+            self.show_library_at(&root);
+        }
 
         tree_changed
             || note_changed
@@ -2493,6 +2501,7 @@ impl Workspace {
             || file_changed.is_some()
             || reading_changed
             || library_changed
+            || library_arrived
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -3268,6 +3277,21 @@ mod tests {
         let real = std::fs::canonicalize(&file).expect("there");
         assert!(workspace.take_in(&[real]));
         assert!(is_here(&workspace));
+    }
+
+    #[test]
+    fn a_library_opened_before_it_arrived_opens_to_its_works_when_it_does() {
+        let folder = crate::library::tests::library_of_three();
+        let marker = folder.path().join(".beresta/library.toml");
+        let kept = std::fs::read(&marker).expect("read");
+        std::fs::remove_file(&marker).expect("not yet here");
+        let mut workspace = Workspace::new(folder.path(), (1200.0, 800.0));
+        assert!(!workspace.is_library_shown());
+
+        std::fs::write(&marker, kept).expect("arrived");
+        let real = std::fs::canonicalize(&marker).expect("there");
+        assert!(workspace.take_in(&[real]));
+        assert!(workspace.is_library_shown());
     }
 
     #[test]
