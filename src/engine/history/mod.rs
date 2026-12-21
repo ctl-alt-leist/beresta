@@ -741,7 +741,9 @@ impl History {
         let mut sent = self.sent()?;
         // Storage without this device's log has lost what was sent to it,
         // or is new, as for a copy given its own id: all of it goes again.
-        if storage.get(&format!("logs/{}", self.device.id))?.is_none() {
+        // Whether the log is there is asked, not its bytes, since a log the
+        // provider has offloaded reads as not yet arrived.
+        if !storage.has(&format!("logs/{}", self.device.id))? {
             sent.clear();
         }
         if let Some(place) = place {
