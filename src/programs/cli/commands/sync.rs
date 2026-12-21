@@ -279,8 +279,13 @@ fn report(
                 format!(", took changes from {}", report.received.join(", "))
             };
             let did = report.sent > 0 || !report.written.is_empty() || !report.conflicts.is_empty();
+            let on_the_way = if report.awaited.is_empty() {
+                String::new()
+            } else {
+                format!(", {} on the way", report.awaited.len())
+            };
             let line = format!(
-                "{name}: sent {} revisions{took}; wrote {} files",
+                "{name}: sent {} revisions{took}; wrote {} files{on_the_way}",
                 report.sent,
                 report.written.len()
             );

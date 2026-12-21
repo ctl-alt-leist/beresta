@@ -29,6 +29,8 @@ pub struct Outcome {
     pub conflicts: Vec<PathBuf>,
     /// The projects that could not sync, or were not found, with why.
     pub failures: Vec<(PathBuf, String)>,
+    /// How many files, in every project, wait for media still on its way.
+    pub awaited: usize,
 }
 
 impl Outcome {
@@ -41,6 +43,7 @@ impl Outcome {
                 projects::Outcome::Synced(report, left) => {
                     outcome.synced += 1;
                     outcome.sent += report.sent;
+                    outcome.awaited += report.awaited.len();
                     for device in &report.received {
                         if !outcome.received.contains(device) {
                             outcome.received.push(device.clone());
@@ -104,6 +107,12 @@ impl Outcome {
         }
         if self.sent > 0 {
             parts.push("this device's edits sent".to_owned());
+        }
+        if self.awaited > 0 {
+            parts.push(format!(
+                "{} on the way",
+                count(self.awaited, "file", "files")
+            ));
         }
         let summary = if !self.conflicts.is_empty() {
             format!(
@@ -342,6 +351,21 @@ mod tests {
         let elsewhere = Outcome::of(vault, &synced[1..]);
         assert!(!elsewhere.has_changed());
         assert_eq!(elsewhere.summary(), "synced, up to date");
+        // Media on its way, in any project, is told until it arrives.
+        let awaiting = Outcome::of(
+            vault,
+            &[Sync {
+                root: PathBuf::from("/Elsewhere/Library"),
+                outcome: projects::Outcome::Synced(
+                    SyncReport {
+                        awaited: vec!["Books/a.pdf".to_owned(), "Books/b.pdf".to_owned()],
+                        ..SyncReport::default()
+                    },
+                    Vec::new(),
+                ),
+            }],
+        );
+        assert_eq!(awaiting.summary(), "synced: 2 files on the way");
         let sent = Outcome {
             sent: 1,
             ..Outcome::default()
