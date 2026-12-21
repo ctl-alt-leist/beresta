@@ -340,6 +340,60 @@ impl Store {
         Ok(name)
     }
 
+    /// Stores the contents of the file at `file` as an object, by copying
+    /// the file, which on a disk that clones files (APFS, on a Mac and an
+    /// iPad) takes no room of its own until one of them changes: a library
+    /// of PDFs is not kept twice. The copy is what is hashed, so a file
+    /// changing meanwhile cannot be stored under another's name.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be copied or read, or the object written.
+    pub fn put_file(&self, file: &Path) -> Result<ObjectName, HistoryError> {
+        let temporary = self
+            .directory
+            .join(format!(".copy.beresta-{}", std::process::id()));
+        let stored = fs::copy(file, &temporary)
+            .and_then(|_| fs::read(&temporary))
+            .map_err(|source| HistoryError::io(file, source))
+            .and_then(|bytes| {
+                let name = ObjectName::of(&bytes);
+                let path = self.directory.join(name.key());
+                if !path.exists() {
+                    let parent = path.parent().unwrap_or(&self.directory);
+                    fs::create_dir_all(parent)
+                        .and_then(|()| fs::rename(&temporary, &path))
+                        .map_err(|source| HistoryError::io(&path, source))?;
+                }
+                Ok(name)
+            });
+        let _ = fs::remove_file(&temporary);
+
+        stored
+    }
+
+    /// Writes the object `name` out to `file`, by copying it, so that on a
+    /// disk that clones files the two share their room.
+    ///
+    /// # Errors
+    ///
+    /// The store does not hold it, or the file cannot be written.
+    pub fn copy_out(&self, name: ObjectName, file: &Path) -> Result<(), HistoryError> {
+        let directory = file.parent().unwrap_or(Path::new("."));
+        let file_name = file
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let temporary = directory.join(format!(".{file_name}.beresta-{}", std::process::id()));
+        let written = fs::create_dir_all(directory)
+            .and_then(|()| fs::copy(self.directory.join(name.key()), &temporary))
+            .and_then(|_| fs::rename(&temporary, file));
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+
+        written.map_err(|source| HistoryError::io(file, source))
+    }
+
     /// Stores an object fetched from elsewhere, after checking that its
     /// bytes are the ones its name says.
     ///
@@ -508,6 +562,31 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_stored_by_copying_is_named_by_its_bytes_and_copied_back_out() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let store = Store::open(&directory.path().join("store")).expect("the store opens");
+        let file = directory.path().join("paper.pdf");
+        fs::write(&file, b"%PDF a paper").expect("written");
+        let name = store.put_file(&file).expect("stored");
+        assert_eq!(name, ObjectName::of(b"%PDF a paper"));
+        assert_eq!(store.get(name).expect("read back"), b"%PDF a paper");
+        assert_eq!(store.put_file(&file).expect("stored again"), name);
+        let out = directory.path().join("out/again.pdf");
+        store.copy_out(name, &out).expect("copied out");
+        assert_eq!(fs::read(&out).expect("read"), b"%PDF a paper");
+        let leftovers: Vec<_> = fs::read_dir(store.directory())
+            .expect("read")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".copy"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no copy is left behind: {leftovers:?}"
+        );
+        assert!(store.put_file(&directory.path().join("gone.pdf")).is_err());
+    }
 
     #[test]
     fn objects_are_named_by_their_bytes_and_read_back() {

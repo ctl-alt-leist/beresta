@@ -175,11 +175,10 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
         let entry = if let Some(entry) = known {
             *entry
         } else {
-            let bytes = fs::read(&file).map_err(|source| HistoryError::io(&file, source))?;
             IndexEntry {
                 size: metadata.len(),
                 modified: trusted_time(&metadata),
-                blob: store.put(&bytes)?,
+                blob: store.put_file(&file)?,
             }
         };
         found.insert(path, entry);
