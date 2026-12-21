@@ -40,15 +40,15 @@ pub enum Command {
     Strike,
     /// ⌘⇧C: toggles inline code.
     Code,
-    /// ⌘E: toggles inline math.
+    /// ⌘M: toggles inline math.
     Math,
-    /// ⌘⇧E: makes a display equation.
+    /// ⌘⇧M: makes a display equation.
     DisplayMath,
     /// ⌘K: makes a link.
     Link,
-    /// ⌘L: toggles a bulleted list.
+    /// Format ▸ Line ▸ Bulleted List: toggles a bulleted list.
     BulletList,
-    /// ⌘⇧L: toggles a numbered list.
+    /// Format ▸ Line ▸ Numbered List: toggles a numbered list.
     NumberedList,
     /// ⌘⇧.: toggles a quote.
     Quote,
@@ -100,14 +100,14 @@ pub enum Command {
 
 impl Command {
     /// The jump a key makes, given its name and whether ⇧ is held, which
-    /// sends it back: `w` a word, `p` a paragraph, `e` a display equation,
+    /// sends it back: `w` a word, `p` a paragraph, `m` a display equation,
     /// and a digit from `1` to `6` a heading of that level or above.
     #[must_use]
     pub fn for_jump(key: &str, shift: bool) -> Option<Self> {
         let landmark = match key.to_lowercase().as_str() {
             "w" => Some(Landmark::Word),
             "p" => Some(Landmark::Paragraph),
-            "e" => Some(Landmark::Equation),
+            "m" => Some(Landmark::Equation),
             // ⇧ with a digit reports the symbol above it on most layouts,
             // so the digit is read from the key's own name when it can be.
             digit => digit
@@ -155,11 +155,9 @@ impl Command {
             ("i", true) => Some(Self::Italic),
             ("x" | "X", true) if shift => Some(Self::Strike),
             ("c" | "C", true) if shift => Some(Self::Code),
-            ("e" | "E", true) if shift => Some(Self::DisplayMath),
-            ("e", true) => Some(Self::Math),
+            ("m" | "M", true) if shift => Some(Self::DisplayMath),
+            ("m", true) => Some(Self::Math),
             ("k", true) => Some(Self::Link),
-            ("l" | "L", true) if shift => Some(Self::NumberedList),
-            ("l", true) => Some(Self::BulletList),
             ("." | ">", true) if shift => Some(Self::Quote),
             ("0" | "1" | "2" | "3" | "4" | "5" | "6", true) => key.parse().ok().map(Self::Heading),
             ("a", true) => Some(Self::SelectAll),
@@ -910,8 +908,22 @@ mod tests {
             Some(Command::Bold)
         );
         assert_eq!(
-            Command::for_key("E", true, true, false),
+            Command::for_key("M", true, true, false),
             Some(Command::DisplayMath)
+        );
+        assert_eq!(
+            Command::for_key("m", true, false, false),
+            Some(Command::Math)
+        );
+        assert_eq!(
+            Command::for_key("e", true, false, false),
+            None,
+            "the editor's"
+        );
+        assert_eq!(
+            Command::for_key("l", true, false, false),
+            None,
+            "the library's"
         );
         assert_eq!(
             Command::for_key("2", true, false, false),

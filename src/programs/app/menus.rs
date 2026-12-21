@@ -252,11 +252,12 @@ impl Choice {
             Self::Italic => press("i", COMMAND),
             Self::Strike => press("x", COMMAND | shift),
             Self::Code => press("c", COMMAND | shift),
-            Self::Math => press("e", COMMAND),
-            Self::DisplayMath => press("e", COMMAND | shift),
+            Self::Math => press("m", COMMAND),
+            Self::DisplayMath => press("m", COMMAND | shift),
             Self::Link => press("k", COMMAND),
-            Self::BulletList => press("l", COMMAND),
-            Self::NumberedList => press("l", COMMAND | shift),
+            // A list continues itself as it is written, so it needs no key.
+            Self::BulletList => Deed::Run(Command::BulletList),
+            Self::NumberedList => Deed::Run(Command::NumberedList),
             Self::Quote => press(".", COMMAND | shift),
             // ⌘0 is the usual size, so a paragraph has no key.
             Self::Paragraph => Deed::Run(Command::Heading(0)),
@@ -265,10 +266,10 @@ impl Choice {
             Self::Panel(Panel::Files) => Deed::Show(View::Panel(Panel::Files)),
             Self::Panel(Panel::Outline) => press("h", COMMAND | shift),
             Self::Panel(Panel::Search) => press("f", COMMAND | shift),
-            Self::Desk(Desk::Editor) => Deed::Show(View::Desk(Desk::Editor)),
+            Self::Desk(Desk::Editor) => press("e", COMMAND | shift),
             Self::Desk(Desk::Pages) => press("p", COMMAND | shift),
-            Self::Desk(Desk::Reader) => press("r", COMMAND),
-            Self::Desk(Desk::Library) => press("b", COMMAND | shift),
+            Self::Desk(Desk::Reader) => press("r", COMMAND | shift),
+            Self::Desk(Desk::Library) => press("l", COMMAND | shift),
             Self::Citations(style) => Deed::Show(View::Citations(style)),
             Self::Spelling => Deed::ToggleSpelling,
             Self::Profile(n) => Deed::Profile(n),
@@ -290,7 +291,7 @@ impl Choice {
                 let key = match landmark {
                     Landmark::Word => "w".to_owned(),
                     Landmark::Paragraph => "p".to_owned(),
-                    Landmark::Equation => "e".to_owned(),
+                    Landmark::Equation => "m".to_owned(),
                     Landmark::Heading(level) => level.to_string(),
                 };
                 let modifiers = if forward { JUMP } else { JUMP | shift };
@@ -553,8 +554,6 @@ mod tests {
             (Choice::Math, Command::Math),
             (Choice::DisplayMath, Command::DisplayMath),
             (Choice::Link, Command::Link),
-            (Choice::BulletList, Command::BulletList),
-            (Choice::NumberedList, Command::NumberedList),
             (Choice::Quote, Command::Quote),
             (Choice::Heading(3), Command::Heading(3)),
             (Choice::Undo, Command::Undo),
@@ -596,6 +595,11 @@ mod tests {
             assert_eq!(action, expected, "{choice:?}");
         }
         assert_eq!(Choice::Paragraph.deed(), Deed::Run(Command::Heading(0)));
+        assert_eq!(Choice::BulletList.deed(), Deed::Run(Command::BulletList));
+        assert_eq!(
+            Choice::NumberedList.deed(),
+            Deed::Run(Command::NumberedList)
+        );
     }
 
     /// Every item in `entries` and the menus within them, with its text

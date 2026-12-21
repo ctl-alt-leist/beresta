@@ -83,8 +83,8 @@ mod bar {
 
             for (title, entries) in layout() {
                 let submenu = Submenu::new(title, true);
+                // Minimize is left out: its ⌘M is math's.
                 if title == "Window" {
-                    append(&submenu, &PredefinedMenuItem::minimize(None));
                     append(&submenu, &PredefinedMenuItem::maximize(None));
                     append(&submenu, &PredefinedMenuItem::separator());
                 }
