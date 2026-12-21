@@ -331,8 +331,11 @@ fn the_writing_of_a_revision_arrives_whole_or_not_at_all() {
     desk.sync(&world.storage);
     let gauge = hold_back(&world, b"Gauge.\n");
 
-    pad.sync(&world.storage);
+    let report = pad.sync(&world.storage);
     assert_eq!(pad.read("1. Fibers.md"), None);
+    // What holds it back is told.
+    let key = beresta::history::store::ObjectName::of(b"Gauge.\n").key();
+    assert_eq!(report.unfound, [key]);
 
     arrive(&gauge);
     pad.sync(&world.storage);
@@ -810,4 +813,73 @@ fn a_sync_with_nothing_new_leaves_storage_untouched() {
         .and_then(|meta| meta.modified())
         .expect("written");
     assert_eq!(written, again);
+}
+
+/// Storage whose files may be taken off the device, as iCloud Drive takes
+/// them when room runs short: there, and unreadable until brought back.
+struct Offloading {
+    inner: FolderStorage,
+    offloaded: std::cell::RefCell<Vec<String>>,
+    puts: std::cell::RefCell<Vec<String>>,
+}
+
+impl Storage for Offloading {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), beresta::history::HistoryError> {
+        self.puts.borrow_mut().push(key.to_owned());
+        self.offloaded.borrow_mut().retain(|gone| gone != key);
+        self.inner.put(key, bytes)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, beresta::history::HistoryError> {
+        let is_offloaded = self.offloaded.borrow().iter().any(|gone| gone == key);
+        if is_offloaded {
+            Ok(None)
+        } else {
+            self.inner.get(key)
+        }
+    }
+
+    fn has(&self, key: &str) -> Result<bool, beresta::history::HistoryError> {
+        self.inner.has(key)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, beresta::history::HistoryError> {
+        self.inner.list(prefix)
+    }
+}
+
+#[test]
+fn a_log_taken_off_the_device_is_written_again_only_when_it_changed() {
+    let world = world();
+    let storage = Offloading {
+        inner: FolderStorage::new(&world.place.path().join("cloud")),
+        offloaded: std::cell::RefCell::new(Vec::new()),
+        puts: std::cell::RefCell::new(Vec::new()),
+    };
+    let desk = &world.desk;
+    desk.write("1. Fibers.md", NOTE);
+    desk.history().sync(&storage, None).expect("synced");
+    let log = "logs/desk-id".to_owned();
+    let writes = |storage: &Offloading| {
+        storage
+            .puts
+            .borrow()
+            .iter()
+            .filter(|key| **key == log)
+            .count()
+    };
+    let before = writes(&storage);
+
+    storage.offloaded.borrow_mut().push(log.clone());
+    desk.history().sync(&storage, None).expect("synced");
+    assert_eq!(writes(&storage), before, "unchanged, so left alone");
+
+    desk.write("1. Fibers.md", "Rewritten.\n");
+    desk.history().sync(&storage, None).expect("synced");
+    assert_eq!(writes(&storage), before + 1, "changed, so written");
+
+    // A device that cannot read it says so.
+    storage.offloaded.borrow_mut().push(log.clone());
+    let report = world.pad.history().sync(&storage, None).expect("synced");
+    assert_eq!(report.unfound, [log]);
 }

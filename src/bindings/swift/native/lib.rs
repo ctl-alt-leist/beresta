@@ -762,7 +762,25 @@ impl Shell {
         };
         let device = Device::this();
         let joined = projects::join(&settings, &device).map_err(failed)?;
-        let outcome = Outcome::of(&vault, &projects::sync_all(&settings, &device));
+        let synced = projects::sync_all(&settings, &device);
+        // What keeps another device's changes from arriving is written to
+        // the log, as the iPad shows no other trace of a sync's waiting.
+        for one in &synced {
+            match &one.outcome {
+                projects::Outcome::Synced(report, _) if !report.unfound.is_empty() => {
+                    beresta::log::write(&format!(
+                        "sync: {} waits for what storage does not yet have: {}",
+                        one.root.display(),
+                        report.unfound.join(", ")
+                    ));
+                }
+                projects::Outcome::Failed(why) => {
+                    beresta::log::write(&format!("sync: {}: {why}", one.root.display()));
+                }
+                _ => {}
+            }
+        }
+        let outcome = Outcome::of(&vault, &synced);
         // What a sync wrote is told from the projects folder; a project
         // that came is among it, by its files. The vault takes in only what
         // is within it.

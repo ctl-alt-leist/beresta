@@ -257,12 +257,18 @@ pub struct SyncReport {
     pub conflicts: Vec<Conflict>,
     /// The paths whose media has yet to arrive, written once it does.
     pub awaited: Vec<String>,
+    /// What of other devices' logs and revisions this sync looked for in
+    /// storage and did not find, by key: what keeps their changes from
+    /// arriving.
+    pub unfound: Vec<String>,
 }
 
 const HOME_FILE: &str = "home.toml";
 /// The project's id file, as the history names its path.
 const PROJECT_PATH: &str = ".beresta/project.toml";
 const SENT_FILE: &str = "sent";
+/// This device's log as it was last left in storage.
+const LOGGED_FILE: &str = "logged";
 const CONFLICTS_FILE: &str = "conflicts";
 /// What an earlier store kept of its device and its settings, read once and
 /// removed.
@@ -755,7 +761,7 @@ impl History {
                 self.store.set_log(&self.device.id, &log)?;
             }
         }
-        let heads = self.receive(storage, &mut sent)?;
+        let heads = self.receive(storage, &mut sent, &mut report.unfound)?;
         for (device, head) in heads {
             if self.take(head, &mut report.written, &mut report.conflicts)? {
                 report.received.push(device);
@@ -782,6 +788,7 @@ impl History {
         &self,
         storage: &dyn Storage,
         sent: &mut BTreeSet<ObjectName>,
+        unfound: &mut Vec<String>,
     ) -> Result<Vec<(String, ObjectName)>, HistoryError> {
         let mut heads = Vec::new();
         for key in storage.list("logs/")? {
@@ -789,7 +796,11 @@ impl History {
             let bytes = if device == self.device.id {
                 None
             } else {
-                storage.get(&key)?
+                let got = storage.get(&key)?;
+                if got.is_none() {
+                    unfound.push(key.clone());
+                }
+                got
             };
             if let Some(bytes) = bytes {
                 let log = Log::decode(&bytes)?;
@@ -803,7 +814,7 @@ impl History {
                     })
                     .collect();
                 for revision in named {
-                    self.fetch(storage, revision, sent)?;
+                    self.fetch(storage, revision, sent, unfound)?;
                 }
                 let name = log.device_name().unwrap_or(&device).to_owned();
                 if let Some(head) = log.head().filter(|head| self.store.has(*head)) {
@@ -825,6 +836,7 @@ impl History {
         storage: &dyn Storage,
         wanted: ObjectName,
         sent: &mut BTreeSet<ObjectName>,
+        unfound: &mut Vec<String>,
     ) -> Result<(), HistoryError> {
         let mut pending = vec![(wanted, None::<Vec<u8>>)];
         let mut seen = HashSet::new();
@@ -844,7 +856,11 @@ impl History {
                     }
                 }
                 None if seen.insert(name) => {
-                    if let Some(bytes) = storage.get(&name.key())? {
+                    let got = storage.get(&name.key())?;
+                    if got.is_none() && !unfound.contains(&name.key()) {
+                        unfound.push(name.key());
+                    }
+                    if let Some(bytes) = got {
                         let named = Store::named_by(&bytes)?;
                         pending.push((name, Some(bytes)));
                         pending.extend(
@@ -1069,12 +1085,23 @@ impl History {
             sent.insert(*revision_name);
         }
         // Written only when it changed, so a sync that changed nothing leaves
-        // storage untouched, and wakes no one watching it.
+        // storage untouched, and wakes no one watching it. A log storage has
+        // but cannot give back, one the provider took off the device, is
+        // told from the copy kept of what was last written: writing it again
+        // unread would make it a new file for the provider to send, and the
+        // other devices would lose sight of this one until it did.
         let key = format!("logs/{}", self.device.id);
         let encoded = log.encode();
-        if storage.get(&key)?.as_deref() != Some(encoded.as_slice()) {
+        let logged = self.store.directory().join(LOGGED_FILE);
+        let stored = match storage.get(&key)? {
+            Some(bytes) => Some(bytes),
+            None if storage.has(&key)? => fs::read(&logged).ok(),
+            None => None,
+        };
+        if stored.as_deref() != Some(encoded.as_slice()) {
             storage.put(&key, &encoded)?;
         }
+        write_atomically(&logged, &encoded)?;
 
         Ok(order.len())
     }
