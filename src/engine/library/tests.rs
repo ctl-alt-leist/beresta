@@ -478,3 +478,69 @@ fn citing_in_a_project_that_names_no_references_gives_it_a_file_and_names_it() {
         "[document]\nreferences = \"+references.toml\"\n"
     );
 }
+
+#[test]
+fn a_work_kept_outside_the_library_is_found_where_it_is_kept_and_never_renamed() {
+    let (folder, _library) = library();
+    let outside = tempfile::tempdir().expect("a folder");
+    let kept = outside.path().join("dirac.pdf");
+    fs::write(&kept, "kept").expect("written");
+    let catalog = CATALOG.replacen(
+        "handle = \"dirac-1930\"\n",
+        &format!(
+            "handle = \"dirac-1930\"\nfile = {:?}\nlocal = false\n",
+            kept.display().to_string()
+        ),
+        1,
+    );
+    fs::write(folder.path().join(CATALOG_FILE), &catalog).expect("written");
+    let library = Library::open(folder.path()).expect("a library");
+    let dirac = library.work("dirac-1930").expect("there");
+    assert!(dirac.is_kept_elsewhere);
+    assert!(
+        !library.work("page-1993").expect("there").is_kept_elsewhere,
+        "local by default"
+    );
+    assert_eq!(library.path_of(dirac), Some(kept.clone()));
+    assert!(library.issues.is_empty(), "{:?}", library.issues);
+    let (renames, _) = library.renames("{handle}");
+    assert!(renames.iter().all(|rename| rename.handle != "dirac-1930"));
+
+    let named_within = CATALOG.replacen(
+        "handle = \"page-1993\"\n",
+        "handle = \"page-1993\"\nlocal = false\n",
+        1,
+    );
+    fs::write(folder.path().join(CATALOG_FILE), named_within).expect("written");
+    let library = Library::open(folder.path()).expect("a library");
+    assert_eq!(
+        library.path_of(library.work("page-1993").expect("there")),
+        None,
+        "kept elsewhere, so not looked for within"
+    );
+    assert_eq!(library.issues.len(), 1);
+
+    fs::write(folder.path().join(CATALOG_FILE), &catalog).expect("written");
+    fs::remove_file(&kept).expect("removed");
+    let library = Library::open(folder.path()).expect("a library");
+    assert_eq!(
+        library.issues.len(),
+        1,
+        "a file kept elsewhere and gone is said"
+    );
+}
+
+#[test]
+fn a_file_kept_elsewhere_is_named_from_home_or_by_its_whole_path() {
+    let home = Path::new("/home/writer");
+    assert_eq!(
+        elsewhere_at("~/Desktop/a.pdf", Some(home)),
+        Some(home.join("Desktop/a.pdf"))
+    );
+    assert_eq!(elsewhere_at("~/Desktop/a.pdf", None), None);
+    assert_eq!(
+        elsewhere_at("/kept/a.pdf", Some(home)),
+        Some(PathBuf::from("/kept/a.pdf"))
+    );
+    assert_eq!(elsewhere_at("Articles/a.pdf", Some(home)), None);
+}

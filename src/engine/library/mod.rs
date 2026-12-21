@@ -88,9 +88,15 @@ pub struct Work {
     /// The handle a citation names it by: `[@page-1993]`.
     pub handle: String,
     /// Its file, by its path from the library's root; none when the library
-    /// has no copy.
+    /// has no copy. A work kept elsewhere names it from the home folder,
+    /// written from `~`.
     #[serde(default, alias = "file_name", deserialize_with = "nonempty")]
     pub file: Option<String>,
+    /// Whether its file is kept outside the library, on this device alone,
+    /// as `local = false` says: `local`, the default, means the file is in
+    /// the library, and so in its sync.
+    #[serde(default, rename = "local", deserialize_with = "elsewhere")]
+    pub is_kept_elsewhere: bool,
     /// The year, written as a number or as text.
     #[serde(default, deserialize_with = "year")]
     pub year: Option<String>,
@@ -391,9 +397,20 @@ impl Library {
     /// Where the file of `work` is on this device, when it is here.
     #[must_use]
     pub fn path_of(&self, work: &Work) -> Option<PathBuf> {
-        let path = work.file.as_ref().map(|file| self.root.join(file));
+        self.place_of(work).filter(|path| path.is_file())
+    }
 
-        path.filter(|path| path.is_file())
+    /// Where the file of `work` belongs, here or not: in the library, or,
+    /// for a work kept elsewhere, under the home folder.
+    fn place_of(&self, work: &Work) -> Option<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        work.file.as_ref().and_then(|file| {
+            if work.is_kept_elsewhere {
+                elsewhere_at(file, home.as_deref())
+            } else {
+                Some(self.root.join(file))
+            }
+        })
     }
 
     /// The works the query asks for, oldest first, and by authors within a
@@ -599,10 +616,11 @@ impl Library {
         let mut renames = Vec::new();
         let mut issues = Vec::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
+        // A work kept elsewhere is named where it is kept, not here.
         for work in self
             .works
             .iter()
-            .filter(|work| self.path_of(work).is_some())
+            .filter(|work| !work.is_kept_elsewhere && self.path_of(work).is_some())
         {
             let from = work.file.clone().unwrap_or_default();
             let path = Path::new(&from);
@@ -782,7 +800,7 @@ impl Library {
                 issues.push(Issue::new(origin, "this handle appears more than once"));
             }
             if let Some(file) = &work.file
-                && !self.root.join(file).is_file()
+                && self.path_of(work).is_none()
             {
                 issues.push(Issue::new(origin, format!("its file {file} is not here")));
             }
@@ -928,6 +946,20 @@ fn nonempty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>
     let text = Option::<String>::deserialize(deserializer)?;
 
     Ok(text.filter(|text| !text.trim().is_empty()))
+}
+
+/// Where a file kept outside the library is: `file` itself when it is a
+/// whole path, under `home` when written from `~`, and nowhere otherwise.
+fn elsewhere_at(file: &str, home: Option<&Path>) -> Option<PathBuf> {
+    match file.strip_prefix("~/") {
+        Some(within) => home.map(|home| home.join(within)),
+        None => Some(PathBuf::from(file)).filter(|path| path.is_absolute()),
+    }
+}
+
+/// `local = false`, read as the work being kept elsewhere.
+fn elsewhere<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    bool::deserialize(deserializer).map(|is_local| !is_local)
 }
 
 fn year<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
