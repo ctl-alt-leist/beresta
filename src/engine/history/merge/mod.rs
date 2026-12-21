@@ -167,11 +167,14 @@ fn merge_one(
                 kept
             }
             (Some(our_blob), Some(their_blob)) => {
-                let base_bytes = base.map(|blob| store.get(blob)).transpose()?;
+                let base_text = match base {
+                    Some(blob) => text_in(store, blob)?,
+                    None => Some(String::new()),
+                };
                 let texts = (
-                    text_of(base_bytes.as_deref().unwrap_or_default()),
-                    text_of(&store.get(our_blob)?),
-                    text_of(&store.get(their_blob)?),
+                    base_text,
+                    text_in(store, our_blob)?,
+                    text_in(store, their_blob)?,
                 );
                 if let (Some(base_text), Some(our_text), Some(their_text)) = texts {
                     let (text, is_conflicted) = merge_text(&base_text, &our_text, &their_text);
@@ -188,6 +191,18 @@ fn merge_one(
     };
 
     Ok(merged)
+}
+
+/// The text of the blob `blob`, when it is text and has arrived: media on
+/// its way is never merged, and so is never waited for.
+fn text_in(store: &Store, blob: ObjectName) -> Result<Option<String>, HistoryError> {
+    let text = if store.has(blob) {
+        text_of(&store.get(blob)?)
+    } else {
+        None
+    };
+
+    Ok(text)
 }
 
 /// The text of a file, when it is text.
@@ -230,10 +245,10 @@ fn moves(
     }
     for (path, blob) in unmatched {
         // Only a text can be matched by likeness.
-        let old = text_of(&store.get(blob)?);
+        let old = text_in(store, blob)?;
         let mut best: Option<(usize, f32)> = None;
         for (n, (_, other)) in arrived.iter().enumerate().filter(|_| old.is_some()) {
-            if let Some(new) = text_of(&store.get(*other)?) {
+            if let Some(new) = text_in(store, *other)? {
                 let ratio = TextDiff::from_lines(old.as_deref().unwrap_or_default(), &new).ratio();
                 if ratio >= MOVE_SIMILARITY && best.is_none_or(|(_, high)| ratio > high) {
                     best = Some((n, ratio));

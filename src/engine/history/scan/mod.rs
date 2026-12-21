@@ -25,11 +25,15 @@ pub struct IndexEntry {
     pub blob: ObjectName,
 }
 
-/// The files as the last scan found them.
+/// The files as the last scan found them, and those on their way.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Index {
     /// Paths from the project root, `/` between names.
     pub entries: BTreeMap<String, IndexEntry>,
+    /// The paths whose media another device recorded and has yet to
+    /// arrive, with its blob. The folder keeps what it held there, the
+    /// older version or nothing, until it does.
+    pub pending: BTreeMap<String, ObjectName>,
 }
 
 /// A file modified this recently may change again within the same tick of
@@ -37,6 +41,7 @@ pub struct Index {
 const RECENT_NANOSECONDS: u64 = 2_000_000_000;
 
 const INDEX_FILE: &str = "index";
+const PENDING_FILE: &str = "pending";
 
 impl Index {
     /// The index in `store`, empty when there is none.
@@ -75,8 +80,24 @@ impl Index {
                 ))
             })
             .collect::<Result<_, HistoryError>>()?;
+        let pending_path = store.directory().join(PENDING_FILE);
+        let pending_text = if pending_path.exists() {
+            fs::read_to_string(&pending_path)
+                .map_err(|source| HistoryError::io(&pending_path, source))?
+        } else {
+            String::new()
+        };
+        let pending = pending_text
+            .lines()
+            .map(|line| {
+                let (blob, path) = line
+                    .split_once(' ')
+                    .ok_or_else(|| HistoryError::Corrupt(format!("a pending line: {line}")))?;
+                Ok((path.to_owned(), blob.parse()?))
+            })
+            .collect::<Result<_, HistoryError>>()?;
 
-        Ok(Self { entries })
+        Ok(Self { entries, pending })
     }
 
     /// Writes the index into `store`.
@@ -94,19 +115,31 @@ impl Index {
             );
         }
 
+        let mut pending = String::new();
+        for (path, blob) in &self.pending {
+            let _ = writeln!(pending, "{blob} {path}");
+        }
+        write_atomically(&store.directory().join(PENDING_FILE), pending.as_bytes())?;
+
         write_atomically(&store.directory().join(INDEX_FILE), text.as_bytes())
     }
 
-    /// The snapshot the index describes.
+    /// The snapshot the index describes: the folder's files, each pending
+    /// path at what it awaits.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            files: self
-                .entries
+        let mut files: BTreeMap<String, ObjectName> = self
+            .entries
+            .iter()
+            .map(|(path, entry)| (path.clone(), entry.blob))
+            .collect();
+        files.extend(
+            self.pending
                 .iter()
-                .map(|(path, entry)| (path.clone(), entry.blob))
-                .collect(),
-        }
+                .map(|(path, blob)| (path.clone(), *blob)),
+        );
+
+        Snapshot { files }
     }
 
     /// Records a file at `path`, read from `file`, whose blob is `blob`.
@@ -183,7 +216,12 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
         };
         found.insert(path, entry);
     }
-    index.entries = found;
+    // A pending path waits on while its file holds what it held when the
+    // wait began; one changed here is an edit, and the edit is kept.
+    let before = std::mem::replace(&mut index.entries, found);
+    index.pending.retain(|path, _| {
+        before.get(path).map(|entry| entry.blob) == index.entries.get(path).map(|entry| entry.blob)
+    });
 
     Ok(index.snapshot())
 }

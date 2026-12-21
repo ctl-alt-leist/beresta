@@ -255,6 +255,8 @@ pub struct SyncReport {
     pub written: Vec<String>,
     /// The conflicts the merges found.
     pub conflicts: Vec<Conflict>,
+    /// The paths whose media has yet to arrive, written once it does.
+    pub awaited: Vec<String>,
 }
 
 const HOME_FILE: &str = "home.toml";
@@ -759,6 +761,8 @@ impl History {
                 report.received.push(device);
             }
         }
+        report.written.extend(self.fill(storage)?);
+        report.awaited = self.index.pending.keys().cloned().collect();
         self.index.save(&self.store)?;
         if !report.conflicts.is_empty() {
             let mut conflicts = self.conflicts()?;
@@ -812,9 +816,10 @@ impl History {
     }
 
     /// Fetches `wanted` and everything it names that the store lacks, each
-    /// object stored only after all it names, so an object in the store
-    /// always has its whole history beside it. Objects that have not reached
-    /// storage yet are left for a later sync.
+    /// object stored only after all it awaits, so an object in the store
+    /// always has its whole history and writing beside it. Media follows,
+    /// fetched as the files awaiting it are filled; objects that have not
+    /// reached storage yet are left for a later sync.
     fn fetch(
         &self,
         storage: &dyn Storage,
@@ -828,6 +833,7 @@ impl History {
                 _ if self.store.has(name) => {}
                 Some(bytes) => {
                     let is_whole = Store::named_by(&bytes)?
+                        .awaited
                         .into_iter()
                         .all(|named| self.store.has(named));
                     if is_whole {
@@ -843,6 +849,7 @@ impl History {
                         pending.push((name, Some(bytes)));
                         pending.extend(
                             named
+                                .awaited
                                 .into_iter()
                                 .filter(|named| !self.store.has(*named))
                                 .map(|named| (named, None)),
@@ -854,6 +861,38 @@ impl History {
         }
 
         Ok(())
+    }
+
+    /// Fetches the blob `blob` when the store lacks it and storage has it;
+    /// whether the store has it now.
+    fn fetch_blob(&self, storage: &dyn Storage, blob: ObjectName) -> Result<bool, HistoryError> {
+        if !self.store.has(blob)
+            && let Some(bytes) = storage.get(&blob.key())?
+        {
+            self.store.put_named(blob, &bytes)?;
+        }
+
+        Ok(self.store.has(blob))
+    }
+
+    /// Writes each pending file whose media has now arrived, fetching it
+    /// from storage first, unless the file was changed here meanwhile;
+    /// returns the paths written.
+    fn fill(&mut self, storage: &dyn Storage) -> Result<Vec<String>, HistoryError> {
+        let mut written = Vec::new();
+        for (path, blob) in self.index.pending.clone() {
+            let file = self.root.join(&path);
+            // The scan that began the sync let go of any path changed here;
+            // this is for one changed while the sync ran.
+            if self.fetch_blob(storage, blob)? && self.index.is_current(&path, &file)? {
+                self.store.copy_out(blob, &file)?;
+                self.index.record(&path, &file, blob)?;
+                self.index.pending.remove(&path);
+                written.push(path);
+            }
+        }
+
+        Ok(written)
     }
 
     /// Takes another device's head into this one: nothing when this device
@@ -922,11 +961,21 @@ impl History {
             let file = self.root.join(&path);
             let is_current = self.index.is_current(&path, &file)?;
             match (new, is_current) {
-                (Some(blob), true) => {
+                (Some(blob), true) if self.store.has(blob) => {
                     self.store.copy_out(blob, &file)?;
                     self.index.record(&path, &file, blob)?;
+                    self.index.pending.remove(&path);
                     written.push(path);
                 }
+                // Media on its way: what the folder holds stays until it
+                // arrives.
+                (Some(blob), true) => {
+                    self.index.pending.insert(path, blob);
+                }
+                // Changed here, and the media there has yet to arrive: what
+                // is here is kept, as media never merges.
+                (Some(blob), false)
+                    if !self.store.has(blob) || old.is_some_and(|old| !self.store.has(old)) => {}
                 (Some(blob), false) => {
                     let local = fs::read(&file).unwrap_or_default();
                     let base = old.map(|old| self.store.get(old)).transpose()?;
@@ -957,6 +1006,7 @@ impl History {
                         written.push(path.clone());
                     }
                     self.index.entries.remove(&path);
+                    self.index.pending.remove(&path);
                 }
                 // Changed here since the scan and gone there: kept.
                 (None, false) => {}
@@ -1005,7 +1055,9 @@ impl History {
                 .values()
                 .filter(|blob| !earlier.contains(blob))
             {
-                if !storage.has(&blob.key())? {
+                // Media this device is still waiting for is in storage
+                // already: it came from there.
+                if self.store.has(*blob) && !storage.has(&blob.key())? {
                     storage.put(&blob.key(), &self.store.get(*blob)?)?;
                 }
             }

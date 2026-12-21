@@ -272,6 +272,189 @@ fn a_deletion_reaches_the_other_device_and_empties_its_directory() {
     assert_eq!(world.pad.read("1. Fibers.md").as_deref(), Some(NOTE));
 }
 
+/// Takes the object holding `bytes` out of the shared folder, as an upload
+/// not yet made; gives it back with [`arrive`].
+fn hold_back(world: &World, bytes: &[u8]) -> PathBuf {
+    let object = world
+        .place
+        .path()
+        .join("cloud")
+        .join(beresta::history::store::ObjectName::of(bytes).key());
+    fs::rename(&object, object.with_extension("held")).expect("held back");
+
+    object
+}
+
+fn arrive(object: &Path) {
+    fs::rename(object.with_extension("held"), object).expect("arrived");
+}
+
+const PDF: &str = "%PDF-1.7 a book\n";
+
+#[test]
+fn media_follows_its_revision_and_the_writing_does_not_wait_for_it() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("1. Fibers.md", NOTE);
+    desk.write("+papers/book.pdf", PDF);
+    desk.sync(&world.storage);
+    let book = hold_back(&world, PDF.as_bytes());
+
+    // The note arrives without the book, which is awaited, not gone.
+    let report = pad.sync(&world.storage);
+    assert_eq!(pad.read("1. Fibers.md").as_deref(), Some(NOTE));
+    assert_eq!(pad.read("+papers/book.pdf"), None);
+    assert_eq!(report.awaited, ["+papers/book.pdf"]);
+    // An edit here while it is on its way goes back without losing it.
+    pad.write("1. Fibers.md", "First paragraph, here.\n");
+    pad.sync(&world.storage);
+    desk.sync(&world.storage);
+    assert_eq!(
+        desk.read("1. Fibers.md").as_deref(),
+        Some("First paragraph, here.\n")
+    );
+    assert_eq!(desk.read("+papers/book.pdf").as_deref(), Some(PDF));
+
+    arrive(&book);
+    let report = pad.sync(&world.storage);
+    assert_eq!(pad.read("+papers/book.pdf").as_deref(), Some(PDF));
+    assert!(report.written.iter().any(|path| path == "+papers/book.pdf"));
+    assert_eq!(report.awaited, Vec::<String>::new());
+}
+
+#[test]
+fn the_writing_of_a_revision_arrives_whole_or_not_at_all() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("1. Fibers.md", NOTE);
+    desk.write("2. Gauge.md", "Gauge.\n");
+    desk.sync(&world.storage);
+    let gauge = hold_back(&world, b"Gauge.\n");
+
+    pad.sync(&world.storage);
+    assert_eq!(pad.read("1. Fibers.md"), None);
+
+    arrive(&gauge);
+    pad.sync(&world.storage);
+    assert_eq!(pad.read("1. Fibers.md").as_deref(), Some(NOTE));
+    assert_eq!(pad.read("2. Gauge.md").as_deref(), Some("Gauge.\n"));
+}
+
+#[test]
+fn the_older_media_stays_until_the_newer_arrives_and_an_edit_to_it_is_kept() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("+papers/book.pdf", PDF);
+    desk.write("+papers/other.pdf", PDF);
+    desk.sync(&world.storage);
+    pad.sync(&world.storage);
+    let second = "%PDF-1.7 a second edition\n";
+    desk.write("+papers/book.pdf", second);
+    desk.write("+papers/other.pdf", second);
+    desk.sync(&world.storage);
+    let edition = hold_back(&world, second.as_bytes());
+
+    pad.sync(&world.storage);
+    assert_eq!(pad.read("+papers/book.pdf").as_deref(), Some(PDF));
+    // Waiting is no edit: the desk keeps its second edition.
+    pad.sync(&world.storage);
+    desk.sync(&world.storage);
+    assert_eq!(desk.read("+papers/book.pdf").as_deref(), Some(second));
+    // A change made here to the older one is an edit, and is kept.
+    pad.write("+papers/other.pdf", "%PDF-1.7 annotated\n");
+
+    arrive(&edition);
+    pad.sync(&world.storage);
+    assert_eq!(pad.read("+papers/book.pdf").as_deref(), Some(second));
+    assert_eq!(
+        pad.read("+papers/other.pdf").as_deref(),
+        Some("%PDF-1.7 annotated\n")
+    );
+}
+
+#[test]
+fn media_restored_before_it_arrives_is_sent_as_named_and_written_when_it_does() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("+papers/book.pdf", PDF);
+    desk.history().name("first").expect("named");
+    let second = "%PDF-1.7 a second edition\n";
+    desk.write("+papers/book.pdf", second);
+    desk.sync(&world.storage);
+    let first = hold_back(&world, PDF.as_bytes());
+    let edition = hold_back(&world, second.as_bytes());
+
+    pad.sync(&world.storage);
+    let mut history = pad.history();
+    let named = history.find("first").expect("the named revision");
+    history.restore(named, &[]).expect("restored");
+    pad.sync(&world.storage);
+    arrive(&first);
+    arrive(&edition);
+    pad.sync(&world.storage);
+    desk.sync(&world.storage);
+
+    assert_eq!(pad.read("+papers/book.pdf").as_deref(), Some(PDF));
+    assert_eq!(desk.read("+papers/book.pdf").as_deref(), Some(PDF));
+}
+
+#[test]
+fn a_later_edition_overtakes_the_one_awaited_and_a_deletion_ends_the_wait() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("+papers/book.pdf", PDF);
+    desk.write("+papers/other.pdf", PDF);
+    desk.sync(&world.storage);
+    pad.sync(&world.storage);
+    let second = "%PDF-1.7 a second edition\n";
+    desk.write("+papers/book.pdf", second);
+    desk.write("+papers/other.pdf", second);
+    desk.sync(&world.storage);
+    let edition = hold_back(&world, second.as_bytes());
+    pad.sync(&world.storage);
+
+    // Back to the first edition, which the pad has.
+    desk.write("+papers/book.pdf", PDF);
+    fs::remove_file(desk.root.join("+papers/other.pdf")).expect("removed");
+    desk.sync(&world.storage);
+    let report = pad.sync(&world.storage);
+    assert_eq!(report.awaited, Vec::<String>::new());
+    arrive(&edition);
+    pad.sync(&world.storage);
+    desk.sync(&world.storage);
+
+    for device in [desk, pad] {
+        assert_eq!(device.read("+papers/book.pdf").as_deref(), Some(PDF));
+        assert_eq!(device.read("+papers/other.pdf"), None);
+    }
+}
+
+#[test]
+fn a_merge_never_waits_for_media() {
+    let world = world();
+    let (desk, pad) = (&world.desk, &world.pad);
+    desk.write("1. Fibers.md", NOTE);
+    desk.write("+papers/book.pdf", PDF);
+    desk.sync(&world.storage);
+    let book = hold_back(&world, PDF.as_bytes());
+    pad.sync(&world.storage);
+
+    // Both sides change: the desk removes the book the pad never had.
+    fs::remove_file(desk.root.join("+papers/book.pdf")).expect("removed");
+    desk.sync(&world.storage);
+    pad.write("1. Fibers.md", "First paragraph, here.\n");
+    pad.history().record().expect("recorded");
+    pad.sync(&world.storage);
+    arrive(&book);
+    pad.sync(&world.storage);
+
+    assert_eq!(pad.read("+papers/book.pdf"), None);
+    assert_eq!(
+        pad.read("1. Fibers.md").as_deref(),
+        Some("First paragraph, here.\n")
+    );
+}
+
 #[test]
 fn each_device_is_told_with_its_last_edit_this_one_first() {
     let world = world();

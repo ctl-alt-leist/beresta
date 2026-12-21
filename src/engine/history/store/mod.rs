@@ -80,6 +80,39 @@ impl FromStr for ObjectName {
     }
 }
 
+/// The objects one object names, by whether it waits for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+    /// Those it is stored only beside: a revision's history and snapshot, a
+    /// snapshot's writing.
+    pub awaited: Vec<ObjectName>,
+    /// The blobs of a snapshot's media, which may arrive after it.
+    pub following: Vec<ObjectName>,
+}
+
+/// The extensions of media: files large and never merged, whose bytes may
+/// reach a device after the revision that names them, so that a book or a
+/// photograph on its way never holds back the writing beside it. Any other
+/// file arrives with its revision.
+pub const MEDIA_EXTENSIONS: [&str; 22] = [
+    "pdf", "djvu", "epub", "png", "jpg", "jpeg", "gif", "tif", "tiff", "heic", "webp", "otf",
+    "ttf", "woff", "woff2", "mp3", "m4a", "wav", "mp4", "mov", "zip", "gz",
+];
+
+/// Whether the file at `path` is media, whose bytes may follow the revision
+/// that names it.
+#[must_use]
+pub fn may_follow(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            MEDIA_EXTENSIONS
+                .iter()
+                .any(|media| extension.eq_ignore_ascii_case(media))
+        })
+}
+
 /// Every shared path of the project at one moment, with the blob each holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -465,21 +498,33 @@ impl Store {
     }
 
     /// The objects a stored object names directly: a revision's snapshot
-    /// and parents, a snapshot's blobs; a blob names none.
+    /// and parents, a snapshot's blobs; a blob names none. Those it is
+    /// stored only beside are awaited; the blobs of media, which may follow
+    /// it (see [`may_follow`]), are not.
     ///
     /// # Errors
     ///
     /// The object cannot be read.
-    pub fn named_by(bytes: &[u8]) -> Result<Vec<ObjectName>, HistoryError> {
+    pub fn named_by(bytes: &[u8]) -> Result<Named, HistoryError> {
         let named = if bytes.starts_with(Revision::HEADER.as_bytes()) {
             let revision = Revision::decode(bytes)?;
-            let mut named = revision.parents;
-            named.push(revision.snapshot);
-            named
+            let mut awaited = revision.parents;
+            awaited.push(revision.snapshot);
+            Named {
+                awaited,
+                following: Vec::new(),
+            }
         } else if bytes.starts_with(Snapshot::HEADER.as_bytes()) {
-            Snapshot::decode(bytes)?.files.into_values().collect()
+            let (following, awaited): (Vec<_>, Vec<_>) = Snapshot::decode(bytes)?
+                .files
+                .into_iter()
+                .partition(|(path, _)| may_follow(path));
+            Named {
+                awaited: awaited.into_iter().map(|(_, blob)| blob).collect(),
+                following: following.into_iter().map(|(_, blob)| blob).collect(),
+            }
         } else {
-            Vec::new()
+            Named::default()
         };
 
         Ok(named)
@@ -608,8 +653,12 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let store = Store::open(directory.path()).expect("the store opens");
         let blob = store.put(b"text").expect("stored");
+        let figure = store.put(b"\x89PNG").expect("stored");
         let snapshot = Snapshot {
-            files: BTreeMap::from([("1. Fibers.md".to_owned(), blob)]),
+            files: BTreeMap::from([
+                ("1. Fibers.md".to_owned(), blob),
+                ("+figures/Fiber.PNG".to_owned(), figure),
+            ]),
         };
         let snapshot_name = store.put_snapshot(&snapshot).expect("stored");
         let revision = Revision {
@@ -624,7 +673,19 @@ mod tests {
         assert_eq!(store.revision(revision_name).expect("read"), revision);
         assert_eq!(
             Store::named_by(&store.get(revision_name).expect("read")).expect("named"),
-            vec![ObjectName::of(b"parent"), snapshot_name]
+            Named {
+                awaited: vec![ObjectName::of(b"parent"), snapshot_name],
+                following: Vec::new(),
+            }
+        );
+        // The writing is awaited; media, whatever the case of its
+        // extension, may follow.
+        assert_eq!(
+            Store::named_by(&store.get(snapshot_name).expect("read")).expect("named"),
+            Named {
+                awaited: vec![blob],
+                following: vec![figure],
+            }
         );
     }
 
