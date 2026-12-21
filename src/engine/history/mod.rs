@@ -18,6 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::project::paths::PROJECT_DIRECTORY;
+use crate::project::unsynced::{PACKAGE_MANIFESTS, SYNC_FILE, SyncRules};
 use crate::project::{ProjectError, find_root};
 pub use identity::Device;
 use identity::{Id, project_id, project_id_or_new, set_project_id};
@@ -973,9 +975,24 @@ impl History {
         conflicts: &mut Vec<Conflict>,
     ) -> Result<Vec<String>, HistoryError> {
         let mut written = Vec::new();
+        let rules = self.rules_of(to)?;
         for (path, old, new) in differences(from, to) {
             let file = self.root.join(&path);
             let is_current = self.index.is_current(&path, &file)?;
+            // A path gone there because the rules now leave it out stays here.
+            // A folder is a package by a manifest the revision holds, which
+            // may be written only after the paths it governs.
+            let is_package = |folder: &str| {
+                PACKAGE_MANIFESTS.iter().any(|manifest| {
+                    let at = if folder.is_empty() {
+                        (*manifest).to_owned()
+                    } else {
+                        format!("{folder}/{manifest}")
+                    };
+                    to.files.contains_key(&at)
+                })
+            };
+            let is_left_out = new.is_none() && rules.left_out_where(&path, is_package).is_some();
             match (new, is_current) {
                 (Some(blob), true) if self.store.has(blob) => {
                     self.store.copy_out(blob, &file)?;
@@ -1016,7 +1033,7 @@ impl History {
                     }
                 }
                 (None, true) => {
-                    if file.exists() {
+                    if file.exists() && !is_left_out {
                         fs::remove_file(&file).map_err(|source| HistoryError::io(&file, source))?;
                         remove_empty_directories(&self.root, &file);
                         written.push(path.clone());
@@ -1030,6 +1047,24 @@ impl History {
         }
 
         Ok(written)
+    }
+
+    /// The sync rules `snapshot` holds, or the folder's when it holds none
+    /// that has arrived.
+    fn rules_of(&self, snapshot: &Snapshot) -> Result<SyncRules, HistoryError> {
+        let path = format!("{PROJECT_DIRECTORY}/{SYNC_FILE}");
+        let arrived = snapshot
+            .files
+            .get(&path)
+            .filter(|blob| self.store.has(**blob))
+            .map(|blob| self.store.get(*blob))
+            .transpose()?;
+        let rules = match arrived {
+            Some(bytes) => SyncRules::parse(&String::from_utf8_lossy(&bytes)),
+            None => SyncRules::read(&self.root),
+        };
+
+        rules.map_err(|error| HistoryError::Settings(error.to_string()))
     }
 
     /// Leaves in storage every revision of this device's history that is

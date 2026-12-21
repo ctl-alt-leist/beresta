@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::history::HistoryError;
 use crate::history::store::{ObjectName, Snapshot, Store, write_atomically};
 use crate::project::paths::{Membership, PROJECT_DIRECTORY};
+use crate::project::unsynced::{Rule, SyncRules, is_package};
 
 /// What the index knows of one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,19 +227,47 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
     Ok(index.snapshot())
 }
 
-/// Every file of the project the path rule shares, as a path from the root
-/// with `/` between names, and where it is. Symbolic links are left out:
-/// what they point to is not the project's.
+/// Every file of the project the path rule shares and its sync rules do not
+/// leave out, as a path from the root with `/` between names, and where it
+/// is. Symbolic links are left out: what they point to is not the project's.
 ///
 /// # Errors
 ///
-/// A directory cannot be read.
+/// A directory cannot be read, or the project's sync rules.
 pub fn shared_files(root: &Path) -> Result<Vec<(String, PathBuf)>, HistoryError> {
+    walk(root).map(|(files, _)| files)
+}
+
+/// What the project leaves out of its sync, by its sync rules or by the
+/// path rule, each folder once, with the rule that does.
+///
+/// # Errors
+///
+/// A directory cannot be read, or the project's sync rules.
+pub fn unsynced(root: &Path) -> Result<Vec<(String, Rule)>, HistoryError> {
+    walk(root).map(|(_, left)| left)
+}
+
+type Walked = (Vec<(String, PathBuf)>, Vec<(String, Rule)>);
+
+/// The files shared, and what the sync rules leave out.
+fn walk(root: &Path) -> Result<Walked, HistoryError> {
+    let rules = SyncRules::read(root).map_err(|error| HistoryError::Settings(error.to_string()))?;
     let mut files = Vec::new();
-    let mut pending = vec![(String::new(), root.to_path_buf())];
-    while let Some((prefix, directory)) = pending.pop() {
+    let mut left = Vec::new();
+    // Each folder to read, with the count of names from which its paths
+    // lie within a package, once one is met, and whether it is itself left
+    // out, opened only for a path kept inside it.
+    let mut pending = vec![(
+        String::new(),
+        root.to_path_buf(),
+        is_package(root).then_some(0),
+        false,
+    )];
+    while let Some((prefix, directory, package_from, is_left)) = pending.pop() {
         let entries =
             fs::read_dir(&directory).map_err(|source| HistoryError::io(&directory, source))?;
+        let depth = prefix.matches('/').count();
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = format!("{prefix}{name}");
@@ -246,19 +275,43 @@ pub fn shared_files(root: &Path) -> Result<Vec<(String, PathBuf)>, HistoryError>
             let membership = Membership::of(Path::new(&path));
             let is_directory = kind.is_some_and(|kind| kind.is_dir());
             let is_file = kind.is_some_and(|kind| kind.is_file());
+            let rule = membership
+                .is_shared()
+                .then(|| rules.left_out(&path, package_from))
+                .flatten();
             // `.beresta/` is the device's own, but the profiles in it are
-            // shared, so it is opened while its other directories are not.
-            let opens = is_directory && (membership.is_shared() || path == PROJECT_DIRECTORY);
+            // shared, so it is opened while its other directories are not;
+            // a folder left out is opened only for a path kept inside it.
+            let opens = is_directory
+                && ((membership.is_shared() && (rule.is_none() || rules.reaches_into(&path)))
+                    || path == PROJECT_DIRECTORY);
+            let is_shared = membership.is_shared() && rule.is_none();
             if opens {
-                pending.push((format!("{path}/"), entry.path()));
-            } else if is_file && membership.is_shared() && !path.contains('\n') {
-                files.push((path, entry.path()));
+                let inner = package_from.or_else(|| is_package(&entry.path()).then_some(depth + 1));
+                pending.push((format!("{path}/"), entry.path(), inner, rule.is_some()));
+            } else if is_file && is_shared && !path.contains('\n') {
+                files.push((path.clone(), entry.path()));
+            }
+            // What lies in a folder left out is listed with the folder, and
+            // what the path rule keeps out is listed by it, but for the
+            // device's own part of `.beresta/`.
+            let by_path_rule = match membership {
+                Membership::Scratch => Some(Rule::Scratch),
+                Membership::Local if !path.starts_with(PROJECT_DIRECTORY) => Some(Rule::Hidden),
+                _ => None,
+            };
+            if let Some(rule) = rule
+                .or(by_path_rule)
+                .filter(|_| !is_left && (is_directory || is_file))
+            {
+                left.push((path, rule));
             }
         }
     }
     files.sort();
+    left.sort_by(|a, b| a.0.cmp(&b.0));
 
-    Ok(files)
+    Ok((files, left))
 }
 
 fn nanoseconds(metadata: &fs::Metadata) -> u64 {

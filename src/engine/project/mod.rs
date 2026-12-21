@@ -16,6 +16,7 @@ pub mod paths;
 pub mod profile;
 pub mod roles;
 pub mod tree;
+pub mod unsynced;
 
 use std::path::{Path, PathBuf};
 

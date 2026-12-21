@@ -104,6 +104,10 @@ enum Command {
         /// List the conflicts left to settle in the project.
         #[arg(long, conflicts_with_all = ["resolve", "background"])]
         status: bool,
+        /// List what the project leaves out of its sync, and the rule that
+        /// leaves each out.
+        #[arg(long, conflicts_with_all = ["start", "stop", "watch", "status", "resolve", "background"])]
+        unsynced: bool,
         /// Mark the conflict at this file as settled.
         #[arg(long, value_name = "FILE", conflicts_with = "background")]
         resolve: Option<PathBuf>,
@@ -345,6 +349,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             stop,
             watch,
             status,
+            unsynced,
             resolve,
             background,
         } => {
@@ -352,6 +357,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             let at = path.as_ref().unwrap_or(&here);
             Ok(match (watch, status, resolve, background) {
                 _ if *start || *stop => commands::sync::start_or_stop(at, *start, &mut output)?,
+                _ if *unsynced => commands::sync::unsynced(at, &mut output)?,
                 (true, ..) => commands::sync::watch(&mut output)?,
                 (_, true, ..) => commands::sync::status(at, &mut output)?,
                 (_, _, Some(file), _) => commands::sync::resolve(file, &mut output)?,

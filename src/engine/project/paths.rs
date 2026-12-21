@@ -4,6 +4,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::project::unsynced::SYNC_FILE;
+
 /// The directory that marks a project's root and holds its profiles.
 pub const PROJECT_DIRECTORY: &str = ".beresta";
 
@@ -178,7 +180,7 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         _ => false,
     };
     let membership = if name == PROJECT_DIRECTORY {
-        if below == [PROJECT_FILE] || below == [LIBRARY_FILE] {
+        if below == [PROJECT_FILE] || below == [LIBRARY_FILE] || below == [SYNC_FILE] {
             Membership::Auxiliary
         } else if is_profile {
             Membership::Profile
