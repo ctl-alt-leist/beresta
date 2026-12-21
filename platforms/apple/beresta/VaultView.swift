@@ -197,7 +197,7 @@ struct Home: View {
                     Button {
                         open(project)
                     } label: {
-                        Label(project.lastPathComponent, systemImage: "folder")
+                        Label(project.lastPathComponent, systemImage: isLibrary(project) ? "books.vertical" : "folder")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 12)
                             .contentShape(Rectangle())
@@ -344,4 +344,11 @@ enum Places {
 /// not hide.
 private func makeProjectIn(projects: String, name: String, syncFolder: String?) throws -> String {
     try makeProject(projects: projects, name: name, syncFolder: syncFolder)
+}
+
+/// Whether `folder` is a library, which opens to its works rather than its
+/// notes: it holds `.beresta/library.toml`.
+private func isLibrary(_ folder: URL) -> Bool {
+    FileManager.default.fileExists(
+        atPath: folder.appendingPathComponent(".beresta/library.toml").path)
 }
