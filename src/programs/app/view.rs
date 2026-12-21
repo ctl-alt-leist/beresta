@@ -21,6 +21,10 @@ pub const LINE: f64 = 40.0;
 /// The zoom steps ⌘= and ⌘- move between.
 const ZOOMS: [f64; 9] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 
+/// How far down the window a place chosen elsewhere is set, as a share of
+/// its height: near the top, with room above it to see what leads in.
+pub const PLACED: f64 = 0.2;
+
 /// The pages, and where the window looks at them.
 pub struct PageView {
     /// The pages, in order.
@@ -103,6 +107,14 @@ impl PageView {
         };
         self.zoom = next.copied().unwrap_or(self.zoom);
         self.scroll = (middle - 0.5 * self.window.1 / self.zoom).clamp(0.0, self.max_scroll());
+    }
+
+    /// Scrolls so that the point `y` down page `n` sits a fifth of the way
+    /// down the window, or as near as the column allows.
+    pub fn place(&mut self, n: usize, y: f64) {
+        let index = f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+        let down = GAP + index * (self.page_size.1 + GAP) + y;
+        self.scroll = (down - PLACED * self.window.1 / self.zoom).clamp(0.0, self.max_scroll());
     }
 
     /// Sets the window's size, keeping the scroll within the column.

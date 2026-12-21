@@ -150,6 +150,27 @@ impl Item {
 pub struct Page {
     /// The items, in drawing order.
     pub items: Vec<Item>,
+    /// Where the headings set on it were written, and how far down it each
+    /// is, so that a heading chosen in the note can be found on the pages.
+    pub marks: Vec<Mark>,
+}
+
+/// A heading on a page, by where it was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// Its note, by its path from the project root.
+    pub note: std::path::PathBuf,
+    /// Where it starts in the note's text.
+    pub offset: usize,
+}
+
+/// Where on a page a heading written at a place in a note is set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    /// Where the heading was written.
+    pub written: Written,
+    /// How far down the page its first line's top is.
+    pub y: f32,
 }
 
 #[cfg(test)]

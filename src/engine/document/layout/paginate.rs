@@ -31,7 +31,7 @@
 
 use std::collections::VecDeque;
 
-use crate::document::layout::pages::{Item, Page};
+use crate::document::layout::pages::{Item, Mark, Page, Written};
 use crate::document::layout::style::{FigurePlacement, FloatReach, RuleStyle};
 
 /// The smallest unit a page break may not split.
@@ -71,6 +71,8 @@ pub enum Slice {
         heading: usize,
         /// Its title, for running heads.
         title: String,
+        /// Where its heading was written, when a note holds it.
+        written: Option<Written>,
     },
     /// A page of its own, with no page number: a title page or a divider.
     TitlePage(Vec<Item>),
@@ -252,7 +254,13 @@ impl Pager {
             Slice::TitlePage(items) => {
                 self.send_waiting();
                 self.finish_page(true);
-                self.pages.push((Page { items }, None));
+                self.pages.push((
+                    Page {
+                        items,
+                        marks: Vec::new(),
+                    },
+                    None,
+                ));
             }
             Slice::PageBreak => {
                 self.send_waiting();
@@ -575,8 +583,17 @@ impl Pager {
         let mut y = self.top();
         let mut gap = 0.0;
         let mut is_empty = true;
+        // A heading's place is the top of the first slice that sets it.
+        let mut marking = Vec::new();
         for placed in placed {
             let (space, height, slice_items, next_gap) = match placed.slice {
+                Slice::Section {
+                    written: Some(written),
+                    ..
+                } => {
+                    marking.push(written);
+                    continue;
+                }
                 Slice::Content {
                     space_before,
                     height,
@@ -593,6 +610,9 @@ impl Pager {
             };
             y += if is_empty { 0.0 } else { space.max(gap) };
             let top = y;
+            self.current
+                .marks
+                .extend(marking.drain(..).map(|written| Mark { written, y: top }));
             items.extend(slice_items.into_iter().map(|item| item.moved(0.0, top)));
             y += height;
             gap = next_gap;
@@ -614,6 +634,7 @@ impl Pager {
                 level,
                 heading,
                 title,
+                ..
             } = &placed.slice
             {
                 let is_page_top = self.column == 0
@@ -1066,6 +1087,7 @@ mod tests {
             level,
             heading: 1,
             title: String::new(),
+            written: None,
         }
     }
 
@@ -1237,6 +1259,7 @@ mod tests {
                         level: 1 + usize::try_from(next(3)).unwrap_or(0),
                         heading: 0,
                         title: String::new(),
+                        written: None,
                     },
                     1 | 2 => {
                         figures.push(id);
