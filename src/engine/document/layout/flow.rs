@@ -32,6 +32,33 @@ use crate::project::{Author, Entry, EntryKind, Project};
 /// `\labelsep`.
 const LABEL_GAP: f32 = 0.5;
 
+/// The math font beresta carries, which sets the math when none a profile
+/// names is on the device.
+pub const CARRIED_MATH: &str = "NewComputerModern Math";
+
+/// The math font `style` asks for, or else the one beresta carries, with
+/// the issue of it missing: a font a profile names may be on one device and
+/// not another, macOS carrying STIX Two Math and iPadOS not, and the math is
+/// then set in the carried one rather than shown as written.
+fn math_font(style: &Style, book: &mut FontBook) -> (Option<FontId>, Option<Issue>) {
+    let asked = book.resolve(&style.math.font);
+    let carried = FontChoice {
+        families: vec![CARRIED_MATH.to_owned()],
+        ..style.math.font.clone()
+    };
+    let found = asked.or_else(|| book.resolve(&carried));
+    let said = if found.is_none() {
+        "no math font in this stack is installed, so math is shown as written".to_owned()
+    } else {
+        format!("no math font in this stack is installed here, so math is set in {CARRIED_MATH}")
+    };
+    let missing = asked
+        .is_none()
+        .then(|| Issue::new(style.math.font.families.join(", "), said));
+
+    (found, missing)
+}
+
 /// Where a block is set: its left edge and its width.
 #[derive(Clone, Copy)]
 struct Frame {
@@ -79,14 +106,8 @@ impl<'a> Flow<'a> {
         project: &'a Project,
         document: &'a Document,
     ) -> Self {
-        let math_font = book.resolve(&style.math.font);
-        let mut issues = Vec::new();
-        if math_font.is_none() {
-            issues.push(Issue::new(
-                style.math.font.families.join(", "),
-                "no math font in this stack is installed, so math is shown as written",
-            ));
-        }
+        let (math_font, missing) = math_font(style, book);
+        let issues = missing.into_iter().collect();
 
         Self {
             style,
@@ -1582,7 +1603,7 @@ impl MathFonts {
     /// The faces `style` names, as installed in `book`.
     pub(crate) fn of(style: &Style, book: &mut FontBook) -> Self {
         Self {
-            math: book.resolve(&style.math.font),
+            math: math_font(style, book).0,
         }
     }
 }
@@ -1856,6 +1877,28 @@ mod tests {
         let inline = set_math(&mut setter, &style, fonts, tex, 11.0, false).0;
         let display = set_math(&mut setter, &style, fonts, tex, 11.0, true).0;
         assert!(display.ascent + display.descent > inline.ascent + inline.descent);
+    }
+
+    #[test]
+    fn math_whose_fonts_are_missing_is_set_in_the_carried_font_and_said() {
+        let mut style = Style::from_profile(&crate::project::Profile::defaults()).0;
+        style.math.font.families = vec!["A Math Font Nowhere".to_owned()];
+        let mut book = FontBook::new();
+        let (found, missing) = math_font(&style, &mut book);
+        let carried = book.resolve(&FontChoice {
+            families: vec![CARRIED_MATH.to_owned()],
+            ..style.math.font.clone()
+        });
+        assert_eq!(found, carried, "set in the carried font");
+        assert!(found.is_some());
+        let issue = missing.expect("the missing font is said");
+        assert!(issue.message.contains(CARRIED_MATH), "{}", issue.message);
+
+        let style = Style::from_profile(&crate::project::Profile::defaults()).0;
+        assert!(
+            math_font(&style, &mut book).1.is_none(),
+            "nothing said when it is there"
+        );
     }
 
     #[test]
