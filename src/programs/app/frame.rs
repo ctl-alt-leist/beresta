@@ -268,11 +268,12 @@ fn read_back(
         clippy::cast_possible_truncation,
         reason = "a row is a few thousand bytes"
     )]
-    let pixels = mapped
-        .chunks(padded as usize)
-        .flat_map(|line| &line[..row as usize])
-        .copied()
-        .collect();
+    // Row by row, a copy of each whole row: a frame is millions of bytes,
+    // and copying them one at a time took most of an iPad's frame.
+    let mut pixels = Vec::with_capacity(row as usize * height as usize);
+    for line in mapped.chunks(padded as usize) {
+        pixels.extend_from_slice(&line[..row as usize]);
+    }
 
     Ok(pixels)
 }
