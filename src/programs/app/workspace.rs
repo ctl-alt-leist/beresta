@@ -2399,8 +2399,9 @@ impl Workspace {
     }
 
     /// Takes in files changed on disk: the tree is read again when a file
-    /// appeared or went, the open note takes in an edit made elsewhere, and
-    /// a changed profile sets it again. True when anything shown changed.
+    /// appeared or went, the open note takes in an edit made elsewhere, a
+    /// changed profile sets it again, and the library reads itself again.
+    /// True when anything shown changed.
     pub fn take_in(&mut self, paths: &[PathBuf]) -> bool {
         let is_shown = |path: &Path| {
             !path
@@ -2474,7 +2475,24 @@ impl Workspace {
             self.refresh_reading();
         }
 
-        tree_changed || note_changed || pages_changed || file_changed.is_some() || reading_changed
+        // The library reads its catalog again, and sees which files are
+        // here, when any of its files changed: a work's file arriving by a
+        // sync is drawn as here at once.
+        let library_changed = self.library.as_mut().is_some_and(|view| {
+            let root = &view.library.root;
+            let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+            let is_changed = paths
+                .iter()
+                .any(|path| path.starts_with(root) || path.starts_with(&real));
+            is_changed && view.reload().is_ok()
+        });
+
+        tree_changed
+            || note_changed
+            || pages_changed
+            || file_changed.is_some()
+            || reading_changed
+            || library_changed
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -3230,6 +3248,26 @@ mod tests {
             std::fs::canonicalize(shown).expect("there"),
             std::fs::canonicalize(library.path().join("page.pdf")).expect("there")
         );
+    }
+
+    #[test]
+    fn a_work_whose_file_arrives_is_drawn_as_here() {
+        let folder = crate::library::tests::library_of_three();
+        let file = folder.path().join("page.pdf");
+        std::fs::remove_file(&file).expect("not yet here");
+        let mut workspace = Workspace::new(folder.path(), (1200.0, 800.0));
+        let is_here = |workspace: &Workspace| {
+            let view = workspace.library.as_ref().expect("the library");
+            let work = view.library.work("page-1993").expect("page");
+            view.is_here(work)
+        };
+        assert!(!is_here(&workspace));
+
+        std::fs::write(&file, "%PDF-1.7\n").expect("arrived");
+        // Told by its real path, as a sync and the watcher tell it.
+        let real = std::fs::canonicalize(&file).expect("there");
+        assert!(workspace.take_in(&[real]));
+        assert!(is_here(&workspace));
     }
 
     #[test]

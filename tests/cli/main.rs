@@ -1,6 +1,6 @@
 //! The `beresta` command, run as the writer runs it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn repository() -> PathBuf {
@@ -217,6 +217,24 @@ fn device(place: &std::path::Path, name: &str, cloud: &std::path::Path) -> (Path
     (folder, projects)
 }
 
+/// Every file under `folder`, at any depth.
+fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+
+    files
+}
+
 #[test]
 fn history_names_restores_and_syncs_a_project() {
     let place = tempfile::tempdir().expect("a temporary directory");
@@ -258,8 +276,18 @@ fn history_names_restores_and_syncs_a_project() {
         "{}",
         stdout(&started)
     );
+    let pdf = b"%PDF-1.7 a book\n";
+    std::fs::create_dir_all(book.join("+papers")).expect("a folder");
+    std::fs::write(book.join("+papers/book.pdf"), pdf).expect("written");
     let sent = on_desk(&["sync"]);
     assert!(sent.status.success(), "{}", stdout(&sent));
+    // The book's upload is not made yet; the note does not wait for it.
+    let name = beresta::history::store::ObjectName::of(pdf).to_string();
+    let object = files_under(&cloud)
+        .into_iter()
+        .find(|path| path.file_name().is_some_and(|file| file == &name[2..]))
+        .expect("the book's object");
+    std::fs::remove_file(&object).expect("held back");
     assert!(
         stdout(&sent).starts_with("Physics/Book: sent "),
         "{}",
@@ -267,7 +295,7 @@ fn history_names_restores_and_syncs_a_project() {
     );
     let received = beresta_as(&pad_projects, "pad", &pad, &["sync"]);
     assert!(
-        stdout(&received).contains("wrote 1 files"),
+        stdout(&received).contains("wrote 1 files, 1 on the way"),
         "{}",
         stdout(&received)
     );
