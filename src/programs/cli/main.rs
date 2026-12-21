@@ -111,6 +111,102 @@ enum Command {
         #[arg(long, value_name = "SWITCH")]
         background: Option<Switch>,
     },
+    /// The library of works to read and cite: what is in it, with no
+    /// action named.
+    Library {
+        /// The library's folder; the one in the projects folder when none is
+        /// given.
+        #[arg(long, global = true, value_name = "FOLDER")]
+        at: Option<PathBuf>,
+        #[command(subcommand)]
+        action: Option<LibraryAction>,
+    },
+}
+
+/// What to do with the library.
+#[derive(Subcommand)]
+enum LibraryAction {
+    /// List the works whose handle, year, authors, title, publication, or
+    /// tags hold every word given.
+    Find {
+        /// Words, each to be found in a work.
+        words: Vec<String>,
+        #[command(flatten)]
+        among: Among,
+    },
+    /// List the tags among the works a search finds, the most carried first.
+    Tags {
+        /// Words, each to be found in a work.
+        words: Vec<String>,
+        #[command(flatten)]
+        among: Among,
+    },
+    /// Report works whose files are missing, words the vocabulary lacks,
+    /// handles given twice, and files no work names.
+    Check,
+    /// Show the renames a name pattern would make, such as
+    /// {year}_{authors}_{title}; with --apply, make them.
+    Names {
+        /// The pattern; the library's own when none is given.
+        pattern: Option<String>,
+        /// Rename the files, and keep the pattern as the library's.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// List the groups, or show, make, change, or delete one.
+    Group {
+        /// The group's name.
+        name: Option<String>,
+        /// Add these works, by handle, making the group when it is new.
+        #[arg(long, num_args = 1.., requires = "name")]
+        add: Vec<String>,
+        /// Take these works out.
+        #[arg(long, num_args = 1.., requires = "name")]
+        remove: Vec<String>,
+        /// Give the group this name.
+        #[arg(long, requires = "name")]
+        rename: Option<String>,
+        /// Delete the group; its works and their files stay.
+        #[arg(long, requires = "name", conflicts_with_all = ["add", "remove", "rename"])]
+        delete: bool,
+    },
+    /// Cite a work in a project: copy its entry into the project's
+    /// references.
+    Cite {
+        /// The work's handle.
+        handle: String,
+        /// A file or directory inside the project.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+}
+
+/// Which works a search looks among.
+#[derive(Args)]
+struct Among {
+    /// Only works carrying this tag; given again, every tag.
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// Only the books.
+    #[arg(long, conflicts_with = "articles")]
+    books: bool,
+    /// Only what is not a book.
+    #[arg(long)]
+    articles: bool,
+    /// Only the works of this group.
+    #[arg(long)]
+    group: Option<String>,
+}
+
+impl Among {
+    fn query(&self, words: &[String]) -> beresta::library::Query {
+        beresta::library::Query {
+            text: words.join(" "),
+            tags: self.tags.clone(),
+            shelf: commands::library::shelf(self.books, self.articles),
+            group: self.group.clone(),
+        }
+    }
 }
 
 /// On or off.
@@ -147,8 +243,55 @@ enum Failure {
     Build(#[from] beresta::build::BuildError),
     #[error(transparent)]
     History(#[from] beresta::history::HistoryError),
+    #[error(transparent)]
+    Library(#[from] beresta::library::LibraryError),
+    #[error("no library was found: name one with --at")]
+    NoLibrary,
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
+}
+
+fn library_action(
+    library: &mut beresta::library::Library,
+    action: Option<&LibraryAction>,
+    output: &mut impl Write,
+) -> Result<ExitCode, Failure> {
+    use commands::library;
+
+    let status = match action {
+        None => library::summary(library, output)?,
+        Some(LibraryAction::Find { words, among }) => {
+            library::find(library, &among.query(words), output)?
+        }
+        Some(LibraryAction::Tags { words, among }) => {
+            library::tags(library, &among.query(words), output)?
+        }
+        Some(LibraryAction::Check) => library::check(library, output)?,
+        Some(LibraryAction::Names { pattern, apply }) => {
+            library::names(library, pattern.as_deref(), *apply, output)?
+        }
+        Some(LibraryAction::Group {
+            name,
+            add,
+            remove,
+            rename,
+            delete,
+        }) => {
+            let change = name.as_deref().map(|name| library::GroupChange {
+                name,
+                add,
+                remove,
+                rename: rename.as_deref(),
+                delete: *delete,
+            });
+            library::group(library, change.as_ref(), output)?
+        }
+        Some(LibraryAction::Cite { handle, project }) => {
+            library::cite(library, handle, project, output)?
+        }
+    };
+
+    Ok(status)
 }
 
 fn run(command: &Command) -> Result<ExitCode, Failure> {
@@ -217,6 +360,14 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
                 }
                 _ => commands::sync::once(path.as_deref(), &mut output)?,
             })
+        }
+        Command::Library { at, action } => {
+            let root = match at {
+                Some(at) => Some(at.clone()),
+                None => beresta::library::of_device(&beresta::history::Settings::load()?),
+            };
+            let mut library = beresta::library::Library::open(&root.ok_or(Failure::NoLibrary)?)?;
+            Ok(library_action(&mut library, action.as_ref(), &mut output)?)
         }
     }?;
     output.flush()?;

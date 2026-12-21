@@ -15,6 +15,7 @@ pub mod document;
 pub mod editor;
 pub mod history;
 pub mod issues;
+pub mod library;
 pub mod log;
 pub mod project;
 

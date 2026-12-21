@@ -453,6 +453,7 @@ name = "beresta"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "deunicode",
  "fontdb 0.24.0",
  "hypher",
  "image",
@@ -949,6 +950,12 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "deunicode"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abd57806937c9cc163efc8ea3910e00a62e2aeb0b8119f1793a978088f8f6b04"
 
 [[package]]
 name = "dispatch"

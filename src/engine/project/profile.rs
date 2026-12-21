@@ -28,7 +28,8 @@ use crate::defaults::{self, BASE_TABLE, Builtin, DEFAULTS_FOLDER, Shelf};
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
 use crate::project::paths::{
-    DOCUMENT_FILE, LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY, PROJECT_FILE,
+    DOCUMENT_FILE, LEXICON_DIRECTORY, LIBRARY_FILE, PROFILES_DIRECTORY, PROJECT_DIRECTORY,
+    PROJECT_FILE,
 };
 
 /// Where a project's lexicon was kept before it was a folder.
@@ -594,6 +595,7 @@ pub fn misplaced(root: &Path) -> Vec<Issue> {
             let home = if name == OLD_LEXICON_FILE {
                 Some(LEXICON_DIRECTORY)
             } else if name != PROJECT_FILE
+                && name != LIBRARY_FILE
                 && path
                     .extension()
                     .is_some_and(|extension| extension == "toml")
@@ -1275,6 +1277,8 @@ mod tests {
         std::fs::write(root.path().join(".beresta/notes.md"), "").unwrap();
         // The project's own file, its id and whether it syncs, is no profile.
         std::fs::write(root.path().join(".beresta/project.toml"), "").unwrap();
+        // Nor is the file that makes a folder a library.
+        std::fs::write(root.path().join(".beresta/library.toml"), "").unwrap();
         let issues = misplaced(root.path());
         let origins: Vec<&str> = issues.iter().map(|issue| issue.origin.as_str()).collect();
 
