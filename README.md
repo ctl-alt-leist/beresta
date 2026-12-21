@@ -38,6 +38,9 @@ Old East Slavic, in early Cyrillic letters:
   bucket, or WebDAV, with no server to run. The projects stay wherever the writer keeps them, out of iCloud; only their
   histories pass through iCloud Drive › Beresta, to the Mac and the iPad alike. See
   [History and Sync](docs/8.%20History%20and%20Sync.md).
+- **A library to read and cite from.** The papers and books a writer reads are kept in one library folder, searched by
+  words and tags and gathered into groups, opened to read, and cited into a note, its entry copied into the project. It
+  syncs as a project does. See [The Library](docs/12.%20The%20Library.md).
 
 A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
 [source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
