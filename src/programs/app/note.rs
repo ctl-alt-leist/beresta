@@ -1388,7 +1388,7 @@ mod tests {
         let control = Modifiers::CONTROL;
         let back = Modifiers::CONTROL | Modifiers::SHIFT;
         assert_eq!(
-            action(&Key::Character("e".into()), Some("\u{5}"), control),
+            action(&Key::Character("m".into()), Some("\r"), control),
             jump(Landmark::Equation, true)
         );
         assert_eq!(
@@ -1399,10 +1399,14 @@ mod tests {
             action(&Key::Character("q".into()), Some("q"), control),
             Action::Nothing
         );
-        // ⌘E still makes inline math.
+        // ⌘M makes inline math, and ⌘L no list.
         assert_eq!(
-            action(&Key::Character("e".into()), Some("e"), Modifiers::COMMAND),
+            action(&Key::Character("m".into()), Some("m"), Modifiers::COMMAND),
             Action::Run(Command::Math)
+        );
+        assert_ne!(
+            action(&Key::Character("l".into()), Some("l"), Modifiers::COMMAND),
+            Action::Run(Command::BulletList)
         );
     }
 

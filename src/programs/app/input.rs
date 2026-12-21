@@ -10,7 +10,7 @@ use crate::keys::{Key, NamedKey};
 use crate::menus::{Choice, Deed, Press};
 use crate::note::{self, Action, NotePane};
 use crate::view::{LINE, PageView};
-use crate::workspace::{DEFAULT_ZOOM, FieldChange, Focus, Workspace, ZOOM_STEPS};
+use crate::workspace::{DEFAULT_ZOOM, Desk, FieldChange, Focus, Workspace, ZOOM_STEPS};
 
 /// The system's clipboard, as the shell reaches it.
 pub trait Clipboard {
@@ -79,8 +79,11 @@ impl Workspace {
         } else if letter == "h" && modifiers.shift {
             self.toggle_outline();
             true
-        } else if letter == "b" && modifiers.shift {
+        } else if letter == "l" && modifiers.shift {
             self.toggle_library();
+            true
+        } else if letter == "e" && modifiers.shift {
+            self.show_desk(Desk::Editor);
             true
         } else if letter == "g" && self.find.is_some() {
             self.step_find(!modifiers.shift);
@@ -108,7 +111,7 @@ impl Workspace {
         } else if let Some(step) = zoom_key(self.zoom_step, &press.key, command) {
             self.zoom_to(step);
             true
-        } else if letter == "r" && !modifiers.shift {
+        } else if letter == "r" && modifiers.shift {
             self.toggle_reading();
             true
         } else if self.reading.is_some() {
@@ -524,12 +527,18 @@ pub(crate) mod tests {
         workspace.key(&named(NamedKey::Escape, none), &mut clipboard);
         assert!(workspace.is_library_shown());
         let shift = COMMAND | crate::keys::Modifiers::SHIFT;
-        workspace.key(&Press::of("b", shift), &mut clipboard);
+        workspace.key(&Press::of("l", COMMAND), &mut clipboard);
+        assert!(workspace.is_library_shown(), "⌘L, with ⇧, is the library's");
+        workspace.key(&Press::of("l", shift), &mut clipboard);
         assert!(!workspace.is_library_shown());
         assert_eq!(workspace.focus, Focus::Note);
-        workspace.key(&Press::of("b", shift), &mut clipboard);
+        workspace.key(&Press::of("l", shift), &mut clipboard);
         assert!(workspace.is_library_shown());
         assert_eq!(workspace.focus, Focus::Library);
+        // ⌘⇧E leaves the library for the editor, as from the reader and pages.
+        workspace.key(&Press::of("e", shift), &mut clipboard);
+        assert!(!workspace.is_library_shown());
+        assert_eq!(workspace.shown().desk, Desk::Editor);
     }
 
     #[test]
