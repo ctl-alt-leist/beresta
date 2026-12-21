@@ -923,7 +923,7 @@ impl History {
             let is_current = self.index.is_current(&path, &file)?;
             match (new, is_current) {
                 (Some(blob), true) => {
-                    write_atomically(&file, &self.store.get(blob)?)?;
+                    self.store.copy_out(blob, &file)?;
                     self.index.record(&path, &file, blob)?;
                     written.push(path);
                 }
