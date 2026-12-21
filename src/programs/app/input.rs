@@ -79,6 +79,9 @@ impl Workspace {
         } else if letter == "h" && modifiers.shift {
             self.toggle_outline();
             true
+        } else if letter == "b" && modifiers.shift {
+            self.toggle_library();
+            true
         } else if letter == "g" && self.find.is_some() {
             self.step_find(!modifiers.shift);
             true
@@ -87,6 +90,11 @@ impl Workspace {
             true
         } else if self.focus == Focus::Search && !command {
             search_key(self, press);
+            true
+        } else if self.focus == Focus::Library
+            && (!command || press.key == Key::Named(NamedKey::Enter))
+        {
+            library_key(self, press, command);
             true
         } else if is_open_vault_key {
             self.wants_vault = true;
@@ -304,6 +312,69 @@ fn search_key(workspace: &mut Workspace, press: &Press) {
     }
 }
 
+/// A key while the library has the keyboard: the arrows choose a work,
+/// Enter opens it, and ⌘Enter cites it in the note beneath; Escape lets go
+/// of a name being written, then of the words sought, and then of the
+/// library, when a note lies beneath it. The rest write.
+fn library_key(workspace: &mut Workspace, press: &Press, command: bool) {
+    let height = workspace.desk().3;
+    let naming = workspace
+        .library
+        .as_ref()
+        .is_some_and(|view| view.naming.is_some());
+    let chosen = workspace
+        .library
+        .as_ref()
+        .and_then(|view| view.chosen().map(|work| work.handle.clone()));
+    let has_query = workspace
+        .library
+        .as_ref()
+        .is_some_and(|view| !view.query.is_empty());
+    match &press.key {
+        Key::Named(NamedKey::Escape) if naming => {
+            if let Some(view) = workspace.library.as_mut() {
+                view.naming = None;
+            }
+        }
+        Key::Named(NamedKey::Escape) if has_query => {
+            if let Some(view) = workspace.library.as_mut() {
+                view.query.clear();
+                view.find();
+            }
+        }
+        Key::Named(NamedKey::Escape) => {
+            if workspace.is_showing() {
+                workspace.toggle_library();
+            }
+        }
+        Key::Named(NamedKey::Enter) if naming => workspace.commit_library_naming(),
+        Key::Named(NamedKey::Enter) => {
+            if let Some(handle) = chosen {
+                if command {
+                    workspace.cite_work(&handle);
+                } else {
+                    workspace.open_work(&handle);
+                }
+            }
+        }
+        Key::Named(NamedKey::ArrowDown) => {
+            if let Some(view) = workspace.library.as_mut() {
+                view.step(1, height);
+            }
+        }
+        Key::Named(NamedKey::ArrowUp) => {
+            if let Some(view) = workspace.library.as_mut() {
+                view.step(-1, height);
+            }
+        }
+        _ => {
+            if let Some(change) = field_change(press) {
+                workspace.edit_library(&change);
+            }
+        }
+    }
+}
+
 /// What a key does to a note, reaching the clipboard for copy, cut, and
 /// paste; false when it does nothing.
 fn note_key(pane: &mut NotePane, press: &Press, clipboard: &mut dyn Clipboard) -> bool {
@@ -349,13 +420,14 @@ fn reading_key(workspace: &mut Workspace, key: &Key, command: bool) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::menus::COMMAND;
+    use crate::workspace::Focus;
 
     /// A clipboard of its own, for a test.
     #[derive(Default)]
-    struct Held(Option<String>);
+    pub struct Held(pub Option<String>);
 
     impl Clipboard for Held {
         fn text(&mut self) -> Option<String> {
@@ -412,6 +484,91 @@ mod tests {
         assert_eq!(
             workspace.choose(Choice::SyncNow, &mut clipboard),
             Chosen::Shell(Deed::SyncNow)
+        );
+    }
+
+    fn named(key: NamedKey, modifiers: crate::keys::Modifiers) -> Press {
+        Press {
+            key: Key::Named(key),
+            text: None,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn a_library_opens_to_its_works_and_its_keys_find_them_and_let_go() {
+        let folder = crate::library::tests::library_of_three();
+        let mut workspace = Workspace::new(folder.path(), (1200.0, 800.0));
+        let mut clipboard = Held::default();
+        assert_eq!(workspace.desk_shows(), crate::workspace::Desk::Library);
+        assert_eq!(workspace.focus, Focus::Library);
+        assert_eq!(workspace.title(), workspace.vault.name());
+        for letter in ["q", "u", "a", "n"] {
+            workspace.key(&Press::typed(letter), &mut clipboard);
+        }
+        let view = workspace.library.as_ref().expect("the library");
+        assert_eq!(view.query, "quan");
+        assert_eq!(view.found.len(), 2);
+        let none = crate::keys::Modifiers::NONE;
+        workspace.key(&named(NamedKey::ArrowDown, none), &mut clipboard);
+        assert_eq!(
+            workspace.library.as_ref().map(|view| view.selected),
+            Some(1)
+        );
+        workspace.key(&named(NamedKey::Escape, none), &mut clipboard);
+        assert_eq!(
+            workspace.library.as_ref().map(|view| view.found.len()),
+            Some(3)
+        );
+        // With nothing beneath it, the library stays.
+        workspace.key(&named(NamedKey::Escape, none), &mut clipboard);
+        assert!(workspace.is_library_shown());
+        let shift = COMMAND | crate::keys::Modifiers::SHIFT;
+        workspace.key(&Press::of("b", shift), &mut clipboard);
+        assert!(!workspace.is_library_shown());
+        assert_eq!(workspace.focus, Focus::Note);
+        workspace.key(&Press::of("b", shift), &mut clipboard);
+        assert!(workspace.is_library_shown());
+        assert_eq!(workspace.focus, Focus::Library);
+    }
+
+    #[test]
+    fn command_enter_cites_the_chosen_work_in_the_note_and_its_project() {
+        let library = crate::library::tests::library_of_three();
+        let project = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir_all(project.path().join(".beresta/profiles")).expect("made");
+        let note = project.path().join("One.md");
+        std::fs::write(&note, "See .\n").expect("written");
+        let mut workspace = Workspace::new(project.path(), (1200.0, 800.0));
+        let mut clipboard = Held::default();
+        workspace.open(&note);
+        if let Some(pane) = workspace.note.as_mut() {
+            pane.select(4, 4, 600.0);
+        }
+        workspace.show_library_at(library.path());
+        assert_eq!(
+            workspace.title(),
+            format!("Library — {}", workspace.vault.name())
+        );
+        for letter in ["z", "e", "e"] {
+            workspace.key(&Press::typed(letter), &mut clipboard);
+        }
+        workspace.key(&named(NamedKey::Enter, COMMAND), &mut clipboard);
+        assert!(!workspace.is_library_shown());
+        assert_eq!(workspace.focus, Focus::Note);
+        let text = workspace
+            .note
+            .as_ref()
+            .map(|pane| pane.editor.text().to_owned());
+        assert_eq!(text.as_deref(), Some("See [@zee-2010]."));
+        let references =
+            std::fs::read_to_string(project.path().join("+references.toml")).expect("written");
+        assert!(references.contains("handle = \"zee-2010\""), "{references}");
+        let document =
+            std::fs::read_to_string(project.path().join("+document.toml")).expect("written");
+        assert!(
+            document.contains("references = \"+references.toml\""),
+            "{document}"
         );
     }
 

@@ -31,6 +31,8 @@ pub enum Offer {
     Ignore(String),
     /// Sets the notes through the profile of this name.
     Profile(String),
+    /// Does something with a work of the library, or a group.
+    Library(crate::library::LibraryOffer),
 }
 
 /// A menu beside the pointer: each item's text, and what it does, or
