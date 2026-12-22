@@ -1099,6 +1099,32 @@ impl Setting<'_, '_, '_> {
         limits: Option<bool>,
         mode: Mode,
     ) -> MathBox {
+        match base {
+            // TeX gives an accented letter's scripts to the letter and sets
+            // the accent over it, so that the scripts of x̂ stand where
+            // those of x do, not above the accent.
+            Node::Accent {
+                accent,
+                is_wide,
+                base: letter,
+            } if is_single_glyph(letter) => {
+                let alone = self.node(letter, mode.cramped());
+                let scripted = self.scripts(letter, sub, sup, primes, limits, mode);
+                self.accent_on(*accent, *is_wide, letter, alone, Some(scripted), mode)
+            }
+            _ => self.scripts_on(base, sub, sup, primes, limits, mode),
+        }
+    }
+
+    fn scripts_on(
+        &mut self,
+        base: &Node,
+        sub: Option<&Node>,
+        sup: Option<&Node>,
+        primes: usize,
+        limits: Option<bool>,
+        mode: Mode,
+    ) -> MathBox {
         let base_box = self.node(base, mode);
         // A math font draws its primes raised and small already, so they are
         // set at the base's own size: shrunk and lifted again as a
@@ -1471,8 +1497,24 @@ impl Setting<'_, '_, '_> {
     }
 
     fn accent(&mut self, accent: char, is_wide: bool, base: &Node, mode: Mode) -> MathBox {
-        let constants = self.font.constants;
         let inner = self.node(base, mode.cramped());
+
+        self.accent_on(accent, is_wide, base, inner, None, mode)
+    }
+
+    /// The accent set over `inner`, the base laid out alone, and placed by
+    /// it; what is drawn under the accent is `scripted`, the base with its
+    /// scripts, when it has them.
+    fn accent_on(
+        &mut self,
+        accent: char,
+        is_wide: bool,
+        base: &Node,
+        inner: MathBox,
+        scripted: Option<MathBox>,
+        mode: Mode,
+    ) -> MathBox {
+        let constants = self.font.constants;
         let color = self.typesetter.settings.color;
 
         match accent {
@@ -1504,7 +1546,7 @@ impl Setting<'_, '_, '_> {
                     -(inner.descent + gap + thickness)
                 };
                 let mut set = MathBox::default();
-                set.place(inner, 0.0, 0.0);
+                set.place(scripted.unwrap_or(inner), 0.0, 0.0);
                 set.rule(0.0, y, width, thickness, color);
                 if is_over {
                     set.ascent += extra;
@@ -1534,10 +1576,13 @@ impl Setting<'_, '_, '_> {
                 let raise = (inner.ascent - base_height)
                     .max(0.0)
                     .max(inner.ascent + clearance + mark.descent);
-                let width = inner.width;
-                let italic = inner.italic;
+                let (width, italic) = scripted
+                    .as_ref()
+                    .map_or((inner.width, inner.italic), |under| {
+                        (under.width, under.italic)
+                    });
                 let mut set = MathBox::default();
-                set.place(inner, 0.0, 0.0);
+                set.place(scripted.unwrap_or(inner), 0.0, 0.0);
                 set.place(mark, base_center - mark_center, raise);
                 set.width = width;
                 set.italic = italic;
@@ -1962,6 +2007,50 @@ mod tests {
             }
             let set = setting.character('漢', Mode::TEXT);
             assert_ne!(font_of(&set), Some(math_font), "not in the math font");
+        });
+    }
+
+    #[test]
+    fn an_accented_letters_scripts_stand_where_the_letters_own_do() {
+        with_setting(|setting| {
+            for mode in [Mode::TEXT, Mode::DISPLAY] {
+                for (plain, accented) in [
+                    ("E^2", "\\hat{E}^2"),
+                    ("G^2", "\\tilde{G}^2"),
+                    ("E_n^2", "\\bar{E}_n^2"),
+                    ("x'", "\\dot{x}'"),
+                ] {
+                    let alone = setting.list(&parse(plain), mode);
+                    let set = setting.list(&parse(accented), mode);
+                    let last = plain.chars().last().expect("a script");
+                    let script = if last == '\'' { '′' } else { last };
+                    let (x, y) = origin_of(&alone, script);
+                    let (accented_x, accented_y) = origin_of(&set, script);
+                    assert!(
+                        (accented_x - x).abs() < 1e-4 && (accented_y - y).abs() < 1e-4,
+                        "{accented}: ({accented_x}, {accented_y}) against ({x}, {y})"
+                    );
+                    assert!(
+                        (set.width - alone.width).abs() < 1e-4,
+                        "{accented} is as wide"
+                    );
+                }
+            }
+            // The accent sits where it does over the letter alone.
+            let hat_of = |set: &MathBox| {
+                set.items
+                    .iter()
+                    .find_map(|item| match item {
+                        MathItem::Run { x, y, run } if run.text.contains('\u{302}') => {
+                            Some((*x, *y))
+                        }
+                        _ => None,
+                    })
+                    .expect("the accent is set")
+            };
+            let alone = setting.list(&parse("\\hat{E}"), Mode::TEXT);
+            let set = setting.list(&parse("\\hat{E}^2"), Mode::TEXT);
+            assert_eq!(hat_of(&alone), hat_of(&set));
         });
     }
 
