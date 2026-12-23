@@ -1679,6 +1679,26 @@ impl Workspace {
         }
     }
 
+    /// The vault after a sync moved projects, each from where it was to
+    /// where it is now, following a move made on another device: the open
+    /// note follows as it does a move made here. Its file is already at the
+    /// new place, so the note is pointed there first, and saved there,
+    /// never at the old.
+    pub fn follow_moves(&mut self, moved: &[(PathBuf, PathBuf)]) {
+        for (from, to) in moved {
+            if let Some(pane) = self.note.as_mut()
+                && let Some(path) = files::moved(&pane.path, from, to)
+            {
+                let old = std::mem::replace(&mut pane.path, path);
+                self.save();
+                if let Some(pane) = self.note.as_mut() {
+                    pane.path = old;
+                }
+            }
+            self.follow_move(from, to);
+        }
+    }
+
     /// Moves `path` to the Trash, closing the open note when it goes with
     /// it.
     fn trash(&mut self, path: &Path) {
@@ -4048,6 +4068,33 @@ mod tests {
         workspace.open(&root.path().join("2. Two.md"));
 
         (root, workspace, two)
+    }
+
+    #[test]
+    fn a_project_moved_by_a_sync_takes_the_open_note_and_its_unsaved_words_with_it() {
+        let (root, mut workspace) = workspace(&["Old/Book/.beresta/", "Old/Book/1. One.md"]);
+        let from = root.path().join("Old/Book");
+        let to = root.path().join("New/Book");
+        workspace.open(&from.join("1. One.md"));
+        if let Some(pane) = workspace.note.as_mut() {
+            pane.go_to(0, 600.0);
+            pane.paste("Unsaved. ", Instant::now());
+            assert!(pane.is_dirty(), "the words are not yet saved");
+        }
+        // The sync moved the folder while the note had words not yet saved.
+        std::fs::create_dir_all(root.path().join("New")).expect("made");
+        std::fs::rename(&from, &to).expect("moved");
+        std::fs::remove_dir(root.path().join("Old")).expect("left empty");
+
+        workspace.follow_moves(&[(from.clone(), to.clone())]);
+
+        assert_eq!(workspace.note_path(), Some(to.join("1. One.md")));
+        let saved = std::fs::read_to_string(to.join("1. One.md")).expect("saved");
+        assert!(saved.contains("Unsaved. "), "{saved}");
+        assert!(
+            !root.path().join("Old").exists(),
+            "nothing is written at the old place"
+        );
     }
 
     #[test]

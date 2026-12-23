@@ -228,6 +228,9 @@ pub enum LogEntry {
     /// Where the project sits in the device's vault, from the vault's
     /// folder.
     Place(String),
+    /// The writer moved the project on the device, at this time, to this
+    /// place in its vault: what the other devices follow.
+    Moved(u64, String),
 }
 
 impl LogEntry {
@@ -237,6 +240,7 @@ impl LogEntry {
             Self::Head(revision) => format!("head {revision}\n"),
             Self::Name(revision, name) => format!("name {revision} {name}\n"),
             Self::Place(place) => format!("place {place}\n"),
+            Self::Moved(time, place) => format!("moved {time} {place}\n"),
         }
     }
 
@@ -251,6 +255,13 @@ impl LogEntry {
                 Ok(Self::Name(revision.parse()?, name.to_owned()))
             }
             "place" => Ok(Self::Place(value.to_owned())),
+            "moved" => {
+                let (time, place) = value.split_once(' ').ok_or_else(corrupt)?;
+                Ok(Self::Moved(
+                    time.parse().map_err(|_| corrupt())?,
+                    place.to_owned(),
+                ))
+            }
             _ => Err(corrupt()),
         }
     }
@@ -286,7 +297,17 @@ impl Log {
     #[must_use]
     pub fn place(&self) -> Option<&str> {
         self.entries.iter().rev().find_map(|entry| match entry {
-            LogEntry::Place(place) => Some(place.as_str()),
+            LogEntry::Place(place) | LogEntry::Moved(_, place) => Some(place.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The last time the writer moved the project on the device, and where
+    /// to, if they ever did.
+    #[must_use]
+    pub fn last_move(&self) -> Option<(u64, &str)> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            LogEntry::Moved(time, place) => Some((*time, place.as_str())),
             _ => None,
         })
     }

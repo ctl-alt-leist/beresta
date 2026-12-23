@@ -495,7 +495,10 @@ fn citing_in_a_document_adds_to_the_nearest_references_of_its_project() {
             .contains("dirac-1930"),
         "the project's references take it"
     );
-    assert!(!paper.join(REFERENCES_FILE).exists(), "the paper makes none of its own");
+    assert!(
+        !paper.join(REFERENCES_FILE).exists(),
+        "the paper makes none of its own"
+    );
     assert_eq!(
         fs::read_to_string(paper.join("+document.toml")).expect("read"),
         "[document]\n",
@@ -503,7 +506,9 @@ fn citing_in_a_document_adds_to_the_nearest_references_of_its_project() {
     );
     let found = crate::project::Project::open(&paper, None).expect("opened");
     assert!(
-        found.bibliography.is_some_and(|bibliography| bibliography.get("dirac-1930").is_some()),
+        found
+            .bibliography
+            .is_some_and(|bibliography| bibliography.get("dirac-1930").is_some()),
         "and reads it as its own"
     );
 }

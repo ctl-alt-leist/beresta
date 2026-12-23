@@ -844,6 +844,7 @@ impl Shell {
             .iter()
             .map(|path| vault.join(path))
             .collect();
+        inner.workspace.follow_moves(&outcome.moved);
         inner.workspace.take_in(&changed);
         inner.workspace.light.end(Instant::now(), &outcome);
         drop(inner);

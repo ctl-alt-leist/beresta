@@ -219,6 +219,9 @@ pub struct Sync {
     pub root: PathBuf,
     /// What came of it.
     pub outcome: Outcome,
+    /// Where the project was before this sync moved it, following a move
+    /// the writer made on another device.
+    pub moved_from: Option<PathBuf>,
 }
 
 /// How many directories a search for projects looks in: more than any
@@ -361,6 +364,10 @@ pub fn locate(
 pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
     // A failure to bring one in leaves it for the next sync, like any other.
     drop(join(settings, device));
+    // A project made by hand in the projects folder, never told whether to
+    // sync, syncs: after joining, so one standing at the place of a project
+    // from another device is taken as that one rather than started anew.
+    drop(start_unstarted(settings, device));
     let synced = match locate(settings) {
         Ok(located) => located
             .into_iter()
@@ -369,12 +376,14 @@ pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
                 None => Sync {
                     root: last,
                     outcome: Outcome::Missing,
+                    moved_from: None,
                 },
             })
             .collect(),
         Err(error) => vec![Sync {
             root: PathBuf::new(),
             outcome: Outcome::Failed(error.to_string()),
+            moved_from: None,
         }],
     };
 
@@ -382,22 +391,38 @@ pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
 }
 
 /// Syncs the project at `root`, as `device`, through its folder within the
-/// sync folder, if it syncs and no other sync of it is under way.
+/// sync folder, if it syncs and no other sync of it is under way, and moves
+/// it where the writer last moved it on another device, when that place is
+/// free.
 #[must_use]
 pub fn sync_project(settings: &Settings, device: &Device, root: &Path) -> Sync {
+    let mut moved_from = None;
+    let mut now = root.to_path_buf();
     let outcome = if project_syncs(root) {
         match locked(root, || synced(settings, device, root)) {
-            Ok(Some((report, left))) => Outcome::Synced(report, left),
+            Ok(Some((report, left, moved))) => {
+                if let Some(moved) = moved {
+                    moved_from = Some(root.to_path_buf());
+                    now = moved;
+                }
+                Outcome::Synced(report, left)
+            }
             Ok(None) => Outcome::Busy,
             Err(error) => Outcome::Failed(error.to_string()),
         }
     } else {
         Outcome::Off
     };
+    if moved_from.is_some()
+        && let Some(id) = project_id(&now)
+    {
+        drop(follow(settings, &id, &now));
+    }
 
     Sync {
-        root: root.to_path_buf(),
+        root: now,
         outcome,
+        moved_from,
     }
 }
 
@@ -421,11 +446,10 @@ fn locked<T>(
     is_held.then(work).transpose()
 }
 
-fn synced(
-    settings: &Settings,
-    device: &Device,
-    root: &Path,
-) -> Result<(SyncReport, Vec<Conflict>), HistoryError> {
+/// What a sync did, the conflicts left, and where it moved the project.
+type Done = (SyncReport, Vec<Conflict>, Option<PathBuf>);
+
+fn synced(settings: &Settings, device: &Device, root: &Path) -> Result<Done, HistoryError> {
     let mut history = History::open_as(root, device.clone(), settings.clone())?;
     let storage = settings
         .storage_of(history.project())
@@ -433,16 +457,123 @@ fn synced(
     let place = place_of(settings, history.root());
     let report = history.sync(&FolderStorage::new(&storage), place.as_deref())?;
     let left = history.conflicts()?;
+    // Only a project in the projects folder follows, and only to a place in
+    // it that is free.
+    let within_home = settings
+        .projects_folder()
+        .filter(|home| root.starts_with(home));
+    let target = match (&place, within_home) {
+        (Some(place), Some(home)) => history
+            .place_to_follow(place)?
+            .and_then(|moved| within(&home, &moved).map(|target| (moved, target, home))),
+        _ => None,
+    };
+    let moved = match target {
+        Some((moved, target, home)) if is_free(&target) => {
+            history.followed_to(&moved)?;
+            let result = move_project(root, &target, &home);
+            // Left where it is, the place is said again, so it is not taken
+            // for a move.
+            if result.is_err()
+                && let Some(place) = &place
+            {
+                history.followed_to(place)?;
+            }
+            result.map(|()| Some(target))?
+        }
+        _ => None,
+    };
 
-    Ok((report, left))
+    Ok((report, left, moved))
+}
+
+/// Moves the project at `root` to `target`, a free place in `home`, and
+/// takes away the folders it leaves empty on the way up to `home`.
+fn move_project(root: &Path, target: &Path, home: &Path) -> Result<(), HistoryError> {
+    if target.exists() {
+        clear_empty(target)?;
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|source| HistoryError::io(parent, source))?;
+    }
+    fs::rename(root, target).map_err(|source| HistoryError::io(root, source))?;
+    for folder in root
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != home && folder.starts_with(home))
+    {
+        if holds_nothing(folder) {
+            clear_empty(folder)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Whether `folder` holds nothing but hidden files, such as `.DS_Store`.
+fn holds_nothing(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|items| {
+        items.filter_map(Result::ok).all(|item| {
+            item.file_name().to_string_lossy().starts_with('.')
+                && item.file_type().is_ok_and(|kind| kind.is_file())
+        })
+    })
+}
+
+/// Takes away `folder`, which holds nothing but hidden files.
+fn clear_empty(folder: &Path) -> Result<(), HistoryError> {
+    if holds_nothing(folder) {
+        for item in fs::read_dir(folder).map_err(|source| HistoryError::io(folder, source))? {
+            let path = item
+                .map_err(|source| HistoryError::io(folder, source))?
+                .path();
+            fs::remove_file(&path).map_err(|source| HistoryError::io(&path, source))?;
+        }
+        fs::remove_dir(folder).map_err(|source| HistoryError::io(folder, source))?;
+    }
+
+    Ok(())
+}
+
+/// Whether a project may be put at `root`: nothing is there, or a folder
+/// that holds no project but one with no id, as a folder made or copied by
+/// hand before syncing began; never one holding a project of its own.
+fn is_free(root: &Path) -> bool {
+    let is_open = root.is_dir()
+        && project_id(root).is_none()
+        && projects(root).iter().all(|project| project == root);
+
+    !root.exists() || is_open
+}
+
+/// Starts each project in the projects folder never told whether to sync,
+/// one with no `.beresta/project.toml`: what a project made by hand is.
+fn start_unstarted(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>, HistoryError> {
+    let unstarted: Vec<PathBuf> = settings
+        .projects_folder()
+        .map_or_else(Vec::new, |home| projects(&home))
+        .into_iter()
+        .filter(|root| {
+            !root
+                .join(PROJECT_DIRECTORY)
+                .join(crate::project::paths::PROJECT_FILE)
+                .exists()
+        })
+        .collect();
+    let mut started = Vec::new();
+    for root in unstarted {
+        started.extend(start(settings, device, &root)?);
+    }
+
+    Ok(started)
 }
 
 /// Brings into the projects folder each project in the sync folder that
 /// this device has never had, at the place the device that synced it last
 /// keeps it, records it as synced, and returns their roots. A project this
 /// device has had and let go, whose log is in its folder, is not brought
-/// back; a project already at that place without an id, as one copied there
-/// before syncing began, is taken as that project.
+/// back; a folder already at that place holding no project with an id, as
+/// one made or copied there before syncing began, is taken as that project.
 ///
 /// # Errors
 ///
@@ -475,16 +606,14 @@ pub fn join(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>, Histor
         } else {
             latest_place(&storage, &logs)
         };
-        if let Some(root) = place.and_then(|place| within(&home, &place)) {
-            let is_free = !root.exists()
-                || (root.join(PROJECT_DIRECTORY).is_dir() && project_id(&root).is_none());
-            if is_free {
-                fs::create_dir_all(root.join(PROJECT_DIRECTORY))
-                    .map_err(|source| HistoryError::io(&root, source))?;
-                set_project_id(&root, &id, true)?;
-                synced.projects.insert(id, root.clone());
-                joined.push(root);
-            }
+        if let Some(root) = place.and_then(|place| within(&home, &place))
+            && is_free(&root)
+        {
+            fs::create_dir_all(root.join(PROJECT_DIRECTORY))
+                .map_err(|source| HistoryError::io(&root, source))?;
+            set_project_id(&root, &id, true)?;
+            synced.projects.insert(id, root.clone());
+            joined.push(root);
         }
     }
     if !joined.is_empty() {
