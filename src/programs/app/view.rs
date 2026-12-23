@@ -117,6 +117,66 @@ impl PageView {
         self.scroll = (down - PLACED * self.window.1 / self.zoom).clamp(0.0, self.max_scroll());
     }
 
+    /// The page under `point`, a point of the window in logical pixels,
+    /// and how far down that page it is in points; none between pages.
+    #[must_use]
+    pub fn point_on(&self, point: (f64, f64)) -> Option<(usize, f64)> {
+        let found = (0..self.pages.len()).find_map(|n| {
+            let (left, top) = self.page_origin(n);
+            let x = (point.0 - left) / self.zoom;
+            let y = (point.1 - top) / self.zoom;
+            let is_on =
+                (0.0..=self.page_size.0).contains(&x) && (0.0..=self.page_size.1).contains(&y);
+            is_on.then_some((n, y))
+        });
+
+        found
+    }
+
+    /// Where the content at `point` on the pages was written: the last
+    /// mark at or above it, on its page or the pages before.
+    #[must_use]
+    pub fn written_at(
+        &self,
+        point: (f64, f64),
+    ) -> Option<&beresta::document::layout::pages::Written> {
+        let found = self.point_on(point).and_then(|(n, y)| {
+            let on_page = self.pages[n]
+                .marks
+                .iter()
+                .rev()
+                .find(|mark| f64::from(mark.y) <= y + 2.0);
+            on_page.or_else(|| {
+                self.pages[..n]
+                    .iter()
+                    .rev()
+                    .find_map(|page| page.marks.last())
+            })
+        });
+
+        found.map(|mark| &mark.written)
+    }
+
+    /// The page and the place down it where `note`, from the project root,
+    /// is at `offset`: the last mark of that note at or before the offset,
+    /// or its first mark when none comes before.
+    #[must_use]
+    pub fn place_of(&self, note: &std::path::Path, offset: usize) -> Option<(usize, f64)> {
+        let marks = || {
+            self.pages.iter().enumerate().flat_map(|(n, page)| {
+                page.marks
+                    .iter()
+                    .filter(|mark| mark.written.note == note)
+                    .map(move |mark| (n, mark))
+            })
+        };
+        let before = marks()
+            .rfind(|(_, mark)| mark.written.offset <= offset)
+            .map(|(n, mark)| (n, f64::from(mark.y)));
+
+        before.or_else(|| marks().next().map(|(n, mark)| (n, f64::from(mark.y))))
+    }
+
     /// Sets the window's size, keeping the scroll within the column.
     pub fn resize(&mut self, window: (f64, f64)) {
         self.window = window;

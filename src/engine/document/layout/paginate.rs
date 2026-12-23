@@ -74,6 +74,9 @@ pub enum Slice {
         /// Where its heading was written, when a note holds it.
         written: Option<Written>,
     },
+    /// Where the content after it was written, marked on the page that
+    /// sets that content; it takes no room.
+    Mark(Written),
     /// A page of its own, with no page number: a title page or a divider.
     TitlePage(Vec<Item>),
     /// The next slice starts a page.
@@ -154,7 +157,7 @@ pub fn paginate(slices: Vec<Slice>, area: Area) -> Vec<(Page, Option<Heads>)> {
         let ending = match &slice {
             Slice::Section { level, .. } => Some(*level),
             Slice::TitlePage(_) | Slice::PageBreak => Some(0),
-            Slice::Content { .. } | Slice::Float { .. } => None,
+            Slice::Content { .. } | Slice::Float { .. } | Slice::Mark(_) => None,
         };
         let displaced = ending.map_or_else(Vec::new, |level| pager.settle(level));
         if displaced.is_empty() {
@@ -245,7 +248,7 @@ impl Pager {
         !self
             .placed
             .iter()
-            .any(|placed| !matches!(placed.slice, Slice::Section { .. }))
+            .any(|placed| !matches!(placed.slice, Slice::Section { .. } | Slice::Mark(_)))
     }
 
     /// Sets `slice` where the column has reached.
@@ -270,6 +273,7 @@ impl Pager {
                 self.level = level;
                 self.placed.push(Placed { slice, kept });
             }
+            Slice::Mark(_) => self.placed.push(Placed { slice, kept }),
             Slice::Content {
                 space_before,
                 height,
@@ -393,7 +397,9 @@ impl Pager {
                 ..
             } => (*space_before, *height, 0.0),
             Slice::Float { space, height, .. } => (*space, *height, *space),
-            Slice::Section { .. } | Slice::TitlePage(_) | Slice::PageBreak => (0.0, 0.0, 0.0),
+            Slice::Section { .. } | Slice::Mark(_) | Slice::TitlePage(_) | Slice::PageBreak => {
+                (0.0, 0.0, 0.0)
+            }
         };
         self.y += self.space_above(space) + height;
         self.gap = gap;
@@ -590,7 +596,8 @@ impl Pager {
                 Slice::Section {
                     written: Some(written),
                     ..
-                } => {
+                }
+                | Slice::Mark(written) => {
                     marking.push(written);
                     continue;
                 }
@@ -628,7 +635,7 @@ impl Pager {
         let first_content = self
             .placed
             .iter()
-            .position(|placed| !matches!(placed.slice, Slice::Section { .. }));
+            .position(|placed| !matches!(placed.slice, Slice::Section { .. } | Slice::Mark(_)));
         for (position, placed) in self.placed.iter().enumerate() {
             if let Slice::Section {
                 level,
@@ -840,7 +847,7 @@ fn kept_heights(slices: &[Slice]) -> Vec<f32> {
                 }
                 next = Some((*space_before, *height, *keep_with_next, kept[position]));
             }
-            Slice::Float { .. } | Slice::Section { .. } => {}
+            Slice::Float { .. } | Slice::Section { .. } | Slice::Mark(_) => {}
             Slice::TitlePage(_) | Slice::PageBreak => next = None,
         }
     }
