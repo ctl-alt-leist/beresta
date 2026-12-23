@@ -118,6 +118,30 @@ fn check_and_format_on_a_project_reach_every_document_in_it() {
 }
 
 #[test]
+fn format_gives_a_papers_two_titles_the_one_edited_last() {
+    let project = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir_all(project.path().join(".beresta")).expect("the project directory");
+    std::fs::create_dir_all(project.path().join("Paper")).expect("the paper's folder");
+    let note = project.path().join("Paper/1. Start.md");
+    let document = project.path().join("Paper/+document.toml");
+    std::fs::write(&note, "# Start\n\nText.\n").expect("the paper's note");
+    // Written after the note, the document's title is the latest.
+    std::fs::write(&document, "[document]\ntitle = \"Links That Emerge\"\n")
+        .expect("the paper's document file");
+    let path = project.path().to_string_lossy().into_owned();
+    let output = beresta(&["check", &path]);
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("heading"), "{}", stdout(&output));
+    assert!(beresta(&["format", &path]).status.success());
+
+    assert_eq!(
+        std::fs::read_to_string(&note).expect("read"),
+        "# Links That Emerge\n\nText.\n"
+    );
+    assert!(beresta(&["check", &path]).status.success());
+}
+
+#[test]
 fn the_sample_has_no_problems() {
     let output = beresta(&["check", "tests/projects/pendulum"]);
 

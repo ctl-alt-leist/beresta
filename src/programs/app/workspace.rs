@@ -36,6 +36,7 @@ use beresta::editor::Editor;
 use beresta::editor::follow::Destination;
 use beresta::editor::outline::{self, Heading};
 use beresta::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
+use beresta::project::titles;
 
 /// The title bar's height.
 pub const TITLE: f32 = 38.0;
@@ -2595,6 +2596,11 @@ impl Workspace {
     /// changed profile sets it again, and the library reads itself again.
     /// True when anything shown changed.
     pub fn take_in(&mut self, paths: &[PathBuf]) -> bool {
+        // A document of one note keeps its two titles the same, the one
+        // changed giving its title to the other, which is then taken in too.
+        let settled: Vec<PathBuf> = paths.iter().filter_map(|path| settled_title(path)).collect();
+        let paths: Vec<PathBuf> = paths.iter().cloned().chain(settled).collect();
+        let paths = paths.as_slice();
         let is_shown = |path: &Path| {
             !path
                 .strip_prefix(&self.vault.root)
@@ -3010,6 +3016,30 @@ impl Workspace {
     pub fn note_path(&self) -> Option<PathBuf> {
         self.note.as_ref().map(|pane| pane.path.clone())
     }
+}
+
+/// The file rewritten to keep the titles of the document `path` belongs
+/// to the same, when `path` changed is its `+document.toml`, or a note
+/// beside one.
+fn settled_title(path: &Path) -> Option<PathBuf> {
+    let is_document = path
+        .file_name()
+        .is_some_and(|name| name == beresta::project::paths::DOCUMENT_FILE);
+    let is_titled_note = path
+        .extension()
+        .is_some_and(|extension| extension == beresta::project::paths::NOTE_EXTENSION)
+        && path
+            .parent()
+            .is_some_and(|folder| folder.join(beresta::project::paths::DOCUMENT_FILE).is_file());
+    let side = if is_document {
+        Some(titles::Side::Document)
+    } else if is_titled_note {
+        Some(titles::Side::Note)
+    } else {
+        None
+    };
+
+    side.and_then(|side| titles::settle(path, Some(side)).ok().flatten())
 }
 
 /// Whether `path` is an image the app shows: an SVG, a PNG, or a JPEG.
@@ -4146,6 +4176,46 @@ mod tests {
             notes.into_iter().collect::<Vec<_>>(),
             [PathBuf::from("Paper/1. Start.md")],
             "the paper's own note, not the project's others"
+        );
+    }
+
+    #[test]
+    fn a_papers_heading_and_its_document_title_follow_whichever_was_edited_last() {
+        let (root, mut workspace) = workspace(&[
+            "Paper/+document.toml",
+            "Paper/1. Start.md",
+            ".beresta/",
+        ]);
+        let note = root.path().join("Paper/1. Start.md");
+        let document = root.path().join("Paper/+document.toml");
+        std::fs::write(&note, "# Start\n\nText.\n").expect("the paper's note");
+        std::fs::write(&document, "[document]\ntitle = \"Start\"\n").expect("its document file");
+        workspace.open(&note);
+        let pane = workspace.note.as_mut().expect("the note");
+        pane.editor.set_text("# Links That Emerge\n\nText.\n");
+        workspace.save();
+        assert_eq!(
+            std::fs::read_to_string(&document).expect("read"),
+            "[document]\ntitle = \"Links That Emerge\"\n",
+            "the heading saved gives the document its title"
+        );
+
+        std::fs::write(&document, "[document]\ntitle = \"Emergent Links\"\n").expect("written");
+        workspace.take_in(std::slice::from_ref(&document));
+        assert!(
+            std::fs::read_to_string(&note)
+                .expect("read")
+                .starts_with("# Emergent Links\n\nText.\n")
+        );
+        assert!(
+            workspace
+                .note
+                .as_ref()
+                .expect("the note")
+                .editor
+                .text()
+                .starts_with("# Emergent Links"),
+            "the open note shows the title the document was given"
         );
     }
 
