@@ -45,6 +45,10 @@ enum Command {
     Build {
         #[command(flatten)]
         target: Target,
+        /// Set a note or directory as a document of its own, numbered from
+        /// the start, rather than as it falls in the whole document.
+        #[arg(long)]
+        alone: bool,
     },
     /// Report problems in the project's configuration and contents.
     Check {
@@ -304,8 +308,14 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         Command::Toc { target, depth } => commands::toc::run(&target.open()?, *depth, &mut output),
         Command::Files { target } => commands::files::run(&target.open()?, &mut output),
         Command::Profiles { target } => commands::profiles::run(&target.open()?, &mut output),
-        Command::Build { target } => {
-            let build = beresta::build::build(&target.path, target.profile.as_deref())?;
+        Command::Build { target, alone } => {
+            let standing = if *alone {
+                beresta::build::Standing::Alone
+            } else {
+                beresta::build::Standing::InDocument
+            };
+            let build =
+                beresta::build::build_as(&target.path, target.profile.as_deref(), standing)?;
             commands::build::report(&build, &mut output)
         }
         Command::Check { target } => {

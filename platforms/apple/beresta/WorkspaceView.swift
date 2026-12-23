@@ -186,9 +186,11 @@ final class ShellView: UIView, UIKeyInput {
             case .syncNow:
                 syncing?.syncNow(isAsked: true)
             case .exportDocument:
-                export(isDocument: true)
+                export(scope: .document)
             case .exportNote:
-                export(isDocument: false)
+                export(scope: .note)
+            case .exportNoteAlone:
+                export(scope: .noteAlone)
             case .nothing:
                 break
             }
@@ -250,12 +252,12 @@ final class ShellView: UIView, UIKeyInput {
         }
     }
 
-    /// Builds the open note's document, or the note, to a PDF away from the
-    /// main thread, and offers it to share or save.
-    private func export(isDocument: Bool) {
+    /// Builds the open note's document, or the note in place or alone, to a
+    /// PDF away from the main thread, and offers it to share or save.
+    private func export(scope: ExportScope) {
         if let shell {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let result = Result { try shell.export(isDocument: isDocument) }
+                let result = Result { try shell.export(scope: scope) }
                 DispatchQueue.main.async {
                     self?.offer(result)
                 }
