@@ -26,6 +26,7 @@ use beresta::project::images::reachable_images;
 
 use crate::completing::Completing;
 use beresta::project::Project;
+use beresta::project::titles;
 use beresta::project::profile::{self, Listed, Profile};
 
 /// The space beside the column, in points, as the earlier editor left it.
@@ -947,6 +948,13 @@ impl NotePane {
         let file = file_text(self.editor.text(), self.style.final_empty_line);
         let written = beresta::history::store::write_atomically(&self.path, file.as_bytes());
         if written.is_ok() {
+            // A heading edited in a document of one note is its title, so
+            // the document takes it.
+            let is_retitled = titles::heading_of(&self.saved) != titles::heading_of(&file)
+                && titles::heading_of(&file).is_some();
+            if is_retitled {
+                drop(titles::settle(&self.path, Some(titles::Side::Note)));
+            }
             self.editor.text().clone_into(&mut self.saved);
         }
         self.save_due = None;

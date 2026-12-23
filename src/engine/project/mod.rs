@@ -17,6 +17,7 @@ pub mod order;
 pub mod paths;
 pub mod profile;
 pub mod roles;
+pub mod titles;
 pub mod tree;
 pub mod unsynced;
 

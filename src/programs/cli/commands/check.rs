@@ -24,6 +24,7 @@ pub fn run(
     let long = long_lines(project, document);
     let html = html_figures(project, document);
     let layout = layout(project, document);
+    let title = beresta::project::titles::issue(project);
     let style = Style::from_profile(&project.profile).0;
     let device_fonts = fonts::device_only(&fonts::found(
         &mut FontBook::for_project(&project.root),
@@ -36,6 +37,7 @@ pub fn run(
         .chain(&long)
         .chain(&html)
         .chain(&layout)
+        .chain(&title)
         .chain(&device_fonts)
         .collect();
     let status = if issues.is_empty() {

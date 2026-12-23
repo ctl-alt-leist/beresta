@@ -21,6 +21,15 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
     let rules = lint::Rules::from_profile(&project.profile);
     let target = std::path::absolute(target)?;
     let mut changed = Vec::new();
+    // A document of one note takes its title from whichever of its two
+    // titles was edited last.
+    let titled = beresta::project::titles::settle(&project.folder(), None)
+        .map_err(io::Error::other)?;
+    changed.extend(titled.and_then(|path| {
+        path.strip_prefix(&project.root)
+            .ok()
+            .map(|path| path.display().to_string())
+    }));
 
     for place in &project.notes {
         let path = project.root.join(&place.relative);
@@ -34,6 +43,8 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
         }
     }
 
+    changed.sort();
+    changed.dedup();
     if changed.is_empty() {
         writeln!(
             output,
