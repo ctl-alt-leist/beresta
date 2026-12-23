@@ -779,6 +779,44 @@ fn a_project_moved_on_one_device_moves_on_the_others() {
 }
 
 #[test]
+fn a_project_never_arrives_inside_another_project() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let real = fs::canonicalize(place.path()).expect("real");
+    let base = real.as_path();
+    let folder = base.join("cloud");
+    let desk = named("desk");
+    let on_desk = settings(
+        &folder,
+        &base.join("Desk Projects"),
+        &base.join("desk state"),
+    );
+    let paper = base.join("Desk Projects/Physics/Gauge Fields");
+    fs::create_dir_all(paper.join(".beresta")).expect("a project");
+    fs::write(paper.join("1. Fibers.md"), NOTE).expect("written");
+    start(&on_desk, &desk, &paper).expect("started");
+    let sent = sync_all(&on_desk, &desk);
+    assert!(matches!(sent[0].outcome, Outcome::Synced(..)), "{sent:?}");
+
+    // On a device new to it, the paper's place is a folder of a project
+    // that holds it, as it is once papers are joined into one project.
+    let inside_home = base.join("Inside");
+    fs::create_dir_all(inside_home.join("Physics/.beresta")).expect("a project");
+    fs::write(
+        inside_home.join("Physics/.beresta/project.toml"),
+        "id = \"yyyy-yyyy\"\n",
+    )
+    .expect("written");
+    fs::create_dir_all(inside_home.join("Physics/Gauge Fields")).expect("a folder");
+    let on_inside = settings(&folder, &inside_home, &base.join("inside state"));
+
+    assert_eq!(
+        join(&on_inside, &named("inside")).expect("joined"),
+        Vec::<PathBuf>::new()
+    );
+    assert!(!inside_home.join("Physics/Gauge Fields/.beresta").exists());
+}
+
+#[test]
 fn a_project_made_by_hand_in_the_projects_folder_starts_syncing() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let real = fs::canonicalize(place.path()).expect("real");

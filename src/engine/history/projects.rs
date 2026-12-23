@@ -537,13 +537,18 @@ fn clear_empty(folder: &Path) -> Result<(), HistoryError> {
 
 /// Whether a project may be put at `root`: nothing is there, or a folder
 /// that holds no project but one with no id, as a folder made or copied by
-/// hand before syncing began; never one holding a project of its own.
+/// hand before syncing began; never one holding a project of its own, nor
+/// one inside another project, which is part of that one.
 fn is_free(root: &Path) -> bool {
     let is_open = root.is_dir()
         && project_id(root).is_none()
         && projects(root).iter().all(|project| project == root);
+    let is_inside = root
+        .ancestors()
+        .skip(1)
+        .any(|folder| folder.join(PROJECT_DIRECTORY).is_dir());
 
-    !root.exists() || is_open
+    (!root.exists() || is_open) && !is_inside
 }
 
 /// Starts each project in the projects folder never told whether to sync,
