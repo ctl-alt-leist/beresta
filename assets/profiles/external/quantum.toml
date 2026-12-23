@@ -42,6 +42,7 @@ mono = ["Latin Modern Mono", "CMU Typewriter Text", "Menlo", "monospace"]
 math = ["NewComputerModern Math"]
 
 [typography.headings]
+first_level = "section"              # each note of a several-note document is a section
 heading_font = "sans"               # \sffamily in \section, \subsection, \subsubsection
 heading_weight = "400"              # \normalfont: medium sans, not bold
 heading_color = "#000000"

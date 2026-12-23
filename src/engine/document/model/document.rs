@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 
 use crate::document::format::parse;
 use crate::document::format::syntax::{Span, SyntaxNode};
-use crate::document::model::numbering::{Counts, NoteNumbers, NumberingSettings, number_note};
+use crate::document::model::numbering::{
+    Counts, NoteNumbers, NumberingSettings, number_note, outermost_level,
+};
 use crate::document::model::{
     Block, Inline, InlineKind, Note, read_note, read_parsed_note, reference_key,
 };
@@ -83,8 +85,41 @@ pub struct Document {
     pub citation_style: CitationStyle,
     /// The number of each work cited, in the order works are first cited.
     pub citation_numbers: BTreeMap<String, usize>,
+    /// The compiled level a note at the document's top takes when the
+    /// document has several: 1, a chapter, or 2, a section, from
+    /// `[typography.headings] first_level`.
+    pub first_level: usize,
     /// References and citations that name nothing.
     pub issues: Vec<Issue>,
+}
+
+/// The compiled level `[typography.headings] first_level` names: 2 for
+/// "section", 1 for "chapter" or anything else.
+fn first_level(profile: &crate::project::Profile) -> usize {
+    let level = match profile
+        .setting("typography.headings.first_level")
+        .and_then(toml::Value::as_str)
+    {
+        Some("section") => 2,
+        _ => 1,
+    };
+
+    level
+}
+
+/// Moves `note`'s headings so that its outermost lands at the level its
+/// place gives it, in a document of several notes: the document's first
+/// level, one deeper for each directory around it that adds one. A note
+/// may open with `#` or with `##` and is set the same. In a document of one
+/// note the note keeps its own levels, its `#` the title.
+fn settle_offset(note: &mut DocumentNote, is_alone: bool, first_level: usize) {
+    let directory_offset = note.place.directory_offset;
+    note.place.heading_offset = if is_alone {
+        directory_offset
+    } else {
+        let target = first_level + directory_offset;
+        outermost_level(&note.note).map_or(target - 1, |level| target.saturating_sub(level))
+    };
 }
 
 impl Document {
@@ -110,6 +145,8 @@ impl Document {
     /// When a note cannot be read.
     pub fn read(project: &Project) -> Result<Self, ProjectError> {
         let numbering = NumberingSettings::from_profile(&project.profile);
+        let first_level = first_level(&project.profile);
+        let is_alone = project.notes.len() == 1;
         let mut counts = Counts::default();
         let mut notes = Vec::with_capacity(project.notes.len());
 
@@ -117,15 +154,22 @@ impl Document {
             let path = project.root.join(&place.relative);
             let source = std::fs::read_to_string(&path)
                 .map_err(|source| ProjectError::Read { path, source })?;
-            let note = read_note(&source);
-            let numbers = number_note(&note, &numbering, place, counts);
-            counts = numbers.end;
-            notes.push(DocumentNote {
+            let mut document_note = DocumentNote {
                 place: place.clone(),
-                source,
-                note,
-                numbers,
-            });
+                source: String::new(),
+                note: read_note(&source),
+                numbers: NoteNumbers::default(),
+            };
+            document_note.source = source;
+            settle_offset(&mut document_note, is_alone, first_level);
+            document_note.numbers = number_note(
+                &document_note.note,
+                &numbering,
+                &document_note.place,
+                counts,
+            );
+            counts = document_note.numbers.end.clone();
+            notes.push(document_note);
         }
 
         let references = gather_references(&notes);
@@ -136,6 +180,7 @@ impl Document {
             numbering,
             citation_style: CitationStyle::from_profile(&project.profile),
             citation_numbers,
+            first_level,
             issues: Vec::new(),
         };
         document.issues = document.check_citations(project);
@@ -164,14 +209,16 @@ impl Document {
     /// [`Document::take_source`] does, `tree` its parse, as an editor holds
     /// one already.
     pub fn take_parsed_source(&mut self, index: usize, source: &str, tree: &SyntaxNode) {
+        let is_alone = self.notes.len() == 1;
         if let Some(document_note) = self.notes.get_mut(index) {
             source.clone_into(&mut document_note.source);
             document_note.note = read_parsed_note(source, tree);
+            settle_offset(document_note, is_alone, self.first_level);
         }
         let mut counts = index
             .checked_sub(1)
             .and_then(|before| self.notes.get(before))
-            .map_or_else(Counts::default, |before| before.numbers.end);
+            .map_or_else(Counts::default, |before| before.numbers.end.clone());
         for document_note in self.notes.iter_mut().skip(index) {
             document_note.numbers = number_note(
                 &document_note.note,
@@ -179,7 +226,7 @@ impl Document {
                 &document_note.place,
                 counts,
             );
-            counts = document_note.numbers.end;
+            counts = document_note.numbers.end.clone();
         }
         self.references = gather_references(&self.notes);
         self.citation_numbers = number_citations(&self.notes);

@@ -70,6 +70,13 @@ subsection_number_style = "decimal"
 subsubsection_number_style = "decimal"
 number_suffix_text = ". "
 number_nested = false
+appendix_label_text = "Appendix "   # before an appendix's letter: "Appendix A"
+appendix_suffix_text = ". "         # after it: "Appendix A. Notation"
+# The level a document's notes take when it has more than one: "chapter" in a
+# book, each note's outermost heading a chapter; "section" in an article, the
+# title coming from +document.toml. A note in a chapter's directory sits one
+# level deeper. A document of one note keeps its own headings, a # its title.
+first_level = "chapter"
 space_after = "0.5rem"              # space below a heading (space above is layout.spacing.section_spacing)
 
 [typography.code]

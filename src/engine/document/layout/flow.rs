@@ -611,7 +611,8 @@ impl<'a> Flow<'a> {
     }
 
     /// A directive of a kind layout has no setting for: its title in bold,
-    /// then its body as blocks.
+    /// its argument or else its name with a capital, "Abstract", then its
+    /// body as blocks.
     fn directive(
         &mut self,
         name: &str,
@@ -623,9 +624,16 @@ impl<'a> Flow<'a> {
     ) {
         let style = self.style;
         let look = self.body_look();
-        let title = if argument.is_empty() { name } else { argument };
+        let title = if argument.is_empty() {
+            let mut characters = name.chars();
+            characters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(characters).collect()
+            })
+        } else {
+            argument.to_owned()
+        };
         let pieces = words(
-            title,
+            &title,
             &TextLook {
                 font: look.font.bold(),
                 ..look
