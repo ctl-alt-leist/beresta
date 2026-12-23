@@ -1,6 +1,8 @@
 //! Projects: a folder of notes read as one document.
 //!
-//! A project is a directory holding `.beresta/`. Its contents and their order
+//! A project is a directory holding `.beresta/`, and it holds one document
+//! or more: its root's, and each folder's within it that holds
+//! `+document.toml`. A document's contents and their order
 //! come from the file tree ([`roles`], [`order`], [`tree`]) under the path rule
 //! ([`paths`]); what the document is comes from `+document.toml`
 //! ([`document_info`]); how it is set comes from its profile ([`profile`]);
@@ -29,7 +31,7 @@ pub use profile::{Profile, ProfileSource};
 pub use tree::{Entry, EntryKind, NotePlace};
 
 use crate::issues::Issue;
-use crate::project::paths::{PROJECT_DIRECTORY, normalize};
+use crate::project::paths::{PROJECT_DIRECTORY, REFERENCES_FILE, normalize};
 
 /// A project, read: its document's information, its profile, its
 /// bibliography, and its contents in document order.
@@ -37,6 +39,9 @@ use crate::project::paths::{PROJECT_DIRECTORY, normalize};
 pub struct Project {
     /// The directory holding `.beresta/`.
     pub root: PathBuf,
+    /// The document's folder, from the root: empty for the root's own
+    /// document, or a folder holding `+document.toml`.
+    pub base: PathBuf,
     /// What the document is, from `+document.toml`.
     pub document: DocumentInfo,
     /// How it is set.
@@ -52,18 +57,20 @@ pub struct Project {
 }
 
 impl Project {
-    /// Reads the project that `start`, a file or directory, belongs to,
-    /// set with the profile called `profile`, or else the one
-    /// `+document.toml` names.
+    /// Reads the document that `start`, a file or directory, belongs to,
+    /// in its project, set with the profile called `profile`, or else the
+    /// one its `+document.toml` names.
     ///
     /// # Errors
     ///
     /// When `start` is in no project, or the project's configuration or
-    /// contents cannot be read.
+    /// the document's contents cannot be read.
     pub fn open(start: &Path, profile: Option<&str>) -> Result<Self, ProjectError> {
         let root = find_root(start)?;
+        let folder = find_document(start)?;
+        let base = folder.strip_prefix(&root).map_or_default(Path::to_path_buf);
         let mut issues = Vec::new();
-        let document = DocumentInfo::read(&root, &mut issues)?;
+        let document = DocumentInfo::read(&folder, &mut issues)?;
         let profile =
             Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?
                 .with_style(document.style.as_ref(), &mut issues);
@@ -71,12 +78,9 @@ impl Project {
         // A references file that cannot be had, such as one another device
         // keeps, leaves the citations unresolved rather than the document
         // unbuilt.
-        let bibliography = document
-            .references
-            .as_deref()
-            .filter(|file| !file.is_empty())
-            .and_then(
-                |file| match Bibliography::read(&normalize(&root.join(file)), &mut issues) {
+        let references = references_of(&document, &root, &folder);
+        let bibliography = references.and_then(
+                |file| match Bibliography::read(&file, &mut issues) {
                     Ok(bibliography) => Some(bibliography),
                     Err(error) => {
                         issues.push(Issue::new(
@@ -87,11 +91,12 @@ impl Project {
                     }
                 },
             );
-        let contents = tree::read_contents(&root, Path::new(""))?;
+        let contents = tree::read_contents(&root, &base)?;
         let notes = tree::note_places(&contents);
 
         Ok(Self {
             root,
+            base,
             document,
             profile,
             bibliography,
@@ -143,6 +148,7 @@ impl Project {
         let notes = tree::note_places(&contents);
         let project = Self {
             root,
+            base: PathBuf::new(),
             document: DocumentInfo::default(),
             profile: Profile::defaults(),
             bibliography: None,
@@ -158,17 +164,109 @@ impl Project {
         }
     }
 
-    /// The document's title, or the root directory's name when it has none.
+    /// The document's folder.
+    #[must_use]
+    pub fn folder(&self) -> PathBuf {
+        self.root.join(&self.base)
+    }
+
+    /// The document's title, or its folder's name when it has none, the
+    /// order's prefix left off a document within the project.
     #[must_use]
     pub fn title(&self) -> String {
         let title = self.document.title.clone().unwrap_or_else(|| {
-            self.root
+            let name = self
+                .folder()
                 .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            if self.base.as_os_str().is_empty() {
+                name
+            } else {
+                roles::title_of(&name).to_owned()
+            }
         });
 
         title
     }
+}
+
+/// The folder of the document `start` belongs to: the nearest directory,
+/// from `start` upward within its project, that holds `+document.toml`, or
+/// else the project's root, whose document holds what no other does.
+///
+/// # Errors
+///
+/// As [`find_root`].
+pub fn find_document(start: &Path) -> Result<PathBuf, ProjectError> {
+    let root = find_root(start)?;
+    let absolute =
+        std::path::absolute(start).map_or_else(|_| start.to_path_buf(), |path| normalize(&path));
+    let folder = absolute
+        .ancestors()
+        .take_while(|directory| directory.starts_with(&root) && *directory != root)
+        .find(|directory| directory.join(paths::DOCUMENT_FILE).is_file())
+        .map_or(root.clone(), Path::to_path_buf);
+
+    Ok(folder)
+}
+
+/// The documents of the project at `root`, each by its folder from the
+/// root: the root's own first, then each folder holding `+document.toml`,
+/// in the order the tree lists them. A project within it is its own, and
+/// its documents are not listed.
+#[must_use]
+pub fn documents(root: &Path) -> Vec<PathBuf> {
+    let mut found = vec![PathBuf::new()];
+    documents_under(root, Path::new(""), &mut found);
+
+    found
+}
+
+/// Gathers into `found` the documents in the folder `relative` of the
+/// project at `root`, in the order the tree lists them.
+fn documents_under(root: &Path, relative: &Path, found: &mut Vec<PathBuf>) {
+    let mut inner: Vec<String> = std::fs::read_dir(root.join(relative))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|item| item.path().is_dir())
+        .map(|item| item.file_name().to_string_lossy().into_owned())
+        .filter(|name| paths::Membership::of(&relative.join(name)).is_shared())
+        .filter(|name| {
+            !root
+                .join(relative)
+                .join(name)
+                .join(PROJECT_DIRECTORY)
+                .is_dir()
+        })
+        .collect();
+    order::sort_in_document_order(&mut inner, |name| name);
+    for name in inner {
+        let path = relative.join(name);
+        if root.join(&path).join(paths::DOCUMENT_FILE).is_file() {
+            found.push(path.clone());
+        }
+        documents_under(root, &path, found);
+    }
+}
+
+/// The file of the references of the document in `folder`, of the project
+/// at `root`: the one its `+document.toml` names, from its folder, or else
+/// the nearest `+references.toml`, from its folder up to the project's
+/// root, so that one at the project serves every document under it.
+#[must_use]
+pub fn references_of(document: &DocumentInfo, root: &Path, folder: &Path) -> Option<PathBuf> {
+    let named = document.references.as_deref().map(|file| {
+        (!file.is_empty()).then(|| normalize(&folder.join(file)))
+    });
+
+    named.unwrap_or_else(|| {
+        folder
+            .ancestors()
+            .take_while(|directory| directory.starts_with(root))
+            .map(|directory| directory.join(REFERENCES_FILE))
+            .find(|file| file.is_file())
+    })
 }
 
 /// The root of the project `start` belongs to: the nearest directory, from

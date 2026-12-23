@@ -39,7 +39,7 @@ pub fn run(
         .chain(&device_fonts)
         .collect();
     let status = if issues.is_empty() {
-        writeln!(output, "no problems in {}", project.root.display())?;
+        writeln!(output, "no problems in {}", project.folder().display())?;
 
         ExitCode::SUCCESS
     } else {

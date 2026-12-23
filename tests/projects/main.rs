@@ -453,3 +453,103 @@ fn a_note_built_in_place_keeps_its_page_and_alone_starts_over() {
         "page 1: {alone_texts:?}"
     );
 }
+
+/// A project holding the root's document, two papers each a document of
+/// its own, and a project of its own within it.
+fn project_of_documents() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("it is there");
+    let write = |name: &str, text: &str| {
+        let path = root.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("it is there")).expect("it is there");
+        std::fs::write(path, text).expect("it is there");
+    };
+    std::fs::create_dir(root.path().join(".beresta")).expect("it is there");
+    write("Notebook/1. Ideas.md", "# Ideas\n");
+    write(
+        "Papers/1. First/+document.toml",
+        "[document]\ntitle = \"The First\"\n",
+    );
+    write("Papers/1. First/1. Introduction.md", "# Introduction\n");
+    write("Papers/1. First/+references.toml", "");
+    write("Papers/2. Second/+document.toml", "[document]\n");
+    write("Papers/2. Second/1. Start.md", "# Start\n");
+    write("Elsewhere/.beresta/project.toml", "");
+    write("Elsewhere/1. Apart.md", "# Apart\n");
+
+    root
+}
+
+#[test]
+fn a_project_holds_a_document_in_each_folder_with_a_document_file() {
+    let root = project_of_documents();
+    let documents = beresta::project::documents(root.path());
+    assert_eq!(
+        documents,
+        [
+            PathBuf::new(),
+            PathBuf::from("Papers/1. First"),
+            PathBuf::from("Papers/2. Second"),
+        ],
+        "the root's, then each paper's, and none of the project within"
+    );
+
+    // The root's document holds what no other document does.
+    let whole = Project::open(root.path(), None).expect("it is there");
+    assert_eq!(note_paths(&whole), ["Notebook/1. Ideas.md"]);
+
+    // A note opens the document around it, its paths still from the root.
+    let first = Project::open(
+        &root.path().join("Papers/1. First/1. Introduction.md"),
+        None,
+    )
+    .expect("it is there");
+    assert_eq!(first.base, PathBuf::from("Papers/1. First"));
+    assert_eq!(note_paths(&first), ["Papers/1. First/1. Introduction.md"]);
+    assert_eq!(first.title(), "The First");
+    let second = Project::open(&root.path().join("Papers/2. Second"), None).expect("it is there");
+    assert_eq!(
+        second.title(),
+        "Second",
+        "titled by its folder when untitled"
+    );
+    assert_eq!(
+        find_root(&root.path().join("Papers/2. Second/1. Start.md")).expect("it is there"),
+        first.root
+    );
+
+    // The project within keeps its own notes.
+    let apart =
+        Project::open(&root.path().join("Elsewhere/1. Apart.md"), None).expect("it is there");
+    assert_eq!(note_paths(&apart), ["1. Apart.md"]);
+}
+
+#[test]
+fn a_project_within_another_keeps_its_own_history_and_is_found_for_sync() {
+    let root = project_of_documents();
+    let left = beresta::history::scan::unsynced(root.path()).expect("it is there");
+    assert!(
+        left.iter().any(|(path, rule)| path == "Elsewhere"
+            && *rule == beresta::project::unsynced::Rule::OwnProject),
+        "{left:?}"
+    );
+    let found = beresta::history::projects::projects(root.path());
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[1].ends_with("Elsewhere"), "{found:?}");
+}
+
+#[test]
+fn a_paper_in_a_project_is_built_as_its_own_document() {
+    let root = project_of_documents();
+    let paper = root.path().join("Papers/1. First");
+    let laid_out = beresta::build::lay_out(&paper, None).expect("it is there");
+    assert_eq!(laid_out.title, "The First");
+    let notes: Vec<_> = laid_out
+        .pages
+        .iter()
+        .flat_map(|page| page.marks.iter().map(|mark| mark.written.note.clone()))
+        .collect();
+    assert!(
+        notes.iter().all(|note| note.starts_with("Papers/1. First")) && !notes.is_empty(),
+        "{notes:?}"
+    );
+}

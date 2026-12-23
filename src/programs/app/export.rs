@@ -31,14 +31,14 @@ impl Scope {
     }
 }
 
-/// What `scope` of the note at `note` builds: its project's root for the
-/// whole document, the note itself for the note alone.
+/// What `scope` of the note at `note` builds: its document's folder for
+/// the whole document, the note itself otherwise.
 ///
 /// # Errors
 ///
 /// When the note is in no project, which has no document to build.
 pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
-    let root = beresta::project::find_root(note)
+    let root = beresta::project::find_document(note)
         .map_err(|_| format!("{} is in no project, so it has no PDF", display_name(note)))?;
 
     Ok(match scope {

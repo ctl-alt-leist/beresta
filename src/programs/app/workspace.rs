@@ -1200,12 +1200,17 @@ impl Workspace {
     pub fn show_pages(&mut self) {
         self.save();
         let target = self.note.as_ref().map(|pane| {
-            let root = pane.among.as_ref().map(|among| among.project.root.clone());
+            let project = pane.among.as_ref().map(|among| &among.project);
             let head = pane.editor.selection().main().head;
-            let relative = root
-                .as_ref()
-                .and_then(|root| pane.path.strip_prefix(root).ok().map(Path::to_path_buf));
-            (root.unwrap_or_else(|| pane.path.clone()), relative, head)
+            let relative = project.and_then(|project| {
+                pane.path
+                    .strip_prefix(&project.root)
+                    .ok()
+                    .map(Path::to_path_buf)
+            });
+            let folder =
+                project.map_or_else(|| pane.path.clone(), beresta::project::Project::folder);
+            (folder, relative, head)
         });
         let laid_out = target.as_ref().map(|(path, _, _)| {
             let profile = self.note.as_ref().and_then(NotePane::profile_in_force);
@@ -2334,7 +2339,7 @@ impl Workspace {
     pub fn cite_work(&mut self, handle: &str) {
         let project = self
             .note_path()
-            .and_then(|path| beresta::project::find_root(&path).ok());
+            .and_then(|path| beresta::project::find_document(&path).ok());
         let cited = match (self.library.as_ref(), project) {
             (Some(view), Some(project)) => view
                 .library
@@ -2628,7 +2633,7 @@ impl Workspace {
         let document_root = self.note.as_ref().map(|pane| {
             pane.among
                 .as_ref()
-                .map_or_else(|| pane.path.clone(), |among| among.project.root.clone())
+                .map_or_else(|| pane.path.clone(), |among| among.project.folder())
         });
         let pages_changed = self.paged.is_some()
             && document_root.is_some_and(|root| {
@@ -4066,6 +4071,34 @@ mod tests {
         assert!(
             shown.contains(&n),
             "the pages open at it: {shown:?}, page {n}"
+        );
+    }
+
+    #[test]
+    fn a_papers_pages_hold_that_paper_alone() {
+        let (root, mut workspace) = workspace(&[
+            "1. Notes.md",
+            "Paper/+document.toml",
+            "Paper/1. Start.md",
+            ".beresta/",
+        ]);
+        std::fs::write(root.path().join("Paper/1. Start.md"), "# Start\n\nText.\n")
+            .expect("the paper's note");
+        std::fs::write(root.path().join("Paper/+document.toml"), "[document]\n")
+            .expect("the paper's document file");
+        workspace.open(&root.path().join("Paper/1. Start.md"));
+        workspace.show_pages();
+        let paged = workspace.paged.as_ref().expect("the pages");
+        let notes: std::collections::BTreeSet<_> = paged
+            .view
+            .pages
+            .iter()
+            .flat_map(|page| page.marks.iter().map(|mark| mark.written.note.clone()))
+            .collect();
+        assert_eq!(
+            notes.into_iter().collect::<Vec<_>>(),
+            [PathBuf::from("Paper/1. Start.md")],
+            "the paper's own note, not the project's others"
         );
     }
 

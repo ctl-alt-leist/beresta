@@ -43,6 +43,10 @@ pub const LEARNED_FILE: &str = "learned.txt";
 /// The file, at the project root, that says what the document is.
 pub const DOCUMENT_FILE: &str = "+document.toml";
 
+/// A document's references, kept with it, when its `+document.toml` names
+/// no other file.
+pub const REFERENCES_FILE: &str = "+references.toml";
+
 /// The extension of a note.
 pub const NOTE_EXTENSION: &str = "md";
 

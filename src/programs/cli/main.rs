@@ -240,6 +240,33 @@ impl Target {
     fn open(&self) -> Result<Project, ProjectError> {
         Project::open(&self.path, self.profile.as_deref())
     }
+
+    /// What the target reaches, each opened as its document: every
+    /// document of the project when it is the project's root, else the
+    /// document it is in.
+    fn documents(&self) -> Result<Vec<(Project, PathBuf)>, ProjectError> {
+        let root = beresta::project::find_root(&self.path)?;
+        let is_root = std::path::absolute(&self.path)
+            .ok()
+            .and_then(|path| path.canonicalize().ok())
+            .zip(root.canonicalize().ok())
+            .is_some_and(|(path, root)| path == root);
+        let targets = if is_root {
+            beresta::project::documents(&root)
+                .into_iter()
+                .map(|base| root.join(base))
+                .collect()
+        } else {
+            vec![self.path.clone()]
+        };
+
+        targets
+            .into_iter()
+            .map(|target| {
+                Project::open(&target, self.profile.as_deref()).map(|project| (project, target))
+            })
+            .collect()
+    }
 }
 
 /// What can stop a command.
@@ -319,12 +346,25 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             commands::build::report(&build, &mut output)
         }
         Command::Check { target } => {
-            let project = target.open()?;
-            let document = Document::read(&project)?;
-            commands::check::run(&project, &document, &mut output)
+            let mut status = ExitCode::SUCCESS;
+            for (project, _) in target.documents()? {
+                let document = Document::read(&project)?;
+                if commands::check::run(&project, &document, &mut output)? != ExitCode::SUCCESS {
+                    status = ExitCode::FAILURE;
+                }
+            }
+
+            Ok(status)
         }
         Command::Format { target } => {
-            commands::format::run(&target.open()?, &target.path, &mut output)
+            let mut status = ExitCode::SUCCESS;
+            for (project, path) in target.documents()? {
+                if commands::format::run(&project, &path, &mut output)? != ExitCode::SUCCESS {
+                    status = ExitCode::FAILURE;
+                }
+            }
+
+            Ok(status)
         }
         Command::History {
             path,
