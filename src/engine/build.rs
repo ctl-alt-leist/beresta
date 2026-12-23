@@ -351,11 +351,24 @@ mod tests {
                     .map(move |mark| (n, mark.written.offset, mark.y))
             })
             .collect();
-        let offsets: Vec<usize> = marks.iter().map(|mark| mark.1).collect();
         let expected: Vec<usize> = ["# One", "## Two", "# Three"]
             .iter()
             .map(|heading| text.find(heading).expect("written"))
             .collect();
+        // Every block is marked; the headings are among them, in order.
+        let marks: Vec<(usize, usize, f32)> = marks
+            .into_iter()
+            .filter(|mark| expected.contains(&mark.1))
+            .fold(Vec::new(), |mut kept, mark| {
+                if kept
+                    .last()
+                    .is_none_or(|last: &(usize, usize, f32)| last.1 != mark.1)
+                {
+                    kept.push(mark);
+                }
+                kept
+            });
+        let offsets: Vec<usize> = marks.iter().map(|mark| mark.1).collect();
         assert_eq!(offsets, expected);
         assert!(marks.iter().all(|mark| mark.2 > 0.0));
         assert!(

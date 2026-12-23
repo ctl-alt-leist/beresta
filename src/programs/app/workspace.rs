@@ -1193,13 +1193,23 @@ impl Workspace {
         }
     }
 
-    /// Lays out the open note's pages as they print, saving it first, and
-    /// shows them; a note that cannot be laid out leaves a message.
+    /// Lays out the open note's document as it prints, saving the note
+    /// first, and shows its pages at the place of the note's cursor; a
+    /// note in no project is its own document. One that cannot be laid out
+    /// leaves a message.
     pub fn show_pages(&mut self) {
         self.save();
-        let laid_out = self.note_path().map(|path| {
+        let target = self.note.as_ref().map(|pane| {
+            let root = pane.among.as_ref().map(|among| among.project.root.clone());
+            let head = pane.editor.selection().main().head;
+            let relative = root
+                .as_ref()
+                .and_then(|root| pane.path.strip_prefix(root).ok().map(Path::to_path_buf));
+            (root.unwrap_or_else(|| pane.path.clone()), relative, head)
+        });
+        let laid_out = target.as_ref().map(|(path, _, _)| {
             let profile = self.note.as_ref().and_then(NotePane::profile_in_force);
-            beresta::build::lay_out(&path, profile)
+            beresta::build::lay_out(path, profile)
         });
         let (_, _, width, height) = self.desk();
         match laid_out {
@@ -1212,6 +1222,12 @@ impl Workspace {
                     (f64::from(width), f64::from(height)),
                 );
                 view.zoom = f64::from(self.zoom());
+                let place = target.and_then(|(_, relative, head)| {
+                    relative.and_then(|relative| view.place_of(&relative, head))
+                });
+                if let Some((n, y)) = place {
+                    view.place(n, y);
+                }
                 self.paged = Some(Paged {
                     book: Some(laid_out.book),
                     source: Source::Note,
@@ -1224,6 +1240,41 @@ impl Workspace {
             }
             None => {}
         }
+    }
+
+    /// Leaves the pages for the note at the place on them under `point`,
+    /// its cursor where that content was written; true when there was one.
+    fn leave_pages_at(&mut self, point: (f32, f32)) -> bool {
+        let (left, top, _, _) = self.desk();
+        let root = self
+            .note
+            .as_ref()
+            .and_then(|pane| pane.among.as_ref().map(|among| among.project.root.clone()));
+        let written = self
+            .paged
+            .as_ref()
+            .filter(|paged| matches!(paged.source, Source::Note))
+            .and_then(|paged| {
+                paged
+                    .view
+                    .written_at((f64::from(point.0 - left), f64::from(point.1 - top)))
+                    .cloned()
+            });
+        let found = root.zip(written);
+        if let Some((root, written)) = &found {
+            self.paged = None;
+            let path = root.join(&written.note);
+            if self.note_path().as_deref() != Some(path.as_path()) {
+                self.open_note(&path);
+            }
+            let height = self.visible_height();
+            if let Some(pane) = self.note.as_mut() {
+                pane.go_to(written.offset, height);
+            }
+            self.focus = Focus::Note;
+        }
+
+        found.is_some()
     }
 
     /// Opens the devices card: every device that has written to the
@@ -1843,6 +1894,7 @@ impl Workspace {
                 self.press_reading(point, follows.is_some(), now);
                 true
             }
+            Target::Note if self.desk_shows() == Desk::Pages => self.leave_pages_at(point),
             Target::Note if in_margin => {
                 self.focus = Focus::Note;
                 self.clicks = None;
@@ -2571,9 +2623,20 @@ impl Workspace {
                 paged.view.scroll = scroll.clamp(0.0, paged.view.max_scroll());
             }
         }
-        let pages_changed = self.note.is_some()
-            && self.paged.is_some()
-            && (profile_changed || self.note_path().is_some_and(|path| paths.contains(&path)));
+        // The pages show the whole document, so any of its notes changing
+        // lays them out again.
+        let document_root = self.note.as_ref().map(|pane| {
+            pane.among
+                .as_ref()
+                .map_or_else(|| pane.path.clone(), |among| among.project.root.clone())
+        });
+        let pages_changed = self.paged.is_some()
+            && document_root.is_some_and(|root| {
+                profile_changed
+                    || paths
+                        .iter()
+                        .any(|path| path.starts_with(&root) && crate::note::is_note(path))
+            });
         if pages_changed {
             let scroll = self.paged.as_ref().map_or(0.0, |paged| paged.view.scroll);
             self.show_pages();
@@ -3967,6 +4030,76 @@ mod tests {
         workspace.toggle_outline();
 
         (root, workspace, text)
+    }
+
+    /// A project of two notes, each a page or more, the second open.
+    fn two_notes() -> (tempfile::TempDir, Workspace, String) {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md", ".beresta/"]);
+        let filler = "Words enough to fill a line of the page and then some more. ".repeat(30);
+        let one = format!("# One\n\n{filler}\n\n{filler}\n\n{filler}\n");
+        let two = format!("# Two\n\n{filler}\n\nThe second note's last words.\n");
+        std::fs::write(root.path().join("1. One.md"), one).expect("the first note");
+        std::fs::write(root.path().join("2. Two.md"), &two).expect("the second note");
+        workspace.open(&root.path().join("2. Two.md"));
+
+        (root, workspace, two)
+    }
+
+    #[test]
+    fn the_pages_show_the_whole_document_at_the_open_note() {
+        let (_root, mut workspace, two) = two_notes();
+        workspace.show_pages();
+        let paged = workspace.paged.as_ref().expect("the pages");
+        let notes: std::collections::BTreeSet<_> = paged
+            .view
+            .pages
+            .iter()
+            .flat_map(|page| page.marks.iter().map(|mark| mark.written.note.clone()))
+            .collect();
+        assert_eq!(notes.len(), 2, "both notes are laid out: {notes:?}");
+        let (n, _) = paged
+            .view
+            .place_of(Path::new("2. Two.md"), two.find("# Two").expect("written"))
+            .expect("the open note is on the pages");
+        assert!(n > 0, "the second note begins on a later page");
+        let shown = paged.view.visible();
+        assert!(
+            shown.contains(&n),
+            "the pages open at it: {shown:?}, page {n}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_pages_opens_the_note_where_that_content_was_written() {
+        let (root, mut workspace, _two) = two_notes();
+        workspace.show_pages();
+        let paged = workspace.paged.as_mut().expect("the pages");
+        paged.view.scroll = 0.0;
+        let (left, top) = paged.view.page_origin(0);
+        let (desk_left, desk_top, _, _) = workspace.desk();
+        let zoom = workspace.paged.as_ref().expect("the pages").view.zoom;
+        #[allow(clippy::cast_possible_truncation, reason = "a point in the window")]
+        let point = (
+            desk_left + (left + 100.0 * zoom) as f32,
+            desk_top + (top + 200.0 * zoom) as f32,
+        );
+        workspace.press(point, false);
+
+        assert!(workspace.paged.is_none(), "the pages are left");
+        assert_eq!(
+            workspace.note_path().as_deref(),
+            Some(root.path().join("1. One.md").as_path()),
+            "the first page is the first note's"
+        );
+        let head = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main()
+            .head;
+        assert!(head > 0, "the cursor is where the content was written");
     }
 
     /// How far down the window the cursor's line is, as a share of it.

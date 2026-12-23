@@ -215,7 +215,7 @@ impl<'a> Flow<'a> {
                     ..
                 } => (space, space, height, items),
                 // Pages and sections mean nothing to a block shown alone.
-                Slice::Section { .. } | Slice::TitlePage(_) | Slice::PageBreak => {
+                Slice::Section { .. } | Slice::Mark(_) | Slice::TitlePage(_) | Slice::PageBreak => {
                     (0.0, 0.0, 0.0, Vec::new())
                 }
             };
@@ -414,6 +414,12 @@ impl<'a> Flow<'a> {
         self.definitions = definitions.iter().cloned().collect();
 
         for block in &note.note.blocks {
+            // Where each block was written, so a place on the pages leads
+            // back to its note.
+            self.slices.push(Slice::Mark(Written {
+                note: note.place.relative.clone(),
+                offset: block.span.start,
+            }));
             self.block(block, note, &note_directory, frame, indents_next);
             indents_next = match block.kind {
                 BlockKind::Paragraph { .. } => true,
