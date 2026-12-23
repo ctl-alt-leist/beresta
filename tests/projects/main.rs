@@ -398,3 +398,58 @@ fn a_paper_in_several_notes_sets_each_note_as_a_section_and_numbers_them_through
     assert_eq!(headings("a. Notation.md"), ["Appendix A. "]);
     assert_eq!(offsets[1..], [1, 0, 1]);
 }
+
+#[test]
+fn a_note_built_in_place_keeps_its_page_and_alone_starts_over() {
+    use beresta::build::{Standing, lay_out_as};
+    use beresta::document::layout::pages::Item;
+
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    std::fs::create_dir(root.path().join(".beresta")).unwrap();
+    write(
+        "+document.toml",
+        "[document]\nprofile = \"article\"\ntitle = \"A Review\"\n",
+    );
+    let filler = "Words enough to fill a line of the page and then some more. ".repeat(60);
+    write(
+        "1. Introduction.md",
+        &format!("# Introduction\n\n{filler}\n\n{filler}\n"),
+    );
+    write("2. Methods.md", "# Methods\n\n$$\na = b\n$$\n");
+    let methods = root.path().join("2. Methods.md");
+    let texts = |pages: &[beresta::document::layout::pages::Page]| -> Vec<String> {
+        pages
+            .iter()
+            .flat_map(|page| page.items.iter())
+            .filter_map(|item| match item {
+                Item::Text { run, .. } => Some(run.text.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let in_place = lay_out_as(&methods, None, Standing::InDocument).unwrap();
+    let alone = lay_out_as(&methods, None, Standing::Alone).unwrap();
+    let in_place_texts = texts(&in_place.pages);
+    let alone_texts = texts(&alone.pages);
+
+    // In place: section 2, on the page it falls on in the whole.
+    assert!(
+        in_place_texts.iter().any(|text| text == "2."),
+        "{in_place_texts:?}"
+    );
+    assert!(
+        in_place_texts.iter().any(|text| text == "2"),
+        "page 2: {in_place_texts:?}"
+    );
+    // Alone: its # the title, unnumbered, on page 1.
+    assert!(
+        !alone_texts.iter().any(|text| text == "2."),
+        "{alone_texts:?}"
+    );
+    assert!(
+        alone_texts.iter().any(|text| text == "1"),
+        "page 1: {alone_texts:?}"
+    );
+}

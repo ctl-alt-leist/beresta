@@ -96,41 +96,86 @@ pub fn output_path(target: &Path) -> PathBuf {
 /// When the project cannot be read or the target is not part of its
 /// document.
 pub fn lay_out(target: &Path, profile: Option<&str>) -> Result<LaidOut, BuildError> {
-    let project = Project::open(target, profile)?;
-    let document = Document::read(&project)?;
+    lay_out_as(target, profile, Standing::InDocument)
+}
+
+/// How part of a document is set when it is laid out without the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// As it falls in the whole document: its sections, equations, and
+    /// figures numbered as there, and its pages from the page it begins on.
+    #[default]
+    InDocument,
+    /// As a document of its own: numbered from the start, a note's own `#`
+    /// its title, or else its name.
+    Alone,
+}
+
+/// Lays out `target`, a project, or a note or directory in one, set as
+/// `standing` says when it is part of the document, through the profile
+/// named `profile`, or the project's own.
+///
+/// # Errors
+///
+/// When the project cannot be read or the target is not part of its
+/// document.
+pub fn lay_out_as(
+    target: &Path,
+    profile: Option<&str>,
+    standing: Standing,
+) -> Result<LaidOut, BuildError> {
+    let mut project = Project::open(target, profile)?;
     let absolute =
         std::path::absolute(target).map_or_else(|_| target.to_path_buf(), |path| normalize(&path));
     let relative = absolute
         .strip_prefix(&project.root)
         .map_or_default(Path::to_path_buf);
-    let is_whole = relative.as_os_str().is_empty();
-    let scope: Vec<Entry> = if is_whole {
-        project.contents.clone()
-    } else {
+    let is_part = !relative.as_os_str().is_empty();
+    let entry = if is_part {
         find_entry(&project.contents, &relative)
             .cloned()
-            .map(|entry| vec![entry])
+            .map(Some)
             .ok_or_else(|| BuildError::NotInDocument(relative.clone()))?
+    } else {
+        None
     };
+    let name = crate::project::roles::title_of(
+        &relative
+            .file_name()
+            .map_or_default(|name| name.to_string_lossy().into_owned()),
+    )
+    .to_owned();
+    let is_alone = is_part && standing == Standing::Alone;
+    // A part set alone is the whole of a document of its own: the project
+    // pruned to it, titled by its name unless it opens with its own title.
+    if let (true, Some(entry)) = (is_alone, &entry) {
+        project.contents = vec![entry.clone()];
+        project
+            .notes
+            .retain(|place| place.relative.starts_with(&relative));
+        project.document.title = Some(name.clone());
+    }
+    let document = Document::read(&project)?;
+    let scope: Vec<Entry> = entry
+        .filter(|_| !is_alone)
+        .map_or_else(|| project.contents.clone(), |entry| vec![entry]);
+    let is_whole = !is_part || is_alone;
 
     let (style, mut issues) = Style::from_profile(&project.profile);
     issues.extend(project.issues.iter().cloned());
     issues.extend(document.issues.iter().cloned());
     let mut book = FontBook::for_project(&project.root);
     book.set_ligatures(style.text.has_ligatures);
-    let (pages, flow_issues) =
-        Flow::new(&style, &mut book, &project, &document).pages(&scope, is_whole);
-    issues.extend(flow_issues);
-    let title = if is_whole {
-        project.title()
+    let first_page = if is_whole {
+        1
     } else {
-        crate::project::roles::title_of(
-            &relative
-                .file_name()
-                .map_or_default(|name| name.to_string_lossy().into_owned()),
-        )
-        .to_owned()
+        first_page_of(&style, &mut book, &project, &document, &relative)
     };
+    let (pages, flow_issues) = Flow::new(&style, &mut book, &project, &document)
+        .starting_at(first_page)
+        .pages(&scope, is_whole);
+    issues.extend(flow_issues);
+    let title = if is_whole { project.title() } else { name };
 
     Ok(LaidOut {
         pages,
@@ -156,6 +201,21 @@ pub fn lay_out(target: &Path, profile: Option<&str>) -> Result<LaidOut, BuildErr
 /// When the project cannot be read, the target is not part of its
 /// document, or the PDF cannot be written or saved.
 pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> {
+    build_as(target, profile, Standing::InDocument)
+}
+
+/// Builds `target` as [`build`] does, part of a document set as
+/// `standing` says.
+///
+/// # Errors
+///
+/// When the project cannot be read, the target is not part of its
+/// document, or the PDF cannot be written or saved.
+pub fn build_as(
+    target: &Path,
+    profile: Option<&str>,
+    standing: Standing,
+) -> Result<Build, BuildError> {
     let LaidOut {
         pages,
         mut issues,
@@ -164,7 +224,7 @@ pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> 
         title,
         authors,
         target,
-    } = lay_out(target, profile)?;
+    } = lay_out_as(target, profile, standing)?;
     let info = PdfInfo { title, authors };
     let (bytes, pdf_issues) = write_pdf(&pages, style.page.size, &book, info)?;
     issues.extend(pdf_issues);
@@ -177,6 +237,26 @@ pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> 
         pages: pages.len(),
         issues,
     })
+}
+
+/// The number of the page `relative`, a note or directory of the project,
+/// begins on when the whole document is laid out: the first page marked
+/// with anything written in it.
+fn first_page_of(
+    style: &Style,
+    book: &mut FontBook,
+    project: &Project,
+    document: &Document,
+    relative: &Path,
+) -> usize {
+    let (pages, _) = Flow::new(style, book, project, document).pages(&project.contents, true);
+    let found = pages.iter().position(|page| {
+        page.marks
+            .iter()
+            .any(|mark| mark.written.note.starts_with(relative))
+    });
+
+    found.map_or(1, |index| index + 1)
 }
 
 /// The entry at `relative` in `entries`, searched through their directories.

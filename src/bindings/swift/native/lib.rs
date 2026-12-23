@@ -222,8 +222,21 @@ pub enum Errand {
     SyncNow,
     /// Export the open note's whole document as a PDF.
     ExportDocument,
-    /// Export the open note alone as a PDF.
+    /// Export the open note as it falls in its document as a PDF.
     ExportNote,
+    /// Export the open note as a document of its own as a PDF.
+    ExportNoteAlone,
+}
+
+/// How much of the open note's document an export builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ExportScope {
+    /// The whole document.
+    Document,
+    /// The note as it falls in the document.
+    Note,
+    /// The note as a document of its own.
+    NoteAlone,
 }
 
 /// What the workspace has asked of the shell since it was last asked.
@@ -424,6 +437,7 @@ impl Shell {
             Some(Chosen::Shell(Deed::SyncNow)) => Errand::SyncNow,
             Some(Chosen::Shell(Deed::Export(Scope::Document))) => Errand::ExportDocument,
             Some(Chosen::Shell(Deed::Export(Scope::Note))) => Errand::ExportNote,
+            Some(Chosen::Shell(Deed::Export(Scope::NoteAlone))) => Errand::ExportNoteAlone,
             _ => Errand::Nothing,
         }
     }
@@ -513,18 +527,18 @@ impl Shell {
         self.remember();
     }
 
-    /// Builds the open note's whole document, or the note alone, to a PDF
-    /// beside it, through the profile in force, and gives the PDF's path.
-    /// The workspace is not held while it builds.
+    /// Builds the open note's whole document, or the note in place or
+    /// alone, to a PDF beside it, through the profile in force, and gives
+    /// the PDF's path. The workspace is not held while it builds.
     ///
     /// # Errors
     ///
     /// No note is open, the note is in no project, or the build fails.
-    pub fn export(&self, is_document: bool) -> Result<String, ShellError> {
-        let scope = if is_document {
-            Scope::Document
-        } else {
-            Scope::Note
+    pub fn export(&self, scope: ExportScope) -> Result<String, ShellError> {
+        let scope = match scope {
+            ExportScope::Document => Scope::Document,
+            ExportScope::Note => Scope::Note,
+            ExportScope::NoteAlone => Scope::NoteAlone,
         };
         let mut inner = self.lock();
         inner.workspace.save();
@@ -539,7 +553,7 @@ impl Shell {
         let note =
             note.ok_or_else(|| failed("Open a note to export it, or its document".to_owned()))?;
         let target = export::target(&note, scope).map_err(failed)?;
-        let built = beresta::build::build(&target, profile.as_deref())
+        let built = beresta::build::build_as(&target, profile.as_deref(), scope.standing())
             .map_err(|error| failed(format!("Export failed: {error}")))?;
 
         Ok(built.output.to_string_lossy().into_owned())

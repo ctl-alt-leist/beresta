@@ -92,6 +92,9 @@ pub struct Flow<'a> {
     origin: String,
     /// Problems found while setting, such as a figure whose image is missing.
     pub issues: Vec<Issue>,
+    /// The number the first page takes: 1, or a later one for part of a
+    /// document set as it falls in the whole.
+    first_page: usize,
     /// Whether the authors are still to be set under the first title, as
     /// they are when the document has no title page of its own.
     byline_pending: bool,
@@ -128,8 +131,18 @@ impl<'a> Flow<'a> {
             math_font,
             origin: String::new(),
             issues,
+            first_page: 1,
             byline_pending: false,
         }
+    }
+
+    /// Numbers the pages from `first_page`, as part of a document set as
+    /// it falls in the whole begins on that page.
+    #[must_use]
+    pub fn starting_at(mut self, first_page: usize) -> Self {
+        self.first_page = first_page.max(1);
+
+        self
     }
 
     fn body(&self) -> Frame {
@@ -1548,7 +1561,7 @@ impl<'a> Flow<'a> {
                 if let (true, PageNumbers::At { is_top, align }) = (is_numbered, page_style.numbers)
                 {
                     let lines = self.setter.set(
-                        &words(&(position + 1).to_string(), &look),
+                        &words(&(position + self.first_page).to_string(), &look),
                         frame.width,
                         0.0,
                         align,

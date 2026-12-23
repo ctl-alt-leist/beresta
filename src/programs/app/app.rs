@@ -497,7 +497,7 @@ impl App {
                 (Some(path), Some(proxy)) => export::target(&path, scope).map(|target| {
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
-                        let said = export::run(&target, profile.as_deref());
+                        let said = export::run(&target, profile.as_deref(), scope.standing());
                         drop(proxy.send_event(Wake::Exported(said)));
                     });
                 }),

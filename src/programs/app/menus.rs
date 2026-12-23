@@ -395,7 +395,8 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                     "Export",
                     vec![
                         Item("Document as PDF", Choice::Export(Scope::Document)),
-                        Item("Note as PDF", Choice::Export(Scope::Note)),
+                        Item("Note in Place as PDF", Choice::Export(Scope::Note)),
+                        Item("Note Alone as PDF", Choice::Export(Scope::NoteAlone)),
                     ],
                 ),
                 Menu(
