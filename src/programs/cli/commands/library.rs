@@ -230,7 +230,7 @@ pub fn cite(
     project: &Path,
     output: &mut impl Write,
 ) -> Result<ExitCode, LibraryError> {
-    let root = beresta::project::find_root(project).unwrap_or_else(|_| project.to_path_buf());
+    let root = beresta::project::find_document(project).unwrap_or_else(|_| project.to_path_buf());
     let copied = library.cite(&root, handle)?;
     let said = if copied {
         format!("[@{handle}]  copied into the project's references")

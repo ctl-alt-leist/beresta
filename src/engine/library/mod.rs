@@ -890,7 +890,7 @@ pub fn add_reference(path: &Path, handle: &str, entry: &str) -> Result<bool, Lib
 }
 
 /// The references file a project new to citing is given.
-pub const REFERENCES_FILE: &str = "+references.toml";
+pub use crate::project::paths::REFERENCES_FILE;
 
 /// The library this device's projects cite from: the first library in the
 /// folder projects arrive in, `~/Beresta` unless the settings say otherwise.
@@ -902,10 +902,11 @@ pub fn of_device(settings: &crate::history::Settings) -> Option<PathBuf> {
 }
 
 impl Library {
-    /// Cites the work `handle` in the project at `project`: copies its entry
-    /// into the project's references, the file its `+document.toml` names,
-    /// or, when it names none, `+references.toml`, which it is then made to
-    /// name. A project keeps its own copy of what it cites, so that it builds
+    /// Cites the work `handle` in the document at `project`: copies its
+    /// entry into the document's references, the file its `+document.toml`
+    /// names, or, when it names none, the nearest `+references.toml` up to
+    /// the project's root, or else a new one beside it, which it is then
+    /// made to name. A project keeps its own copy of what it cites, so that it builds
     /// on a device without the library. Whether the entry was copied, which
     /// it is not when the project has it already.
     ///
@@ -924,7 +925,15 @@ impl Library {
             .and_then(|table| table.get("references"))
             .and_then(|value| value.as_str())
             .map(str::to_owned);
-        if named.is_none() {
+        // A references file nearer than the project's root, such as one the
+        // project keeps for all its documents, is found without being named.
+        let root = crate::project::find_root(project).unwrap_or_else(|_| project.to_path_buf());
+        let nearest = project
+            .ancestors()
+            .take_while(|directory| directory.starts_with(&root))
+            .map(|directory| directory.join(REFERENCES_FILE))
+            .find(|file| file.is_file());
+        if named.is_none() && nearest.is_none() {
             let line = format!(
                 "references = {}",
                 toml::Value::String(REFERENCES_FILE.to_owned())
@@ -936,7 +945,10 @@ impl Library {
             };
             write(&document_path, &(written.trim_end().to_owned() + "\n"))?;
         }
-        let references = project.join(named.as_deref().unwrap_or(REFERENCES_FILE));
+        let references = named.as_deref().map_or_else(
+            || nearest.unwrap_or_else(|| project.join(REFERENCES_FILE)),
+            |file| project.join(file),
+        );
 
         add_reference(&references, handle, &entry)
     }

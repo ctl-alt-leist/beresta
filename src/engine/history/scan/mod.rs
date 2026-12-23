@@ -275,14 +275,24 @@ fn walk(root: &Path) -> Result<Walked, HistoryError> {
             let membership = Membership::of(Path::new(&path));
             let is_directory = kind.is_some_and(|kind| kind.is_dir());
             let is_file = kind.is_some_and(|kind| kind.is_file());
-            let rule = membership
-                .is_shared()
-                .then(|| rules.left_out(&path, package_from))
-                .flatten();
+            // A folder holding `.beresta/` is a project of its own, with its
+            // own history and sync, so the project around it leaves it out.
+            let is_own_project = is_directory
+                && membership.is_shared()
+                && entry.path().join(PROJECT_DIRECTORY).is_dir();
+            let rule = if is_own_project {
+                Some(Rule::OwnProject)
+            } else {
+                membership
+                    .is_shared()
+                    .then(|| rules.left_out(&path, package_from))
+                    .flatten()
+            };
             // `.beresta/` is the device's own, but the profiles in it are
             // shared, so it is opened while its other directories are not;
             // a folder left out is opened only for a path kept inside it.
             let opens = is_directory
+                && !is_own_project
                 && ((membership.is_shared() && (rule.is_none() || rules.reaches_into(&path)))
                     || path == PROJECT_DIRECTORY);
             let is_shared = membership.is_shared() && rule.is_none();

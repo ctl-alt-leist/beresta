@@ -92,6 +92,32 @@ fn check_passes_on_a_clean_project() {
 }
 
 #[test]
+fn check_and_format_on_a_project_reach_every_document_in_it() {
+    let project = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir_all(project.path().join(".beresta")).expect("the project directory");
+    std::fs::create_dir_all(project.path().join("Paper")).expect("the paper's folder");
+    std::fs::write(project.path().join("Paper/+document.toml"), "[document]\n")
+        .expect("the paper's document file");
+    std::fs::write(
+        project.path().join("1. Note.md"),
+        "# Note\n\nA paragraph.\n",
+    )
+    .expect("the note");
+    std::fs::write(
+        project.path().join("Paper/1. Start.md"),
+        "# Start\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n",
+    )
+    .expect("the paper's note");
+    let path = project.path().to_string_lossy().into_owned();
+    let output = beresta(&["check", &path]);
+    assert!(!output.status.success(), "the paper's table is not aligned");
+    assert!(stdout(&output).contains("Start.md"), "{}", stdout(&output));
+    assert!(beresta(&["format", &path]).status.success());
+
+    assert!(beresta(&["check", &path]).status.success());
+}
+
+#[test]
 fn the_sample_has_no_problems() {
     let output = beresta(&["check", "tests/projects/pendulum"]);
 

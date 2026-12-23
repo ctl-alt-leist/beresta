@@ -182,6 +182,8 @@ pub enum Rule {
     Scratch,
     /// The path rule: a hidden path.
     Hidden,
+    /// A folder that is a project of its own, which keeps its own history.
+    OwnProject,
 }
 
 impl std::fmt::Display for Rule {
@@ -194,6 +196,7 @@ impl std::fmt::Display for Rule {
             Self::LeftName(name) => write!(formatter, "leave.names: {name}"),
             Self::Scratch => write!(formatter, "the path rule: scratch"),
             Self::Hidden => write!(formatter, "the path rule: hidden"),
+            Self::OwnProject => write!(formatter, "a project of its own"),
         }
     }
 }

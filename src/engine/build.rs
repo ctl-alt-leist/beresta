@@ -130,7 +130,7 @@ pub fn lay_out_as(
     let relative = absolute
         .strip_prefix(&project.root)
         .map_or_default(Path::to_path_buf);
-    let is_part = !relative.as_os_str().is_empty();
+    let is_part = relative != project.base;
     let entry = if is_part {
         find_entry(&project.contents, &relative)
             .cloned()

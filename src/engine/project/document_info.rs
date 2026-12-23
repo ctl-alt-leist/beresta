@@ -30,7 +30,8 @@ pub struct DocumentInfo {
     pub keywords: Vec<String>,
     /// The name of the profile the document is set through by default.
     pub profile: Option<String>,
-    /// The file of the document's references, from the project root.
+    /// The file of the document's references, from the document's folder;
+    /// when none is named, the nearest `+references.toml`.
     pub references: Option<String>,
     /// The document's own departures from its profile, the `[style]` table,
     /// laid over the profile last.

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::project::error::ProjectError;
 use crate::project::order::sort_in_document_order;
-use crate::project::paths::{Membership, is_note_name};
+use crate::project::paths::{DOCUMENT_FILE, Membership, PROJECT_DIRECTORY, is_note_name};
 use crate::project::roles::{Division, Role};
 
 /// A directory or note of the document.
@@ -73,7 +73,10 @@ pub fn read_contents(root: &Path, relative: &Path) -> Result<Vec<Entry>, Project
         let name = item.file_name().to_string_lossy().into_owned();
         // Follow symlinks, so a linked chapter reads as the directory it is.
         let is_directory = item.path().is_dir();
-        let is_content = Membership::of(&relative.join(&name)) == Membership::Content;
+        // A folder that is a document of its own, or a project of its own,
+        // is set apart from the document around it.
+        let is_apart = is_directory && is_apart(&item.path());
+        let is_content = Membership::of(&relative.join(&name)) == Membership::Content && !is_apart;
 
         if is_content && (is_directory || is_note_name(&name)) {
             found.push((name, is_directory));
@@ -102,6 +105,14 @@ pub fn read_contents(root: &Path, relative: &Path) -> Result<Vec<Entry>, Project
         .collect();
 
     entries
+}
+
+/// Whether `directory` is set apart from the document around it: a
+/// document of its own, holding `+document.toml`, or a project of its own,
+/// holding `.beresta/`.
+#[must_use]
+pub fn is_apart(directory: &Path) -> bool {
+    directory.join(DOCUMENT_FILE).is_file() || directory.join(PROJECT_DIRECTORY).is_dir()
 }
 
 /// The notes of `contents`, in document order, each with its place.

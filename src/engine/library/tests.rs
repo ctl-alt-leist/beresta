@@ -480,6 +480,35 @@ fn citing_in_a_project_that_names_no_references_gives_it_a_file_and_names_it() {
 }
 
 #[test]
+fn citing_in_a_document_adds_to_the_nearest_references_of_its_project() {
+    let (_folder, library) = library();
+    let project = tempfile::tempdir().expect("a folder");
+    fs::create_dir_all(project.path().join(".beresta")).expect("made");
+    let paper = project.path().join("Papers/1. First");
+    fs::create_dir_all(&paper).expect("made");
+    fs::write(paper.join("+document.toml"), "[document]\n").expect("written");
+    fs::write(project.path().join(REFERENCES_FILE), "").expect("written");
+    assert!(library.cite(&paper, "dirac-1930").expect("cited"));
+    assert!(
+        fs::read_to_string(project.path().join(REFERENCES_FILE))
+            .expect("read")
+            .contains("dirac-1930"),
+        "the project's references take it"
+    );
+    assert!(!paper.join(REFERENCES_FILE).exists(), "the paper makes none of its own");
+    assert_eq!(
+        fs::read_to_string(paper.join("+document.toml")).expect("read"),
+        "[document]\n",
+        "nor names one"
+    );
+    let found = crate::project::Project::open(&paper, None).expect("opened");
+    assert!(
+        found.bibliography.is_some_and(|bibliography| bibliography.get("dirac-1930").is_some()),
+        "and reads it as its own"
+    );
+}
+
+#[test]
 fn a_work_kept_outside_the_library_is_found_where_it_is_kept_and_never_renamed() {
     let (folder, _library) = library();
     let outside = tempfile::tempdir().expect("a folder");

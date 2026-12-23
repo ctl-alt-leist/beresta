@@ -227,9 +227,9 @@ pub struct Sync {
 pub const SEARCHED: usize = 10_000;
 
 /// The projects under `folder`, the folder itself among them when it is
-/// one: each directory holding `.beresta/`, not looking inside a project for
-/// another, nor into scratch or hidden directories, nor through a link. The
-/// search goes breadth first and looks in at most [`SEARCHED`] directories.
+/// one: each directory holding `.beresta/`, a project within another
+/// included, not looking into scratch or hidden directories, nor through a
+/// link. The search goes breadth first and looks in at most [`SEARCHED`] directories.
 #[must_use]
 pub fn projects(folder: &Path) -> Vec<PathBuf> {
     projects_within(folder, SEARCHED)
@@ -245,9 +245,12 @@ fn projects_within(folder: &Path, bound: usize) -> Vec<PathBuf> {
         && let Some(directory) = pending.pop_front()
     {
         searched += 1;
+        // A project may hold projects of its own, so the search goes on
+        // within one.
         if directory.join(PROJECT_DIRECTORY).is_dir() {
-            found.push(directory);
-        } else if let Ok(items) = fs::read_dir(&directory) {
+            found.push(directory.clone());
+        }
+        if let Ok(items) = fs::read_dir(&directory) {
             pending.extend(
                 items
                     .filter_map(Result::ok)
