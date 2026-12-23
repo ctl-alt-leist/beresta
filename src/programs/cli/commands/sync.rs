@@ -287,14 +287,20 @@ fn report(
             } else {
                 format!(", took changes from {}", report.received.join(", "))
             };
-            let did = report.sent > 0 || !report.written.is_empty() || !report.conflicts.is_empty();
+            let did = report.sent > 0
+                || !report.written.is_empty()
+                || !report.conflicts.is_empty()
+                || one.moved_from.is_some();
+            let moved = one.moved_from.as_ref().map_or_else(String::new, |from| {
+                format!(", moved from {} as on another device", from.display())
+            });
             let on_the_way = if report.awaited.is_empty() {
                 String::new()
             } else {
                 format!(", {} on the way", report.awaited.len())
             };
             let line = format!(
-                "{name}: sent {} revisions{took}; wrote {} files{on_the_way}",
+                "{name}: sent {} revisions{took}; wrote {} files{on_the_way}{moved}",
                 report.sent,
                 report.written.len()
             );

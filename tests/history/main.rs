@@ -627,15 +627,28 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
         Some(id.as_str())
     );
 
-    // A place taken by a folder that is not this project is left alone; a
-    // project there without an id, copied before syncing began, is taken as
-    // this one.
+    // A place taken by another project is left alone; a folder there that
+    // holds none, empty or copied before syncing began, is taken as this
+    // one, as is a project there without an id.
     let taken_home = base.join("Taken");
-    fs::create_dir_all(taken_home.join("Physics/Gauge Fields")).expect("a folder");
+    fs::create_dir_all(taken_home.join("Physics/Gauge Fields/Inner/.beresta")).expect("a folder");
+    fs::write(
+        taken_home.join("Physics/Gauge Fields/Inner/.beresta/project.toml"),
+        "id = \"zzzz-zzzz\"\n",
+    )
+    .expect("written");
     let on_taken = settings(&folder, &taken_home, &base.join("taken state"));
     assert_eq!(
         join(&on_taken, &named("taken")).expect("joined"),
         Vec::<PathBuf>::new()
+    );
+    let empty_home = base.join("Empty Home");
+    fs::create_dir_all(empty_home.join("Physics/Gauge Fields")).expect("a folder");
+    fs::write(empty_home.join("Physics/Gauge Fields/.DS_Store"), "").expect("written");
+    let on_empty = settings(&folder, &empty_home, &base.join("empty state"));
+    assert_eq!(
+        join(&on_empty, &named("empty")).expect("joined"),
+        [empty_home.join("Physics/Gauge Fields")]
     );
     let copied_home = base.join("Copied");
     fs::create_dir_all(copied_home.join("Physics/Gauge Fields/.beresta")).expect("a project");
@@ -668,7 +681,12 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
     assert_eq!(join(&on_pad, &pad).expect("joined"), Vec::<PathBuf>::new());
     // A place reaching outside the projects folder is refused.
     let storage = FolderStorage::new(&folder.join(&id));
-    for log in ["logs/desk-id", "logs/pad-id", "logs/copied-id"] {
+    for log in [
+        "logs/desk-id",
+        "logs/pad-id",
+        "logs/copied-id",
+        "logs/empty-id",
+    ] {
         storage.put(log, b"place ../Elsewhere\n").expect("put");
     }
     let on_fourth = settings(&folder, &base.join("Fourth"), &base.join("fourth state"));
@@ -677,6 +695,123 @@ fn a_device_new_to_a_project_is_given_it_at_its_place_among_its_projects() {
         Vec::<PathBuf>::new()
     );
     assert!(!base.join("Elsewhere").exists());
+}
+
+#[test]
+fn a_project_moved_on_one_device_moves_on_the_others() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let real = fs::canonicalize(place.path()).expect("real");
+    let base = real.as_path();
+    let folder = base.join("cloud");
+    let (desk, pad) = (named("desk"), named("pad"));
+    let on_desk = settings(&folder, &base.join("Desk"), &base.join("desk state"));
+    let on_pad = settings(&folder, &base.join("Pad"), &base.join("pad state"));
+    let book = base.join("Desk/Physics/Gauge Fields");
+    fs::create_dir_all(book.join(".beresta")).expect("a project");
+    fs::write(book.join("1. Fibers.md"), NOTE).expect("written");
+    start(&on_desk, &desk, &book).expect("started");
+    drop(sync_all(&on_desk, &desk));
+    drop(sync_all(&on_pad, &pad));
+    let on_the_pad = base.join("Pad/Physics/Gauge Fields");
+    assert!(on_the_pad.join("1. Fibers.md").is_file(), "arrived");
+    fs::write(base.join("Pad/Physics/.DS_Store"), "").expect("written");
+
+    // The writer moves it on the desk; the desk's next sync says so, and
+    // the pad's moves it there too, taking away the folder left empty.
+    let moved = base.join("Desk/Gauge Theory/Papers/Gauge Fields");
+    fs::create_dir_all(moved.parent().expect("a parent")).expect("made");
+    fs::rename(&book, &moved).expect("moved");
+    drop(sync_all(&on_desk, &desk));
+    let synced = sync_all(&on_pad, &pad);
+    let followed = base.join("Pad/Gauge Theory/Papers/Gauge Fields");
+    assert_eq!(synced[0].root, followed, "{synced:?}");
+    assert_eq!(synced[0].moved_from.as_ref(), Some(&on_the_pad));
+    assert!(followed.join("1. Fibers.md").is_file());
+    assert!(
+        !base.join("Pad/Physics").exists(),
+        "the folder left empty is taken away"
+    );
+    let id = project_id(&followed).expect("an id");
+    assert_eq!(
+        Synced::load(&on_pad).expect("read").id_of(&followed),
+        Some(id.as_str())
+    );
+
+    // Following is not a move of its own: neither device moves again.
+    for _ in 0..2 {
+        assert!(
+            sync_all(&on_desk, &desk)
+                .iter()
+                .all(|one| one.moved_from.is_none())
+        );
+        assert!(
+            sync_all(&on_pad, &pad)
+                .iter()
+                .all(|one| one.moved_from.is_none())
+        );
+    }
+    assert!(moved.is_dir() && followed.is_dir());
+
+    // A later move on the pad is followed on the desk, unless the place is
+    // taken there.
+    let again = base.join("Pad/Gauge Fields");
+    fs::rename(&followed, &again).expect("moved");
+    let taken = base.join("Desk/Gauge Fields");
+    fs::create_dir_all(&taken).expect("made");
+    fs::write(taken.join("other.md"), NOTE).expect("written");
+    fs::create_dir_all(taken.join("Other/.beresta")).expect("made");
+    fs::write(
+        taken.join("Other/.beresta/project.toml"),
+        "id = \"zzzz-zzzz\"\n",
+    )
+    .expect("written");
+    drop(sync_all(&on_pad, &pad));
+    assert!(
+        sync_all(&on_desk, &desk)
+            .iter()
+            .all(|one| one.moved_from.is_none())
+    );
+    assert!(moved.is_dir(), "left where it is");
+    fs::remove_dir_all(&taken).expect("removed");
+    let synced = sync_all(&on_desk, &desk);
+    assert!(synced.iter().any(|one| one.root == taken), "{synced:?}");
+    assert!(taken.join("1. Fibers.md").is_file());
+}
+
+#[test]
+fn a_project_made_by_hand_in_the_projects_folder_starts_syncing() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let real = fs::canonicalize(place.path()).expect("real");
+    let base = real.as_path();
+    let desk = named("desk");
+    let on_desk = settings(
+        &base.join("cloud"),
+        &base.join("Desk"),
+        &base.join("desk state"),
+    );
+    let by_hand = base.join("Desk/By Hand");
+    fs::create_dir_all(by_hand.join(".beresta")).expect("made");
+    fs::write(by_hand.join("1. Note.md"), NOTE).expect("written");
+    let stopped = base.join("Desk/Stopped");
+    fs::create_dir_all(stopped.join(".beresta")).expect("made");
+    fs::write(
+        stopped.join(".beresta/project.toml"),
+        "id = \"yyyy-yyyy\"\nsync = false\n",
+    )
+    .expect("written");
+
+    let synced = sync_all(&on_desk, &desk);
+    assert!(
+        synced
+            .iter()
+            .any(|one| one.root == by_hand && matches!(one.outcome, Outcome::Synced(..))),
+        "{synced:?}"
+    );
+    assert!(project_syncs(&by_hand));
+    assert!(
+        !project_syncs(&stopped),
+        "one the writer stopped stays stopped"
+    );
 }
 
 #[test]

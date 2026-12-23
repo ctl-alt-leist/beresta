@@ -31,6 +31,9 @@ pub struct Outcome {
     pub failures: Vec<(PathBuf, String)>,
     /// How many files, in every project, wait for media still on its way.
     pub awaited: usize,
+    /// The projects moved to follow a move made on another device: where
+    /// each was, and where it is now.
+    pub moved: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Outcome {
@@ -38,7 +41,15 @@ impl Outcome {
     #[must_use]
     pub fn of(vault: &Path, synced: &[Sync]) -> Self {
         let mut outcome = Self::default();
-        for Sync { root, outcome: one } in synced {
+        for Sync {
+            root,
+            outcome: one,
+            moved_from,
+        } in synced
+        {
+            if let Some(from) = moved_from {
+                outcome.moved.push((from.clone(), root.clone()));
+            }
             match one {
                 projects::Outcome::Synced(report, left) => {
                     outcome.synced += 1;
@@ -107,6 +118,12 @@ impl Outcome {
         }
         if self.sent > 0 {
             parts.push("this device's edits sent".to_owned());
+        }
+        if !self.moved.is_empty() {
+            parts.push(format!(
+                "{} moved as on another device",
+                count(self.moved.len(), "project", "projects")
+            ));
         }
         if self.awaited > 0 {
             parts.push(format!(
@@ -313,6 +330,7 @@ mod tests {
             Sync {
                 root: vault.join("Book"),
                 outcome: projects::Outcome::Synced(report, left),
+                moved_from: None,
             },
             Sync {
                 root: PathBuf::from("/Elsewhere/Other"),
@@ -324,10 +342,12 @@ mod tests {
                     },
                     Vec::new(),
                 ),
+                moved_from: None,
             },
             Sync {
                 root: vault.join("Busy"),
                 outcome: projects::Outcome::Busy,
+                moved_from: None,
             },
         ];
         let outcome = Outcome::of(vault, &synced);
@@ -363,6 +383,7 @@ mod tests {
                     },
                     Vec::new(),
                 ),
+                moved_from: None,
             }],
         );
         assert_eq!(awaiting.summary(), "synced: 2 files on the way");
@@ -376,6 +397,7 @@ mod tests {
             &[Sync {
                 root: vault.join("Book"),
                 outcome: projects::Outcome::Failed("no folder".to_owned()),
+                moved_from: None,
             }],
         );
         assert_eq!(failed.summary(), "waiting: Book, no folder");

@@ -944,12 +944,14 @@ impl ApplicationHandler<Wake> for App {
                 if let Mode::Workspace(workspace) = &mut self.mode
                     && workspace.vault.root == vault
                 {
+                    workspace.follow_moves(&outcome.moved);
                     let written: Vec<PathBuf> = outcome
                         .written
                         .iter()
                         .map(|path| workspace.vault.root.join(path))
                         .collect();
-                    if !written.is_empty() && workspace.take_in(&written) {
+                    let is_taken = !written.is_empty() && workspace.take_in(&written);
+                    if is_taken || !outcome.moved.is_empty() {
                         self.update_title();
                     }
                 }

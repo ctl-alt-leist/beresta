@@ -256,9 +256,10 @@ fn documents_under(root: &Path, relative: &Path, found: &mut Vec<PathBuf>) {
 /// root, so that one at the project serves every document under it.
 #[must_use]
 pub fn references_of(document: &DocumentInfo, root: &Path, folder: &Path) -> Option<PathBuf> {
-    let named = document.references.as_deref().map(|file| {
-        (!file.is_empty()).then(|| normalize(&folder.join(file)))
-    });
+    let named = document
+        .references
+        .as_deref()
+        .map(|file| (!file.is_empty()).then(|| normalize(&folder.join(file))));
 
     named.unwrap_or_else(|| {
         folder
