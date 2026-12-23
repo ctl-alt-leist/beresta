@@ -26,8 +26,8 @@ use beresta::project::images::reachable_images;
 
 use crate::completing::Completing;
 use beresta::project::Project;
-use beresta::project::titles;
 use beresta::project::profile::{self, Listed, Profile};
+use beresta::project::titles;
 
 /// The space beside the column, in points, as the earlier editor left it.
 pub const GUTTER: f32 = 24.0;

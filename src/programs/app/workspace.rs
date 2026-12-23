@@ -2598,7 +2598,10 @@ impl Workspace {
     pub fn take_in(&mut self, paths: &[PathBuf]) -> bool {
         // A document of one note keeps its two titles the same, the one
         // changed giving its title to the other, which is then taken in too.
-        let settled: Vec<PathBuf> = paths.iter().filter_map(|path| settled_title(path)).collect();
+        let settled: Vec<PathBuf> = paths
+            .iter()
+            .filter_map(|path| settled_title(path))
+            .collect();
         let paths: Vec<PathBuf> = paths.iter().cloned().chain(settled).collect();
         let paths = paths.as_slice();
         let is_shown = |path: &Path| {
@@ -3028,9 +3031,11 @@ fn settled_title(path: &Path) -> Option<PathBuf> {
     let is_titled_note = path
         .extension()
         .is_some_and(|extension| extension == beresta::project::paths::NOTE_EXTENSION)
-        && path
-            .parent()
-            .is_some_and(|folder| folder.join(beresta::project::paths::DOCUMENT_FILE).is_file());
+        && path.parent().is_some_and(|folder| {
+            folder
+                .join(beresta::project::paths::DOCUMENT_FILE)
+                .is_file()
+        });
     let side = if is_document {
         Some(titles::Side::Document)
     } else if is_titled_note {
@@ -4181,11 +4186,8 @@ mod tests {
 
     #[test]
     fn a_papers_heading_and_its_document_title_follow_whichever_was_edited_last() {
-        let (root, mut workspace) = workspace(&[
-            "Paper/+document.toml",
-            "Paper/1. Start.md",
-            ".beresta/",
-        ]);
+        let (root, mut workspace) =
+            workspace(&["Paper/+document.toml", "Paper/1. Start.md", ".beresta/"]);
         let note = root.path().join("Paper/1. Start.md");
         let document = root.path().join("Paper/+document.toml");
         std::fs::write(&note, "# Start\n\nText.\n").expect("the paper's note");

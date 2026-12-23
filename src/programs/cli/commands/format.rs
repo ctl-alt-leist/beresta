@@ -23,8 +23,8 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
     let mut changed = Vec::new();
     // A document of one note takes its title from whichever of its two
     // titles was edited last.
-    let titled = beresta::project::titles::settle(&project.folder(), None)
-        .map_err(io::Error::other)?;
+    let titled =
+        beresta::project::titles::settle(&project.folder(), None).map_err(io::Error::other)?;
     changed.extend(titled.and_then(|path| {
         path.strip_prefix(&project.root)
             .ok()
