@@ -1,0 +1,9 @@
+[project]
+name = "beresta-themes"
+version = "0.1.0"
+description = "The color science behind Beresta's themes: the path from dark to light, and the figures that explain it"
+requires-python = ">=3.12"
+dependencies = ["morphis>=0.19", "matplotlib", "numpy", "pillow", "scipy"]
+
+[tool.uv]
+package = false
