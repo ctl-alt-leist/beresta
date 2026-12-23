@@ -39,7 +39,11 @@ pub fn with_heading(text: &str, title: &str) -> String {
     let opening = text
         .lines()
         .position(|line| !line.trim().is_empty())
-        .filter(|&n| text.lines().nth(n).is_some_and(|line| line.starts_with("# ")));
+        .filter(|&n| {
+            text.lines()
+                .nth(n)
+                .is_some_and(|line| line.starts_with("# "))
+        });
     let with = match opening {
         Some(n) => {
             let lines: Vec<&str> = text
@@ -192,9 +196,7 @@ pub fn issue(project: &Project) -> Option<Issue> {
         _ => None,
     };
 
-    message.and_then(|message| {
-        note.map(|note| Issue::new(note.display().to_string(), message))
-    })
+    message.and_then(|message| note.map(|note| Issue::new(note.display().to_string(), message)))
 }
 
 #[cfg(test)]
@@ -203,7 +205,10 @@ mod tests {
 
     #[test]
     fn a_heading_is_read_from_the_first_line_with_words_on_it() {
-        assert_eq!(heading_of("\n# Links That Emerge\n\nText.\n"), Some("Links That Emerge"));
+        assert_eq!(
+            heading_of("\n# Links That Emerge\n\nText.\n"),
+            Some("Links That Emerge")
+        );
         assert_eq!(heading_of("Text.\n\n# Later\n"), None);
         assert_eq!(heading_of("## A Section\n"), None);
     }
