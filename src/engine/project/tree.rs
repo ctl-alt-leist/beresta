@@ -35,9 +35,17 @@ pub enum EntryKind {
 pub struct NotePlace {
     /// The note's path from the project root.
     pub relative: PathBuf,
-    /// How many levels its headings move down: one for each chapter,
-    /// sub-chapter, appendix, or front-matter directory around it.
+    /// How many levels its headings move down. The directories around it
+    /// give [`NotePlace::directory_offset`]; in a document of several notes
+    /// the document moves the note's outermost heading to the level its
+    /// place gives it.
     pub heading_offset: usize,
+    /// How many levels the directories around it add: one for each
+    /// chapter, sub-chapter, appendix, or front-matter directory.
+    pub directory_offset: usize,
+    /// The nearest directory around it that adds a level, from the project
+    /// root, or the root itself: the division its sections are counted in.
+    pub division: PathBuf,
     /// The number of its first section: a note numbered `5.` in a chapter
     /// holds section 5, as consecutive notes are numbered; otherwise 1.
     pub first_section: u32,
@@ -126,6 +134,19 @@ fn place_of(note: &Entry, directories: &[Division]) -> NotePlace {
         .iter()
         .filter(|division| division.role.adds_heading_level())
         .count();
+    // The directories around the note, from the root down, are the note's
+    // ancestors in order, so the deepest that adds a level is the division.
+    let division = note
+        .relative
+        .ancestors()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .skip(1)
+        .zip(directories)
+        .rfind(|(_, division)| division.role.adds_heading_level())
+        .map_or_else(PathBuf::new, |(path, _)| path.to_path_buf());
     let first_section = match note.division {
         Division {
             role: Role::Chapter,
@@ -141,6 +162,8 @@ fn place_of(note: &Entry, directories: &[Division]) -> NotePlace {
     NotePlace {
         relative: note.relative.clone(),
         heading_offset,
+        directory_offset: heading_offset,
+        division,
         first_section,
         appendix,
     }

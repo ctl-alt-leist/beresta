@@ -45,6 +45,7 @@ mono = ["Menlo", "Monaco", "Courier New", "monospace"]
 math = ["STIX Two Math", "NewComputerModern Math"]
 
 [typography.headings]
+first_level = "section"              # each note of a several-note document is a section
 heading_font = "serif"
 heading_weight = "700"              # \bfseries (article)
 heading_color = "#000000"           # headings are black; colour is only in the header box

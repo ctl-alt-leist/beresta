@@ -36,6 +36,7 @@ mono = ["NewComputerModern Mono", "Latin Modern Mono", "CMU Typewriter Text", "M
 math = ["NewComputerModern Math"]
 
 [typography.headings]
+first_level = "section"              # each note of a several-note document is a section
 heading_font = "serif"
 heading_weight = "700"
 heading_color = "#000000"

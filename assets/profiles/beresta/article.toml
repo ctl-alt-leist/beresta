@@ -17,6 +17,7 @@ paragraph_indent = "1.5em"
 ligatures = "common-ligatures"
 
 [typography.headings]
+first_level = "section"              # each note of a several-note document is a section
 heading_weight = "600"
 title_size = "20pt"                 # the document's title, above its abstract
 chapter_size = "16pt"

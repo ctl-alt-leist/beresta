@@ -32,6 +32,10 @@ pub struct HeadingNumbering {
     pub suffix: String,
     /// Whether a subsection prints 2.1 rather than 1.
     pub nested: bool,
+    /// Printed before an appendix's letter: "Appendix ".
+    pub appendix_label: String,
+    /// Printed after an appendix's letter.
+    pub appendix_suffix: String,
 }
 
 /// How display equations are numbered.
@@ -88,6 +92,8 @@ impl NumberingSettings {
                 }),
                 suffix: text("typography.headings.number_suffix_text", ""),
                 nested: flag("typography.headings.number_nested"),
+                appendix_label: text("typography.headings.appendix_label_text", "Appendix "),
+                appendix_suffix: text("typography.headings.appendix_suffix_text", ". "),
             },
             equations: EquationNumbering {
                 numbered: flag("equations.numbered"),
@@ -105,12 +111,21 @@ impl NumberingSettings {
 }
 
 /// Where the counts stand when a note begins, carried from note to note.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     /// Equations numbered so far, in this section when counted by section.
     pub equation: u32,
     /// Figures numbered so far.
     pub figure: u32,
+    /// The sections, subsections, and subsubsections counted so far in
+    /// the division the last note sat in.
+    pub sections: [u32; 3],
+    /// That division, so a note in another starts its sections again;
+    /// none before the first note.
+    pub division: Option<std::path::PathBuf>,
+    /// The appendix the last note belonged to, so a new one starts its
+    /// equations again.
+    pub appendix: Option<char>,
 }
 
 /// Every number a note shows, keyed by where the block it labels begins.
@@ -190,57 +205,121 @@ fn alpha(value: u32) -> String {
 struct Counters<'a> {
     settings: &'a NumberingSettings,
     place: &'a NotePlace,
+    /// The compiled level of the note's outermost heading, the level an
+    /// appendix's letter labels.
+    top: usize,
     sections: [u32; 3],
     counts: Counts,
 }
 
 impl<'a> Counters<'a> {
-    fn new(settings: &'a NumberingSettings, place: &'a NotePlace, start: Counts) -> Self {
+    /// Counters for a note at `place` whose outermost heading is at
+    /// compiled level `top`, counting on from `start`: its sections go on
+    /// from the note before when both sit in one division, and start at
+    /// the note's first section otherwise.
+    fn new(
+        settings: &'a NumberingSettings,
+        place: &'a NotePlace,
+        top: usize,
+        start: Counts,
+    ) -> Self {
+        let is_same_division =
+            start.division.as_ref() == Some(&place.division) && start.appendix == place.appendix;
+        let sections = if is_same_division {
+            start.sections
+        } else {
+            [place.first_section.saturating_sub(1), 0, 0]
+        };
+        let mut counts = start;
+        if place.appendix.is_some() && counts.appendix != place.appendix {
+            counts.equation = 0;
+        }
+
         Self {
             settings,
             place,
-            sections: [place.first_section.saturating_sub(1), 0, 0],
-            counts: start,
+            top,
+            sections,
+            counts,
         }
     }
 
+    /// The letter of the note's appendix, as it prints.
+    fn letter(&self) -> Option<char> {
+        self.place
+            .appendix
+            .map(|letter| letter.to_ascii_uppercase())
+    }
+
     /// The label of a heading at compiled `level`, if its level is numbered.
+    /// An appendix's outermost heading is labeled by its letter whatever
+    /// the numbering, and a chapter starts its sections again.
     fn heading(&mut self, level: usize) -> Option<String> {
         let index = level.checked_sub(2).filter(|index| *index < 3);
+        let letter = self.letter().filter(|_| level == self.top);
+        if level == 1 {
+            self.sections = [0; 3];
+        }
 
-        index.and_then(|index| {
-            self.sections[index] += 1;
-            for deeper in &mut self.sections[index + 1..] {
-                *deeper = 0;
+        let label = if let Some(letter) = letter {
+            if let Some(index) = index {
+                self.sections[index] = 0;
+                for deeper in &mut self.sections[index + 1..] {
+                    *deeper = 0;
+                }
             }
-            if index == 0 && self.settings.equations.by_section {
-                self.counts.equation = 0;
-            }
-            self.settings.headings.numbered[index].then(|| {
-                let parts = if self.settings.headings.nested {
-                    0..=index
-                } else {
-                    index..=index
-                };
-                let number: Vec<String> = parts
-                    .map(|part| {
-                        format_counter(self.sections[part], &self.settings.headings.styles[part])
-                    })
-                    .collect();
-                format!("{}{}", number.join("."), self.settings.headings.suffix)
-            })
+            let headings = &self.settings.headings;
+            Some(format!(
+                "{}{letter}{}",
+                headings.appendix_label, headings.appendix_suffix
+            ))
+        } else {
+            index.and_then(|index| self.numbered(index))
+        };
+
+        label
+    }
+
+    /// Counts a heading at numbered level `index` and gives its label, if
+    /// that level is numbered; within an appendix the letter stands for
+    /// the appendix's own level.
+    fn numbered(&mut self, index: usize) -> Option<String> {
+        self.sections[index] += 1;
+        for deeper in &mut self.sections[index + 1..] {
+            *deeper = 0;
+        }
+        if index == 0 && self.settings.equations.by_section {
+            self.counts.equation = 0;
+        }
+        let top_index = self.top.checked_sub(2);
+        let letter = self.letter();
+        self.settings.headings.numbered[index].then(|| {
+            let parts = if self.settings.headings.nested {
+                top_index.filter(|_| letter.is_some()).unwrap_or(0)..=index
+            } else {
+                index..=index
+            };
+            let number: Vec<String> = parts
+                .map(|part| match letter {
+                    Some(letter) if Some(part) == top_index => letter.to_string(),
+                    _ => format_counter(self.sections[part], &self.settings.headings.styles[part]),
+                })
+                .collect();
+            format!("{}{}", number.join("."), self.settings.headings.suffix)
         })
     }
 
-    /// The label of a display equation, (3) or (2.3), if it is numbered.
+    /// The label of a display equation, (3) or (2.3), if it is numbered;
+    /// in an appendix, (A.3) or (A3).
     fn equation(&mut self, numbered: bool) -> Option<String> {
         numbered.then(|| {
             self.counts.equation += 1;
             let count = self.counts.equation;
-            match (self.settings.equations.by_section, self.place.appendix) {
+            match (self.settings.equations.by_section, self.letter()) {
                 (true, Some(letter)) => format!("({letter}.{count})"),
+                (false, Some(letter)) => format!("({letter}{count})"),
                 (true, None) => format!("({}.{count})", self.sections[0]),
-                (false, _) => format!("({count})"),
+                (false, None) => format!("({count})"),
             }
         })
     }
@@ -261,7 +340,8 @@ pub fn number_note(
     place: &NotePlace,
     start: Counts,
 ) -> NoteNumbers {
-    let mut counters = Counters::new(settings, place, start);
+    let top = outermost_level(note).map_or(usize::MAX, |level| level + place.heading_offset);
+    let mut counters = Counters::new(settings, place, top, start);
     let mut numbers = NoteNumbers::default();
 
     for block in note.each_block() {
@@ -306,9 +386,26 @@ pub fn number_note(
             numbers.references.entry(key).or_insert(text);
         }
     }
-    numbers.end = counters.counts;
+    numbers.end = Counts {
+        sections: counters.sections,
+        division: Some(place.division.clone()),
+        appendix: place.appendix,
+        ..counters.counts
+    };
 
     numbers
+}
+
+/// The level of a note's outermost heading, as written: 1 for `#`.
+#[must_use]
+pub fn outermost_level(note: &Note) -> Option<usize> {
+    note.each_block()
+        .into_iter()
+        .filter_map(|block| match block.kind {
+            BlockKind::Heading { level, .. } => Some(usize::from(level)),
+            _ => None,
+        })
+        .min()
 }
 
 #[cfg(test)]
@@ -325,6 +422,8 @@ mod tests {
                 styles: ["decimal", "decimal", "decimal"].map(str::to_owned),
                 suffix: String::new(),
                 nested: true,
+                appendix_label: "Appendix ".to_owned(),
+                appendix_suffix: ". ".to_owned(),
             },
             equations: EquationNumbering {
                 numbered: true,
@@ -344,6 +443,8 @@ mod tests {
         NotePlace {
             relative: PathBuf::from("note.md"),
             heading_offset: 1,
+            directory_offset: 1,
+            division: PathBuf::new(),
             first_section,
             appendix,
         }
@@ -353,7 +454,7 @@ mod tests {
     fn berestas_default_numbers_sections_with_a_period_after_the_number() {
         let settings = NumberingSettings::from_profile(&Profile::defaults());
         let place = place(1, None);
-        let mut counters = Counters::new(&settings, &place, Counts::default());
+        let mut counters = Counters::new(&settings, &place, 2, Counts::default());
         assert_eq!(counters.heading(2).as_deref(), Some("1. "));
         assert_eq!(counters.heading(3).as_deref(), Some("1.1. "));
         assert_eq!(counters.heading(2).as_deref(), Some("2. "));
@@ -385,7 +486,68 @@ mod tests {
         let note = read_note("# Dialog\n\n$$\na\n$$");
         let numbers = number_note(&note, &settings(), &place(1, Some('a')), Counts::default());
 
-        assert_eq!(numbers.equations.values().collect::<Vec<_>>(), ["(a.1)"]);
+        assert_eq!(numbers.equations.values().collect::<Vec<_>>(), ["(A.1)"]);
+        assert_eq!(
+            numbers.headings.values().collect::<Vec<_>>(),
+            ["Appendix A. "]
+        );
+    }
+
+    #[test]
+    fn an_appendix_without_section_counts_labels_equations_a1_and_starts_them_again() {
+        let mut settings = settings();
+        settings.equations.by_section = false;
+        let note = read_note("# Notation\n\n## Points\n\n$$\na\n$$");
+        let before = Counts {
+            equation: 7,
+            ..Counts::default()
+        };
+        let numbers = number_note(&note, &settings, &place(1, Some('b')), before);
+
+        assert_eq!(
+            numbers.headings.values().collect::<Vec<_>>(),
+            ["Appendix B. ", "B.1"]
+        );
+        assert_eq!(numbers.equations.values().collect::<Vec<_>>(), ["(B1)"]);
+    }
+
+    #[test]
+    fn sections_count_on_through_the_notes_of_one_division() {
+        let first = read_note("# Introduction\n\n## Background");
+        let second = read_note("# Methods");
+        let numbers_1 = number_note(&first, &settings(), &place(1, None), Counts::default());
+        let numbers_2 = number_note(&second, &settings(), &place(1, None), numbers_1.end.clone());
+
+        assert_eq!(
+            numbers_1.headings.values().collect::<Vec<_>>(),
+            ["1", "1.1"]
+        );
+        assert_eq!(numbers_2.headings.values().collect::<Vec<_>>(), ["2"]);
+    }
+
+    #[test]
+    fn a_note_in_another_division_starts_its_sections_again() {
+        let first = read_note("# One\n\n# Two");
+        let second = read_note("# Next");
+        let numbers_1 = number_note(&first, &settings(), &place(1, None), Counts::default());
+        let mut elsewhere = place(1, None);
+        elsewhere.division = PathBuf::from("2. Chapter");
+        let numbers_2 = number_note(&second, &settings(), &elsewhere, numbers_1.end.clone());
+
+        assert_eq!(numbers_2.headings.values().collect::<Vec<_>>(), ["1"]);
+    }
+
+    #[test]
+    fn a_chapter_heading_starts_its_sections_again() {
+        let note = read_note("# One\n\n## A\n\n## B\n\n# Two\n\n## C");
+        let mut at_top = place(1, None);
+        at_top.heading_offset = 0;
+        let numbers = number_note(&note, &settings(), &at_top, Counts::default());
+
+        assert_eq!(
+            numbers.headings.values().collect::<Vec<_>>(),
+            ["1", "2", "1"]
+        );
     }
 
     #[test]
@@ -397,8 +559,8 @@ mod tests {
             &settings(),
             &place(1, None),
             Counts {
-                equation: 0,
                 figure: 3,
+                ..Counts::default()
             },
         );
 

@@ -37,6 +37,7 @@ serif = ["Times New Roman", "STIX Two Text", "Times", "Liberation Serif", "serif
 math = ["STIX Two Math", "NewComputerModern Math"]
 
 [typography.headings]
+first_level = "section"              # each note of a several-note document is a section
 heading_font = "serif"
 heading_weight = "700"
 heading_color = "#000000"
@@ -59,6 +60,8 @@ section_number_style = "upper-roman"
 subsection_number_style = "upper-alpha"
 subsubsection_number_style = "decimal"
 number_suffix_text = ". "           # the number, a period, and \quad
+appendix_label_text = "APPENDIX "   # revtex: "APPENDIX A: TITLE"
+appendix_suffix_text = ": "
 number_nested = false
 space_after = "0.5cm"               # \@startsection after-skip 0.5cm
 

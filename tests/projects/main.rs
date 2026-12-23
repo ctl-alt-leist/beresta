@@ -260,7 +260,7 @@ fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
     );
     assert_eq!(
         first_label("b. A Gallery of Notation.md").as_deref(),
-        Some("(b.1)")
+        Some("(B.1)")
     );
     assert_eq!(document.reference_text("fig:phase-plane"), Some("Fig. 2"));
     assert!(document.issues.is_empty(), "{:?}", document.issues);
@@ -360,4 +360,41 @@ fn references_that_cannot_be_read_leave_citations_unresolved_and_say_so() {
         "{:?}",
         project.issues
     );
+}
+
+#[test]
+fn a_paper_in_several_notes_sets_each_note_as_a_section_and_numbers_them_through() {
+    use beresta::document::model::Document;
+
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    std::fs::create_dir(root.path().join(".beresta")).unwrap();
+    write(
+        "+document.toml",
+        "[document]\nprofile = \"article\"\ntitle = \"A Review\"\n",
+    );
+    write("0. Abstract.md", "::: abstract\nWe review.\n:::\n");
+    write("1. Introduction.md", "# Introduction\n\n## Background\n");
+    write("2. Methods.md", "## Methods\n\n### Detail\n");
+    write("a. Notation.md", "# Notation\n\n$$\na = b\n$$\n");
+    let project = Project::open(root.path(), None).unwrap();
+    let document = Document::read(&project).unwrap();
+    let headings = |name: &str| -> Vec<String> {
+        let note = document
+            .notes
+            .iter()
+            .find(|note| note.place.relative.ends_with(name))
+            .unwrap();
+        note.numbers.headings.values().cloned().collect()
+    };
+    let offsets: Vec<usize> = document
+        .notes
+        .iter()
+        .map(|note| note.place.heading_offset)
+        .collect();
+
+    assert_eq!(headings("1. Introduction.md"), ["1. ", "1.1. "]);
+    assert_eq!(headings("2. Methods.md"), ["2. ", "2.1. "]);
+    assert_eq!(headings("a. Notation.md"), ["Appendix A. "]);
+    assert_eq!(offsets[1..], [1, 0, 1]);
 }
