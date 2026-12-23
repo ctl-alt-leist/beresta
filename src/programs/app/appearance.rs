@@ -1,0 +1,389 @@
+//! The appearance: which theme dresses the window, and where along its slider, from dark
+//! through soft to light, the window rests. A button in the title bar opens a small card to
+//! set it at a glance, the three stops as swatches and the whole path as a slider; the View
+//! menu holds the same choices and steps the slider by keys.
+
+use beresta::document::layout::pages::Item;
+use beresta::document::render::screen::PAPER;
+use beresta::theme::{Scheme, Stop, Theme};
+
+use crate::ui::{self, BORDER, LabelLook, MUTED, Ui};
+
+/// How far one step of the keys or of Lighter and Darker moves the slider.
+pub const STEP: f64 = 1.0 / 16.0;
+
+/// The theme and the place along its slider.
+#[derive(Clone, Debug)]
+pub struct Appearance {
+    /// The themes there are to choose from, beresta's first.
+    pub themes: Vec<Theme>,
+    /// The one in force, by its place in `themes`.
+    pub theme: usize,
+    /// Where along the slider the window rests: 0 dark, ½ soft, 1 light.
+    pub place: f64,
+    /// Whether the slider is being dragged, so pictures, slow to tone,
+    /// wait until it rests.
+    pub is_sliding: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self::new(vec![Theme::beresta()], None, None)
+    }
+}
+
+impl Appearance {
+    /// The appearance among `themes` with the one named `theme` in force,
+    /// at `place`: beresta's own, at light, for what is not given or not
+    /// there.
+    #[must_use]
+    pub fn new(themes: Vec<Theme>, theme: Option<&str>, place: Option<f64>) -> Self {
+        let themes = if themes.is_empty() {
+            vec![Theme::beresta()]
+        } else {
+            themes
+        };
+        let theme = theme
+            .and_then(|name| themes.iter().position(|theme| theme.name == name))
+            .unwrap_or(0);
+
+        Self {
+            themes,
+            theme,
+            place: place.unwrap_or(Stop::Light.place()).clamp(0.0, 1.0),
+            is_sliding: false,
+        }
+    }
+
+    /// The writer's themes, from the configuration folder, with the one
+    /// named `theme` in force at `place`.
+    #[must_use]
+    pub fn of_writer(theme: Option<&str>, place: Option<f64>) -> Self {
+        let config = beresta::config::folder();
+
+        Self::new(beresta::theme::available(config.as_deref()), theme, place)
+    }
+
+    /// The theme in force.
+    #[must_use]
+    pub fn theme(&self) -> &Theme {
+        &self.themes[self.theme.min(self.themes.len() - 1)]
+    }
+
+    /// The scheme the window is shown in.
+    #[must_use]
+    pub fn scheme(&self) -> Scheme {
+        self.theme().scheme_at(self.place)
+    }
+
+    /// The stop the slider rests on, if it rests on one.
+    #[must_use]
+    pub fn stop(&self) -> Option<Stop> {
+        Stop::at(self.place)
+    }
+
+    /// Rests the slider at `place`.
+    pub fn set_place(&mut self, place: f64) {
+        self.place = place.clamp(0.0, 1.0);
+    }
+
+    /// Moves the slider a step toward light, or toward dark.
+    pub fn step(&mut self, is_lighter: bool) {
+        let step = if is_lighter { STEP } else { -STEP };
+        // Steps land on a grid of their own, so they meet the stops.
+        let steps = ((self.place + step) / STEP).round();
+        self.set_place(steps * STEP);
+    }
+
+    /// Puts the theme named `name` in force.
+    pub fn choose_theme(&mut self, name: &str) {
+        if let Some(found) = self.themes.iter().position(|theme| theme.name == name) {
+            self.theme = found;
+        }
+    }
+
+    /// The theme after the one in force, around to the first.
+    pub fn next_theme(&mut self) {
+        self.theme = (self.theme + 1) % self.themes.len();
+    }
+}
+
+// =============================================================================
+// The card
+// =============================================================================
+
+/// The card's size.
+const CARD: (f32, f32) = (244.0, 150.0);
+/// The space inside its edge.
+const INSET: f32 = 12.0;
+/// A swatch's size.
+const SWATCH: (f32, f32) = (66.0, 46.0);
+/// The slider's track: its top within the card, and its height.
+const TRACK_TOP: f32 = 86.0;
+const TRACK: f32 = 16.0;
+/// How many strips the track is drawn in.
+const STRIPS: u16 = 110;
+
+/// What a press on the card does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// Rests the slider on a stop.
+    Stop(Stop),
+    /// Begins sliding, at this place.
+    Slide(f64),
+    /// Puts the next theme in force.
+    Theme,
+    /// Nothing, but the card keeps the press.
+    Card,
+    /// Lands beside the card, which closes it.
+    Outside,
+}
+
+/// The appearance card, open under the title bar's button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    /// Its top-left corner.
+    pub origin: (f32, f32),
+}
+
+impl Card {
+    /// The card hanging from the button whose bottom-right corner is
+    /// `corner`, kept inside a window `size` big.
+    #[must_use]
+    pub fn under(corner: (f32, f32), size: (f32, f32)) -> Self {
+        let left = (corner.0 - CARD.0).clamp(0.0, (size.0 - CARD.0).max(0.0));
+
+        Self {
+            origin: (left, corner.1 + 4.0),
+        }
+    }
+
+    /// Its frame: left, top, width, height.
+    #[must_use]
+    pub fn frame(&self) -> (f32, f32, f32, f32) {
+        (self.origin.0, self.origin.1, CARD.0, CARD.1)
+    }
+
+    fn swatch_origin(self, n: usize) -> (f32, f32) {
+        let gap = (CARD.0 - 2.0 * INSET - 3.0 * SWATCH.0) / 2.0;
+        // Three swatches.
+        #[allow(clippy::cast_precision_loss)]
+        let across = n as f32 * (SWATCH.0 + gap);
+
+        (self.origin.0 + INSET + across, self.origin.1 + INSET + 16.0)
+    }
+
+    fn track(self) -> (f32, f32, f32) {
+        (
+            self.origin.0 + INSET,
+            self.origin.1 + TRACK_TOP,
+            CARD.0 - 2.0 * INSET,
+        )
+    }
+
+    /// The place on the slider at `x`.
+    #[must_use]
+    pub fn place_at(self, x: f32) -> f64 {
+        let (left, _, width) = self.track();
+
+        f64::from(((x - left) / width).clamp(0.0, 1.0))
+    }
+
+    /// What a press at `point` does.
+    #[must_use]
+    pub fn hit(self, point: (f32, f32)) -> Hit {
+        let (left, top, width, height) = self.frame();
+        let inside = |origin: (f32, f32), size: (f32, f32)| {
+            point.0 >= origin.0
+                && point.0 < origin.0 + size.0
+                && point.1 >= origin.1
+                && point.1 < origin.1 + size.1
+        };
+        let (track_left, track_top, track_width) = self.track();
+        let swatch = Stop::ALL
+            .into_iter()
+            .enumerate()
+            .find(|(n, _)| inside(self.swatch_origin(*n), SWATCH));
+        if let Some((_, stop)) = swatch {
+            Hit::Stop(stop)
+        } else if inside(
+            (track_left - 6.0, track_top - 8.0),
+            (track_width + 12.0, TRACK + 16.0),
+        ) {
+            Hit::Slide(self.place_at(point.0))
+        } else if inside((left, top + CARD.1 - 30.0), (width, 30.0)) {
+            Hit::Theme
+        } else if inside((left, top), (width, height)) {
+            Hit::Card
+        } else {
+            Hit::Outside
+        }
+    }
+
+    /// What is drawn: the items toned with the rest of the chrome, and
+    /// those drawn as they are, the swatches and the track, which show
+    /// the schemes themselves.
+    pub fn items(&self, ui: &mut Ui, appearance: &Appearance) -> (Vec<Item>, Vec<Item>) {
+        let (left, top, width, height) = self.frame();
+        let mut toned = vec![
+            ui::fill((left - 1.0, top - 1.0), (width + 2.0, height + 2.0), BORDER),
+            ui::fill((left, top), (width, height), PAPER),
+        ];
+        let mut as_is = Vec::new();
+        let small = LabelLook {
+            size: 11.0,
+            ..LabelLook::PLAIN.in_color(MUTED)
+        };
+        toned.extend(ui.label(
+            "Appearance",
+            small,
+            (left + INSET, top + INSET + 6.0),
+            width,
+        ));
+        let theme = appearance.theme();
+        let current = appearance.stop();
+        for (n, stop) in Stop::ALL.into_iter().enumerate() {
+            let scheme = theme.stops[n];
+            let origin = self.swatch_origin(n);
+            let ink = scheme.ink_color();
+            let ring = if current == Some(stop) {
+                appearance.scheme().ink_color()
+            } else {
+                Scheme::tone(&appearance.scheme(), ui::BORDER)
+            };
+            let thick = if current == Some(stop) { 2.0 } else { 1.0 };
+            as_is.push(ui::fill(
+                (origin.0 - thick, origin.1 - thick),
+                (SWATCH.0 + 2.0 * thick, SWATCH.1 + 2.0 * thick),
+                ring,
+            ));
+            as_is.push(ui::fill(origin, SWATCH, scheme.paper_color()));
+            let look = LabelLook {
+                size: 12.0,
+                ..LabelLook::PLAIN.in_color(ink)
+            };
+            let name_width = ui.width(stop.name(), look);
+            as_is.extend(ui.label(
+                stop.name(),
+                look,
+                (
+                    origin.0 + 0.5 * (SWATCH.0 - name_width),
+                    ui::baseline_in(origin.1, SWATCH.1, look),
+                ),
+                SWATCH.0,
+            ));
+        }
+        let (track_left, track_top, track_width) = self.track();
+        let strip = track_width / f32::from(STRIPS);
+        for n in 0..STRIPS {
+            let place = (f64::from(n) + 0.5) / f64::from(STRIPS);
+            let scheme = theme.scheme_at(place);
+            let x = track_left + f32::from(n) * strip;
+            // A little over a strip wide, so no seam of the background
+            // shows between strips.
+            as_is.push(ui::fill(
+                (x, track_top),
+                (strip + 0.6, TRACK),
+                scheme.paper_color(),
+            ));
+            as_is.push(ui::fill(
+                (x, track_top + 0.5 * TRACK - 1.0),
+                (strip + 0.6, 2.0),
+                scheme.ink_color(),
+            ));
+        }
+        // The knob: a bar across the track, in the window's own ink, on a
+        // ring of its paper.
+        #[allow(clippy::cast_possible_truncation)]
+        let knob_x = track_left + (appearance.place as f32) * track_width;
+        let shown = appearance.scheme();
+        as_is.push(ui::fill(
+            (knob_x - 3.0, track_top - 5.0),
+            (6.0, TRACK + 10.0),
+            shown.paper_color(),
+        ));
+        as_is.push(ui::fill(
+            (knob_x - 1.5, track_top - 4.0),
+            (3.0, TRACK + 8.0),
+            shown.ink_color(),
+        ));
+        let names = ["dark", "soft", "light"];
+        for (stop, name) in Stop::ALL.into_iter().zip(names) {
+            let look = small;
+            let name_width = ui.width(name, look);
+            #[allow(clippy::cast_possible_truncation)]
+            let x = track_left + (stop.place() as f32) * track_width;
+            let x = (x - 0.5 * name_width).clamp(track_left, track_left + track_width - name_width);
+            toned.extend(ui.label(name, look, (x, track_top + TRACK + 14.0), name_width + 1.0));
+        }
+        let theme_text = if appearance.themes.len() > 1 {
+            format!("Theme: {}  ›", theme.name)
+        } else {
+            format!("Theme: {}", theme.name)
+        };
+        toned.extend(ui.label(
+            &theme_text,
+            small,
+            (left + INSET, top + height - 10.0),
+            width - 2.0 * INSET,
+        ));
+
+        (toned, as_is)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_meet_the_stops_and_stay_on_the_slider() {
+        let mut appearance = Appearance::default();
+        assert_eq!(appearance.stop(), Some(Stop::Light));
+        appearance.step(true);
+        assert!((appearance.place - 1.0).abs() < 1e-9);
+        for _ in 0..8 {
+            appearance.step(false);
+        }
+        assert_eq!(appearance.stop(), Some(Stop::Soft));
+        appearance.set_place(0.33);
+        appearance.step(false);
+        assert!((appearance.place - 0.25).abs() < 1e-9);
+        for _ in 0..20 {
+            appearance.step(false);
+        }
+        assert_eq!(appearance.stop(), Some(Stop::Dark));
+    }
+
+    #[test]
+    fn a_theme_not_there_is_berestas() {
+        let appearance = Appearance::new(vec![Theme::beresta()], Some("Gone"), Some(0.5));
+        assert_eq!(appearance.theme().name, "Beresta");
+        assert_eq!(appearance.stop(), Some(Stop::Soft));
+        assert!(appearance.scheme().is_dark());
+    }
+
+    #[test]
+    fn the_card_answers_its_swatches_its_track_and_the_space_beside_it() {
+        let card = Card::under((900.0, 40.0), (1000.0, 700.0));
+        let (left, top, width, height) = card.frame();
+        assert!(left + width <= 1000.0);
+        let first = card.swatch_origin(0);
+        assert_eq!(
+            card.hit((first.0 + 5.0, first.1 + 5.0)),
+            Hit::Stop(Stop::Dark)
+        );
+        let last = card.swatch_origin(2);
+        assert_eq!(
+            card.hit((last.0 + 5.0, last.1 + 5.0)),
+            Hit::Stop(Stop::Light)
+        );
+        let (track_left, track_top, track_width) = card.track();
+        let Hit::Slide(place) = card.hit((track_left + 0.25 * track_width, track_top + 4.0)) else {
+            panic!("the track slides");
+        };
+        assert!((place - 0.25).abs() < 1e-3);
+        assert_eq!(card.hit((left + 20.0, top + height - 10.0)), Hit::Theme);
+        assert_eq!(card.hit((left - 30.0, top)), Hit::Outside);
+    }
+}

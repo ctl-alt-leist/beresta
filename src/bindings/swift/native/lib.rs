@@ -545,6 +545,40 @@ impl Shell {
         Ok(built.output.to_string_lossy().into_owned())
     }
 
+    /// A drag beginning at (`x`, `y`) on what a drag moves rather than
+    /// scrolls, the appearance card's slider; true when it took the drag,
+    /// which then goes to [`Shell::slide`] and ends at [`Shell::let_go`].
+    pub fn grab(&self, x: f32, y: f32) -> bool {
+        let mut inner = self.lock();
+        let is_on_slider = inner
+            .workspace
+            .appearance_card
+            .is_some_and(|card| matches!(card.hit((x, y)), beresta_app::appearance::Hit::Slide(_)));
+        if is_on_slider {
+            inner.workspace.press((x, y), false);
+        }
+
+        is_on_slider
+    }
+
+    /// Whether the window is shown light on dark, so the system's own
+    /// parts, its status bar and its menus, are drawn to match.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        self.lock().workspace.scheme().is_dark()
+    }
+
+    /// A grabbed drag moved to (`x`, `y`).
+    pub fn slide(&self, x: f32, y: f32) {
+        self.lock().workspace.drag((x, y));
+    }
+
+    /// A grabbed drag ended.
+    pub fn let_go(&self) {
+        self.lock().workspace.release();
+        self.remember();
+    }
+
     /// A scroll by `amount` points, downward when positive, over the point
     /// (`x`, `y`).
     pub fn scroll(&self, x: f32, y: f32, amount: f32) {
@@ -646,6 +680,7 @@ impl Shell {
             scale,
         );
         let (width, height) = pixels(inner.workspace.size, scale);
+        let ground = inner.painter.scheme().tone(DESK);
         drop(guard);
         let failed = |error: beresta_app::frame::FrameError| ShellError::Frame {
             reason: error.to_string(),
@@ -656,7 +691,7 @@ impl Shell {
         let rendered = render
             .offscreen
             .as_mut()
-            .map(|offscreen| offscreen.render(&render.scene, DESK, width, height))
+            .map(|offscreen| offscreen.render(&render.scene, ground, width, height))
             .transpose()
             .map_err(failed)?
             .unwrap_or_default();
@@ -731,6 +766,11 @@ impl Shell {
         remembered.vault = Some(root);
         remembered.zoom_step = Some(workspace.zoom_step);
         remembered.spelling = Some(workspace.spelling.is_on);
+        // The appearance is kept once the slider rests.
+        if !workspace.appearance.is_sliding {
+            remembered.appearance = Some(workspace.appearance.place);
+            remembered.theme = Some(workspace.appearance.theme().name.clone());
+        }
         if remembered != inner.remembered {
             if let Some(folder) = &self.state_folder {
                 remembered.save(folder);

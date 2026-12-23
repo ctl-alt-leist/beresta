@@ -33,6 +33,8 @@ final class ShellView: UIView, UIKeyInput {
     private var isAskedAgain = false
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
+    /// Whether the pan under way moves the appearance slider.
+    private var isSliding = false
     /// When the drag last moved the page.
     private var lastMoved: CFTimeInterval = 0
     /// The glide after a flick.
@@ -287,21 +289,34 @@ final class ShellView: UIView, UIKeyInput {
         if gesture.state == .began {
             dragged = .zero
             momentum.stop()
+            // A drag that starts on the appearance slider moves it; the
+            // finger's first touch, not where the pan was recognized.
+            let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
+            isSliding = shell?.grab(x: Float(start.x), y: Float(start.y)) ?? false
         }
-        // The page follows the finger: a drag upward scrolls down.
-        let amount = Float(dragged.y - moved.y)
-        dragged = moved
-        if amount != 0 {
-            lastMoved = CACurrentMediaTime()
-        }
-        shell?.scroll(x: Float(point.x), y: Float(point.y), amount: amount)
-        redraw()
-        // The page keeps going as the finger left it, and slows; a finger
-        // that came to rest before it lifted leaves the page where it is,
-        // whatever speed the gesture still reports from before the rest.
-        let hasRested = CACurrentMediaTime() - lastMoved > Momentum.rest
-        if gesture.state == .ended, !hasRested {
-            momentum.start(at: point, speed: -gesture.velocity(in: self).y)
+        if isSliding {
+            shell?.slide(x: Float(point.x), y: Float(point.y))
+            if gesture.state == .ended || gesture.state == .cancelled {
+                shell?.letGo()
+                isSliding = false
+            }
+            redraw()
+        } else {
+            // The page follows the finger: a drag upward scrolls down.
+            let amount = Float(dragged.y - moved.y)
+            dragged = moved
+            if amount != 0 {
+                lastMoved = CACurrentMediaTime()
+            }
+            shell?.scroll(x: Float(point.x), y: Float(point.y), amount: amount)
+            redraw()
+            // The page keeps going as the finger left it, and slows; a finger
+            // that came to rest before it lifted leaves the page where it is,
+            // whatever speed the gesture still reports from before the rest.
+            let hasRested = CACurrentMediaTime() - lastMoved > Momentum.rest
+            if gesture.state == .ended, !hasRested {
+                momentum.start(at: point, speed: -gesture.velocity(in: self).y)
+            }
         }
     }
 
@@ -345,6 +360,11 @@ final class ShellView: UIView, UIKeyInput {
         }
         layer.contents = image
         layer.contentsScale = window?.screen.scale ?? 2
+        // The system's status bar and menus follow the page's polarity.
+        let style: UIUserInterfaceStyle = shell?.isDark() == true ? .dark : .light
+        if window?.overrideUserInterfaceStyle != style {
+            window?.overrideUserInterfaceStyle = style
+        }
         isDrawing = false
         lightTimer?.invalidate()
         if let wait = shell?.nextRedrawIn() {

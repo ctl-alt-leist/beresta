@@ -38,17 +38,27 @@ const OLD_LEXICON_FILE: &str = "lexicon.txt";
 /// The profile used when neither `--as` nor `+document.toml` names one.
 pub const DEFAULT_PROFILE: &str = "article";
 
-/// The table whose keys the editor alone reads, and which may overlay any
-/// table for the dark theme under `[editor.dark]`.
-const EDITOR_TABLE: &str = "editor";
-const DARK_TABLE: &str = "dark";
-
-/// Keys that belong to a document rather than to a profile, with where they
-/// now go, so a profile that still sets one is told so.
-const DOCUMENT_KEYS: [(&str, &str); 1] = [(
-    "bibliography.references_file",
-    "the references belong to the document: name the file as `references` in the [document] table of +document.toml",
-)];
+/// Keys that belong elsewhere than a profile, with where they now go, so a
+/// profile that still sets one is told so: the references to the document,
+/// and the window's dark colors to the theme.
+const MOVED_KEYS: [(&str, &str); 4] = [
+    (
+        "bibliography.references_file",
+        "the references belong to the document: name the file as `references` in the [document] table of +document.toml",
+    ),
+    (
+        "editor.dark",
+        "the window's dark colors belong to the theme, chosen under View › Appearance; a profile's colors are print's",
+    ),
+    (
+        "editor.theme",
+        "the theme is chosen under View › Appearance, not by the profile",
+    ),
+    (
+        "editor.page_background",
+        "the paper the window shows is the theme's, chosen under View › Appearance",
+    ),
+];
 
 /// Where a profile is kept: the word before the colon of its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -733,8 +743,7 @@ pub fn merge(base: &mut Table, overlay: Table) {
 }
 
 /// Reports the keys of `table` that the base does not define, and the
-/// values whose kind differs from the base's. `[editor.dark]` may overlay
-/// any table, so it is checked against the whole of the base.
+/// values whose kind differs from the base's.
 fn lint(table: &Table, defaults: &Table, path: &str, origin: &str, issues: &mut Vec<Issue>) {
     for (key, value) in table {
         let key_path = if path.is_empty() {
@@ -742,14 +751,9 @@ fn lint(table: &Table, defaults: &Table, path: &str, origin: &str, issues: &mut 
         } else {
             format!("{path}.{key}")
         };
-        let is_dark_theme = path == EDITOR_TABLE && key == DARK_TABLE;
-
         match (defaults.get(key), value) {
-            (_, Value::Table(value_table)) if is_dark_theme => {
-                lint(value_table, &BASE_TABLE, &key_path, origin, issues);
-            }
             (None, _) => {
-                let moved = DOCUMENT_KEYS
+                let moved = MOVED_KEYS
                     .iter()
                     .find(|(moved, _)| *moved == key_path)
                     .map(|(_, to)| format!("{key_path}: {to}"));
@@ -1157,14 +1161,18 @@ mod tests {
     }
 
     #[test]
-    fn the_dark_theme_may_overlay_any_table() {
+    fn a_profile_that_sets_dark_colors_is_told_they_belong_to_the_theme() {
         let root = project(&[(
             "article",
             "[editor.dark.typography.headings]\nheading_color = \"#ffffff\"\n",
         )]);
         let (_, issues) = resolve(root.path(), None);
+        let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
 
-        assert_eq!(issues, []);
+        assert_eq!(messages.len(), 1);
+        assert!(
+            messages[0].starts_with("editor.dark: the window's dark colors belong to the theme")
+        );
     }
 
     #[test]

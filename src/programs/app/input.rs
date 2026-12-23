@@ -44,7 +44,13 @@ impl Workspace {
         let is_quick_open_key = command && !modifiers.shift && (letter == "o" || letter == "p");
         let is_open_vault_key = command && modifiers.shift && letter == "o";
 
-        if self.devices.is_some() {
+        if self.appearance_card.is_some() && press.key == Key::Named(NamedKey::Escape) {
+            self.appearance_card = None;
+            true
+        } else if command && (letter == "[" || letter == "]") {
+            self.appearance.step(letter == "]");
+            true
+        } else if self.devices.is_some() {
             // The card takes every key; Escape closes it.
             if press.key == Key::Named(NamedKey::Escape) {
                 self.devices = None;
@@ -161,6 +167,14 @@ impl Workspace {
             }
             Deed::ViewDevices => {
                 self.show_devices();
+                Chosen::Done(true)
+            }
+            Deed::Appearance(stop) => {
+                self.appearance.set_place(stop.place());
+                Chosen::Done(true)
+            }
+            Deed::ShowAppearance => {
+                self.toggle_appearance_card();
                 Chosen::Done(true)
             }
             Deed::File(FileAction::Rename) => {

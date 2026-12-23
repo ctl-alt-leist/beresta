@@ -1,0 +1,33 @@
+# Beresta's own theme: the paper and ink the window shows at each of the three stops of the
+# appearance slider, dark, soft, and light, and how the path between them is drawn.
+#
+# A profile's colors are print colors, meant for white paper. The window shows them toned:
+# print's white becomes the stop's paper and print's black its ink, and every other color is
+# placed between the two by the share of black's contrast it has in print, its hue kept and
+# its chroma scaled by `chroma`. The chrome around the page is toned the same way, so the
+# sidebar and the bars belong to the paper they sit beside.
+#
+# A theme may leave a stop out: soft and dark are then made from light (see docs/13. Themes.md).
+
+name = "Beresta"
+warmth = 0.045          # how far the paper bows into warm tones between stops, in OKLCH chroma
+floor = 75.0            # the least APCA contrast body text keeps anywhere along the path
+
+[dark]
+# Night: a near-black with the bark's warmth barely in it, and a paper-white ink.
+paper = "#1c1b1a"
+ink = "#e8e4de"
+chroma = 0.9
+
+[soft]
+# Low light: the inner face of birch bark, darkened, and a cream ink, warmer than dark and
+# gentler on the eyes than light.
+paper = "#3a332c"
+ink = "#eadfcd"
+chroma = 0.8
+
+[light]
+# Day: the page as it prints.
+paper = "#ffffff"
+ink = "#000000"
+chroma = 1.0

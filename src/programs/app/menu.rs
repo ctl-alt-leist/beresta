@@ -312,6 +312,8 @@ fn code(key: &str) -> Option<muda::accelerator::Code> {
         Some('-') => Some(Code::Minus),
         Some('.') => Some(Code::Period),
         Some('\\') => Some(Code::Backslash),
+        Some('[') => Some(Code::BracketLeft),
+        Some(']') => Some(Code::BracketRight),
         _ => None,
     }
 }
