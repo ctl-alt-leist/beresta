@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const STATE_VARIABLE: &str = beresta::config::STATE_VARIABLE;
 
 /// What is remembered.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Remembered {
     /// The vault last open.
     pub vault: Option<PathBuf>,
@@ -21,6 +21,13 @@ pub struct Remembered {
     /// Whether misspelled words are marked, once chosen.
     #[serde(default)]
     pub spelling: Option<bool>,
+    /// The theme in force, by name, once chosen.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// Where along the appearance slider the window rests, from 0, dark,
+    /// to 1, light, once chosen.
+    #[serde(default)]
+    pub appearance: Option<f64>,
     /// The note last open in each vault, keyed by the vault's folder.
     #[serde(default)]
     pub notes: BTreeMap<PathBuf, PathBuf>,

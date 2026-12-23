@@ -18,6 +18,7 @@ pub mod issues;
 pub mod library;
 pub mod log;
 pub mod project;
+pub mod theme;
 
 /// The engine's version, as the workspace declares it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

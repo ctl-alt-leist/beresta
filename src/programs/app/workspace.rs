@@ -227,6 +227,8 @@ pub struct Shown {
     pub profile: Option<usize>,
     /// How the vault and this device sync.
     pub syncs: crate::sync::Syncs,
+    /// The stop the appearance rests on, if it rests on one.
+    pub appearance: Option<beresta::theme::Stop>,
 }
 
 /// What the pages on the desk are.
@@ -267,6 +269,8 @@ pub enum Control {
     Sync,
     /// The title bar's button, which closes what the desk shows.
     Close,
+    /// The title bar's button, which opens the appearance card.
+    Appearance,
 }
 
 /// How long apart, and how far, two presses may be to count as one double
@@ -388,6 +392,10 @@ pub struct Workspace {
     is_dragging: bool,
     /// Whether the press held now landed on the note's text.
     is_pressing_note: bool,
+    /// The theme and where along its slider the window rests.
+    pub appearance: crate::appearance::Appearance,
+    /// The appearance card, while it is open.
+    pub appearance_card: Option<crate::appearance::Card>,
 }
 
 /// Writes beresta's defaults, its profiles, its lexicon, and its fonts, into
@@ -451,6 +459,8 @@ impl Workspace {
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
+            appearance: crate::appearance::Appearance::default(),
+            appearance_card: None,
         };
         // A library opens to its works.
         if beresta::library::is_library(root) {
@@ -475,6 +485,10 @@ impl Workspace {
         workspace.zoom_to(remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         workspace.spelling = Spelling::new(beresta::config::lexicon());
         workspace.spelling.is_on = remembered.spelling.unwrap_or(true);
+        workspace.appearance = crate::appearance::Appearance::of_writer(
+            remembered.theme.as_deref(),
+            remembered.appearance,
+        );
         let note = note
             .map(Path::to_owned)
             .or_else(|| remembered.note_in(root));
@@ -900,6 +914,34 @@ impl Workspace {
         Button::in_bar("×", left + width - 10.0 - Button::SIZE.0, 0.0, TITLE).in_color(MUTED)
     }
 
+    /// The title bar's button beside the close button, or in its place
+    /// over an empty desk, which opens the appearance card.
+    #[must_use]
+    pub fn appearance_button(&self) -> Button {
+        let (left, _, width, _) = self.desk();
+        let right = if self.is_showing() {
+            left + width - 10.0 - Button::SIZE.0 - 4.0
+        } else {
+            left + width - 10.0
+        };
+
+        Button::in_bar("◐", right - Button::SIZE.0, 0.0, TITLE).in_color(MUTED)
+    }
+
+    /// Opens the appearance card under its button, or closes it.
+    pub fn toggle_appearance_card(&mut self) {
+        self.appearance_card = if self.appearance_card.is_some() {
+            None
+        } else {
+            let button = self.appearance_button();
+            let corner = (
+                button.origin.0 + Button::SIZE.0,
+                button.origin.1 + Button::SIZE.1,
+            );
+            Some(crate::appearance::Card::under(corner, self.size))
+        };
+    }
+
     /// Whether the desk shows anything: a note, the reader, or a PDF or an
     /// image.
     #[must_use]
@@ -952,10 +994,13 @@ impl Workspace {
             && x >= desk_left + desk_width - LIGHT_SLOT
             && self.light.shown(Instant::now()).is_some();
         let on_close = self.is_showing() && self.close_button().contains((x, y));
+        let on_appearance = self.appearance_button().contains((x, y));
         if on_vault {
             Some(Control::Vault)
         } else if on_close {
             Some(Control::Close)
+        } else if on_appearance {
+            Some(Control::Appearance)
         } else if self.sidebar_button().contains((x, y)) {
             Some(Control::Sidebar)
         } else if on_view {
@@ -1029,6 +1074,7 @@ impl Workspace {
                     .position(|listed| listed.name == pane.profile)
             }),
             syncs: self.syncs,
+            appearance: self.appearance.stop(),
         }
     }
 
@@ -1217,6 +1263,36 @@ impl Workspace {
     /// A press at `point` at the time `now`, which tells a double click
     /// from two clicks.
     pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
+        // The appearance card takes a press on it; one beside it closes it,
+        // and goes on to what is beneath, unless it is on the card's button.
+        let card_hit = self.appearance_card.map(|card| card.hit(point));
+        let is_on_card = match card_hit {
+            Some(crate::appearance::Hit::Stop(stop)) => {
+                self.appearance.set_place(stop.place());
+                true
+            }
+            Some(crate::appearance::Hit::Slide(place)) => {
+                self.appearance.set_place(place);
+                self.appearance.is_sliding = true;
+                true
+            }
+            Some(crate::appearance::Hit::Theme) => {
+                self.appearance.next_theme();
+                true
+            }
+            Some(crate::appearance::Hit::Card) => true,
+            Some(crate::appearance::Hit::Outside) => {
+                self.appearance_card = None;
+                self.control_at(point) == Some(Control::Appearance)
+            }
+            None => false,
+        };
+
+        is_on_card || self.press_beside_card(point, extend, now)
+    }
+
+    /// A press that the appearance card does not take.
+    fn press_beside_card(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
         // An open context menu takes the press, doing what was chosen or
         // only closing; a name being written is kept by a press on its row
         // and taken by any other.
@@ -1328,6 +1404,7 @@ impl Workspace {
             Control::Profile => self.offer_profiles(point),
             Control::Sync => {}
             Control::Close => self.close(),
+            Control::Appearance => self.toggle_appearance_card(),
         }
     }
 
@@ -2271,6 +2348,16 @@ impl Workspace {
     /// The pointer moved to `point` with the button held. True when
     /// anything changed.
     pub fn drag(&mut self, point: (f32, f32)) -> bool {
+        if let Some(card) = self.appearance_card.filter(|_| self.appearance.is_sliding) {
+            self.appearance.set_place(card.place_at(point.0));
+            true
+        } else {
+            self.drag_note(point)
+        }
+    }
+
+    /// The pointer moved with the button held, on the note.
+    fn drag_note(&mut self, point: (f32, f32)) -> bool {
         let column = self.in_column(point);
         let on_desk = self.is_pressing_note;
         let is_single = self.clicks.is_some_and(|clicks| clicks.count == 1);
@@ -2355,6 +2442,7 @@ impl Workspace {
 
     /// The button was let go.
     pub fn release(&mut self) {
+        self.appearance.is_sliding = false;
         if let Some(pane) = self.note.as_mut().filter(|_| self.is_pressing_note) {
             pane.release();
         }
@@ -2598,8 +2686,25 @@ impl Workspace {
         if let Some(menu) = self.context_menu.as_ref() {
             items.extend(menu.items(&mut self.ui));
         }
+        if let Some(card) = self.appearance_card {
+            items.extend(card.items(&mut self.ui, &self.appearance).0);
+        }
 
         items
+    }
+
+    /// What is drawn over the chrome as it is, not toned: the appearance
+    /// card's swatches and slider, which show the schemes themselves.
+    pub fn as_is_items(&mut self) -> Vec<Item> {
+        self.appearance_card.map_or_else(Vec::new, |card| {
+            card.items(&mut self.ui, &self.appearance).1
+        })
+    }
+
+    /// The scheme the window is shown in.
+    #[must_use]
+    pub fn scheme(&self) -> beresta::theme::Scheme {
+        self.appearance.scheme()
     }
 
     /// The names offered at the cursor, in a list under its line.
@@ -2650,6 +2755,9 @@ impl Workspace {
             let is_hovered = self.hovered == Some(Control::Close);
             items.extend(self.close_button().items(&mut self.ui, is_hovered));
         }
+        let is_hovered =
+            self.hovered == Some(Control::Appearance) || self.appearance_card.is_some();
+        items.extend(self.appearance_button().items(&mut self.ui, is_hovered));
         let pdf_name = self.shown_file().and_then(|path| {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -4200,6 +4308,76 @@ mod tests {
     }
 
     #[test]
+    fn the_appearance_is_set_from_its_card_its_keys_and_its_menu() {
+        use crate::appearance::Hit;
+        use beresta::theme::Stop;
+        let (_root, mut workspace) = workspace(&["One.md"]);
+        assert_eq!(workspace.appearance.stop(), Some(Stop::Light));
+        assert!(workspace.scheme().is_print(), "light shows print as it is");
+        let button = workspace.appearance_button().origin;
+        workspace.press((button.0 + 2.0, button.1 + 2.0), false);
+        let card = workspace
+            .appearance_card
+            .expect("the button opens the card");
+        let (left, top, width, height) = card.frame();
+        let mut dark = None;
+        for y in (0..20u16).map(|n| top + height * f32::from(n) / 20.0) {
+            for x in (0..20u16).map(|n| left + width * f32::from(n) / 20.0) {
+                if card.hit((x, y)) == Hit::Stop(Stop::Dark) {
+                    dark = dark.or(Some((x, y)));
+                }
+            }
+        }
+        workspace.press(dark.expect("a dark swatch"), false);
+        workspace.release();
+        assert_eq!(workspace.appearance.stop(), Some(Stop::Dark));
+        assert!(workspace.scheme().is_dark());
+        assert!(
+            workspace.as_is_items().len() > 100,
+            "the swatches and the track"
+        );
+        // The track slides while the press is held.
+        let on_track = (0..200u16)
+            .map(|n| (left + width * f32::from(n) / 200.0, top + 90.0))
+            .find(|point| matches!(card.hit(*point), Hit::Slide(_)))
+            .expect("the track");
+        workspace.press(on_track, false);
+        assert!(workspace.appearance.is_sliding);
+        assert!(workspace.drag((left + width - 14.0, top + 90.0)));
+        assert!(workspace.appearance.place > 0.9);
+        workspace.release();
+        assert!(!workspace.appearance.is_sliding);
+        // Escape closes the card; a press beside it closes it too.
+        let escape = Press {
+            key: Key::Named(NamedKey::Escape),
+            text: None,
+            modifiers: crate::keys::Modifiers::NONE,
+        };
+        workspace.key(&escape, &mut crate::input::tests::Held::default());
+        assert!(workspace.appearance_card.is_none());
+        workspace.toggle_appearance_card();
+        workspace.press((left - 40.0, top + 200.0), false);
+        assert!(workspace.appearance_card.is_none());
+        // The keys step it, and the menu rests it on a stop.
+        workspace.appearance.set_place(0.5);
+        workspace.key(
+            &Press::of("]", crate::menus::COMMAND),
+            &mut crate::input::tests::Held::default(),
+        );
+        assert!((workspace.appearance.place - 0.5625).abs() < 1e-9);
+        workspace.choose(
+            crate::menus::Choice::Darker,
+            &mut crate::input::tests::Held::default(),
+        );
+        assert_eq!(workspace.appearance.stop(), Some(Stop::Soft));
+        workspace.choose(
+            crate::menus::Choice::Appearance(Stop::Light),
+            &mut crate::input::tests::Held::default(),
+        );
+        assert_eq!(workspace.shown().appearance, Some(Stop::Light));
+    }
+
+    #[test]
     fn the_close_button_empties_the_desk_and_shows_only_while_something_is_open() {
         let (root, mut workspace) = workspace(&["One.md"]);
         let note = root.path().join("One.md");
@@ -4228,8 +4406,8 @@ mod tests {
         );
         assert_eq!(
             workspace.control_at((x + 2.0, y + 2.0)),
-            None,
-            "no button over nothing"
+            Some(Control::Appearance),
+            "over nothing, the appearance button takes the corner"
         );
         assert_eq!(
             workspace.kept.len(),

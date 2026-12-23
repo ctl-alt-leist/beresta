@@ -48,7 +48,7 @@ impl Length {
 }
 
 /// A color, each channel from 0 to 255.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color {
     /// Red.
     pub red: u8,

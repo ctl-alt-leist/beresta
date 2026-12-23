@@ -25,6 +25,8 @@ pub fn draw_workspace(
     scale: f64,
 ) {
     let window = Affine::scale(scale);
+    // Pictures are toned once the slider rests.
+    painter.set_scheme(workspace.scheme(), !workspace.appearance.is_sliding);
     let (left, top, width, _) = workspace.desk();
     let color = if workspace.paged.is_some() {
         view::DESK
@@ -93,6 +95,9 @@ pub fn draw_workspace(
     // in a narrow window.
     for item in &workspace.chrome_items() {
         painter.draw_item(scene, item, &workspace.ui.book, window);
+    }
+    for item in &workspace.as_is_items() {
+        painter.draw_item_as_is(scene, item, &workspace.ui.book, window);
     }
 }
 

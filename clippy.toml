@@ -3,4 +3,4 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 # Names written as their makers write them, not as code.
-doc-valid-idents = ["UniFFI", ".."]
+doc-valid-idents = ["UniFFI", "OKLab", "OKLCH", "APCA", "sRGB", ".."]

@@ -179,11 +179,9 @@ display_line_length = 80            # the longest a display's source line runs; 
 
 [editor]
 # Read only by the editor; the compiler ignores this table.
-theme = "paper"                     # "paper" or "dark" (dark applies [editor.dark] on top)
 zoom = 1.2                          # base zoom; Cmd+= and Cmd+- scale it
 text_width = ""                     # override the column width ("" means paper minus margins)
 collapse_blank_lines = true         # blank lines render at typography.paragraph_spacing
-page_background = "#ffffff"
 printed_columns = false             # edit a page of two columns in one column of the page's width; true for the printed column
 source_scale = 0.85                 # revealed source's size against the text it stands in for
 source_color = "#8a6d3b"            # TeX and other source revealed for editing
@@ -203,45 +201,3 @@ comment = "#8c8fa1"
 function = "#1e66f5"
 type = "#df8e1d"
 operator = "#04a5e5"
-
-# The dark theme: any key here overrides the same key above when
-# editor.theme = "dark". Every table of this file may be overlaid.
-[editor.dark.styling]
-text_color = "#cdd6f4"
-accent_color = "#f5c2e7"
-secondary_color = "#b4befe"
-code_background = "#181825"
-code_border = "#45475a"
-caption_color = "#a6adc8"
-
-[editor.dark.typography.headings]
-heading_color = "#89b4fa"
-
-[editor.dark.layout.design]
-section_rule_color = "#45475a"
-
-[editor.dark.layout.tables]
-rule = "1.5px solid #89b4fa"
-row_rule = "1px solid #45475a"
-
-[editor.dark.layout.quotes]
-rule = "3px solid #45475a"
-
-[editor.dark.editor]
-page_background = "#1e1e2e"
-error_color = "#f38ba8"
-error_background = "#302030"
-source_color = "#f9e2af"
-source_background = "#181825"
-source_border = "#313244"
-markup_color = "#6c7086"
-selection_color = "#45475a"
-
-[editor.dark.editor.syntax]
-keyword = "#cba6f7"
-string = "#a6e3a1"
-number = "#fab387"
-comment = "#7f849c"
-function = "#89b4fa"
-type = "#f9e2af"
-operator = "#89dceb"

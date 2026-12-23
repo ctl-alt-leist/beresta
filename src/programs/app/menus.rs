@@ -9,6 +9,7 @@
 use beresta::document::model::CitationStyle;
 use beresta::editor::Command;
 use beresta::editor::jumps::Landmark;
+use beresta::theme::Stop;
 
 use crate::export::Scope;
 use crate::files::FileAction;
@@ -99,6 +100,10 @@ pub enum Deed {
     Sync(When),
     /// Shows the devices that have written to the vault.
     ViewDevices,
+    /// Rests the appearance slider on a stop.
+    Appearance(Stop),
+    /// Opens the appearance card, or closes it.
+    ShowAppearance,
     /// Saves and quits.
     Quit,
 }
@@ -218,6 +223,14 @@ pub enum Choice {
     Size(Fit),
     /// Jumps to the next landmark of a kind, or the one before.
     Jump(Landmark, bool),
+    /// Rests the appearance slider on a stop.
+    Appearance(Stop),
+    /// Moves the appearance slider a step toward light.
+    Lighter,
+    /// Moves the appearance slider a step toward dark.
+    Darker,
+    /// Opens the appearance card, with its slider.
+    ShowAppearance,
 }
 
 impl Choice {
@@ -287,6 +300,10 @@ impl Choice {
                     key: Press::of(digit, COMMAND | Modifiers::ALT),
                 }
             }
+            Self::Appearance(stop) => Deed::Appearance(stop),
+            Self::Lighter => press("]", COMMAND),
+            Self::Darker => press("[", COMMAND),
+            Self::ShowAppearance => Deed::ShowAppearance,
             Self::Jump(landmark, forward) => {
                 let key = match landmark {
                     Landmark::Word => "w".to_owned(),
@@ -314,6 +331,7 @@ impl Choice {
             Self::Spelling => Some(shown.is_spelling),
             Self::Profile(n) => Some(shown.profile == Some(n)),
             Self::Sync(when) => Some(shown.syncs.when() == when),
+            Self::Appearance(stop) => Some(shown.appearance == Some(stop)),
             _ => None,
         }
     }
@@ -493,6 +511,19 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 ),
                 Separator,
                 Menu(
+                    "Appearance",
+                    vec![
+                        Mark("Dark", Choice::Appearance(Stop::Dark)),
+                        Mark("Soft", Choice::Appearance(Stop::Soft)),
+                        Mark("Light", Choice::Appearance(Stop::Light)),
+                        Separator,
+                        Item("Lighter", Choice::Lighter),
+                        Item("Darker", Choice::Darker),
+                        Separator,
+                        Item("Show Slider…", Choice::ShowAppearance),
+                    ],
+                ),
+                Menu(
                     "Zoom",
                     vec![
                         Item("Zoom In", Choice::ZoomIn),
@@ -635,13 +666,14 @@ mod tests {
                 is_vault_synced: true,
                 is_in_background: false,
             },
+            appearance: Some(Stop::Soft),
         };
         let marks: Vec<&str> = marked
             .iter()
             .filter(|(_, choice, _)| choice.is_marked(shown) == Some(true))
             .map(|(text, _, _)| *text)
             .collect();
-        assert_eq!(marks, ["Outline", "Reader", "By Number"]);
+        assert_eq!(marks, ["Outline", "Reader", "By Number", "Soft"]);
         assert_eq!(Choice::Sync(When::WhileOpen).is_marked(shown), Some(true));
         assert_eq!(Choice::Sync(When::Off).is_marked(shown), Some(false));
         assert_eq!(

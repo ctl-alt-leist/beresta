@@ -16,6 +16,7 @@ use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Item, Page};
 use crate::document::layout::units::Color;
 use crate::document::render::svg;
+use crate::theme::{Scheme, Table};
 
 /// The color of a page.
 pub const PAPER: Color = Color {
@@ -31,12 +32,40 @@ type FaceKey = (usize, u32);
 
 /// Draws pages, keeping each font and image it has prepared for the GPU so
 /// a page drawn again costs only its items.
-#[derive(Default)]
+///
+/// Every color it paints is toned through its scheme first, so the page and
+/// the chrome around it, both written in print's colors, are shown in the
+/// paper and ink the appearance chooses. Pictures are toned too, except
+/// photographs, which keep their own colors.
 pub struct Painter {
     // Each prepared font holds its bytes, so a key's address is not reused
     // by another face while the painter keeps it.
     fonts: HashMap<FaceKey, FontData>,
     images: HashMap<PathBuf, Option<ImageData>>,
+    /// The scheme colors are toned through.
+    scheme: Scheme,
+    /// Each color toned so far through the scheme.
+    toned: HashMap<Color, Color>,
+    /// The scheme the pictures are toned through, which may lag the
+    /// colors' while the slider moves, and each picture toned through it.
+    picture_scheme: Scheme,
+    toned_pictures: HashMap<PathBuf, ImageData>,
+    /// Whether colors are drawn as they are, untoned, for the moment.
+    is_as_is: bool,
+}
+
+impl Default for Painter {
+    fn default() -> Self {
+        Self {
+            fonts: HashMap::new(),
+            images: HashMap::new(),
+            scheme: Scheme::PRINT,
+            toned: HashMap::new(),
+            picture_scheme: Scheme::PRINT,
+            toned_pictures: HashMap::new(),
+            is_as_is: false,
+        }
+    }
 }
 
 /// A color as Vello takes it.
@@ -52,6 +81,53 @@ impl Painter {
         Self::default()
     }
 
+    /// Tones every color through `scheme` from now on, and the pictures too
+    /// when `with_pictures`: toning a picture takes a moment, so while the
+    /// slider moves they keep the tone they had and follow once it rests.
+    pub fn set_scheme(&mut self, scheme: Scheme, with_pictures: bool) {
+        if scheme != self.scheme {
+            self.scheme = scheme;
+            self.toned.clear();
+        }
+        if with_pictures && scheme != self.picture_scheme {
+            self.picture_scheme = scheme;
+            self.toned_pictures.clear();
+        }
+    }
+
+    /// The scheme colors are toned through.
+    #[must_use]
+    pub fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    /// `color` as the scheme shows it.
+    pub fn tone(&mut self, color: Color) -> Color {
+        let scheme = self.scheme;
+        if self.is_as_is {
+            color
+        } else {
+            *self
+                .toned
+                .entry(color)
+                .or_insert_with(|| scheme.tone(color))
+        }
+    }
+
+    /// Draws one item in its own colors, untoned: what shows a scheme
+    /// itself, as a swatch does.
+    pub fn draw_item_as_is(
+        &mut self,
+        scene: &mut Scene,
+        item: &Item,
+        book: &FontBook,
+        transform: Affine,
+    ) {
+        self.is_as_is = true;
+        self.draw_item(scene, item, book, transform);
+        self.is_as_is = false;
+    }
+
     /// Draws `page`, of `size` in points, onto `scene` through `transform`:
     /// the paper, then its items in order.
     pub fn draw_page(
@@ -63,7 +139,8 @@ impl Painter {
         transform: Affine,
     ) {
         let paper = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
-        scene.fill(Fill::NonZero, transform, paint(PAPER), None, &paper);
+        let ground = self.tone(PAPER);
+        scene.fill(Fill::NonZero, transform, paint(ground), None, &paper);
         for item in &page.items {
             self.draw_item(scene, item, book, transform);
         }
@@ -84,6 +161,7 @@ impl Painter {
     /// file where it is next drawn.
     pub fn forget(&mut self, paths: &[PathBuf]) {
         self.images.retain(|path, _| !paths.contains(path));
+        self.toned_pictures.retain(|path, _| !paths.contains(path));
     }
 
     /// Draws one item.
@@ -96,6 +174,7 @@ impl Painter {
     ) {
         match item {
             Item::Text { origin, run } => {
+                let color = self.tone(run.color);
                 let font = self.font(run.font, book);
                 let mut pen = origin.0;
                 let glyphs = run.glyphs.iter().map(|glyph| {
@@ -111,11 +190,11 @@ impl Painter {
                     .draw_glyphs(&font)
                     .font_size(run.size)
                     .transform(transform)
-                    .brush(paint(run.color))
+                    .brush(paint(color))
                     .draw(Fill::NonZero, glyphs);
             }
             Item::Image { path, origin, size } => {
-                if let Some(image) = self.image(path) {
+                if let Some(image) = self.picture(path) {
                     let scale_x = f64::from(size.0) / f64::from(image.width);
                     let scale_y = f64::from(size.1) / f64::from(image.height);
                     let placed = transform
@@ -130,7 +209,8 @@ impl Painter {
                     (f64::from(to.0), f64::from(to.1)),
                 );
                 let stroke = Stroke::new(f64::from(style.width));
-                scene.stroke(&stroke, transform, paint(style.color), None, &line);
+                let color = self.tone(style.color);
+                scene.stroke(&stroke, transform, paint(color), None, &line);
             }
             Item::Fill {
                 origin,
@@ -143,7 +223,8 @@ impl Painter {
                     f64::from(origin.0 + size.0),
                     f64::from(origin.1 + size.1),
                 );
-                scene.fill(Fill::NonZero, transform, paint(*color), None, &rect);
+                let color = self.tone(*color);
+                scene.fill(Fill::NonZero, transform, paint(color), None, &rect);
             }
         }
     }
@@ -161,11 +242,72 @@ impl Painter {
             .clone()
     }
 
+    /// The picture at `path` as the scheme shows it: toned, unless it is
+    /// a photograph or the scheme is print's.
+    fn picture(&mut self, path: &Path) -> Option<ImageData> {
+        let scheme = self.picture_scheme;
+        let original = self.image(path)?.clone();
+        let picture = if scheme.is_print() || is_photograph(path) {
+            original
+        } else {
+            self.toned_pictures
+                .entry(path.to_owned())
+                .or_insert_with(|| toned(&original, &scheme))
+                .clone()
+        };
+
+        Some(picture)
+    }
+
     fn image(&mut self, path: &Path) -> Option<&ImageData> {
         self.images
             .entry(path.to_owned())
             .or_insert_with(|| decode(path))
             .as_ref()
+    }
+}
+
+/// Whether the picture at `path` is a photograph, by the house's rule that
+/// photographs are JPEGs and drawings SVGs or PNGs.
+fn is_photograph(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg"))
+}
+
+/// `picture` toned through `scheme`, pixel by pixel through its table. A
+/// premultiplied pixel is toned as the color it stands for.
+fn toned(picture: &ImageData, scheme: &Scheme) -> ImageData {
+    let table = Table::new(scheme);
+    let is_premultiplied = matches!(picture.alpha_type, ImageAlphaType::AlphaPremultiplied);
+    let mut pixels = picture.data.data().to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = pixel[3];
+        if alpha == 0 {
+            continue;
+        }
+        let straight = |channel: u8| {
+            if is_premultiplied {
+                let value = u32::from(channel) * 255 / u32::from(alpha);
+                u8::try_from(value.min(255)).unwrap_or(u8::MAX)
+            } else {
+                channel
+            }
+        };
+        let color = table.tone([straight(pixel[0]), straight(pixel[1]), straight(pixel[2])]);
+        for (channel, value) in pixel.iter_mut().zip(color) {
+            *channel = if is_premultiplied {
+                u8::try_from(u32::from(value) * u32::from(alpha) / 255).unwrap_or(u8::MAX)
+            } else {
+                value
+            };
+        }
+    }
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(pixels);
+
+    ImageData {
+        data: Blob::new(data),
+        ..picture.clone()
     }
 }
 

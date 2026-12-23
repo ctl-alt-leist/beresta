@@ -106,6 +106,9 @@ pub struct App {
     watcher: Option<Watcher>,
     /// What stopped the app, if anything did.
     pub failure: Option<String>,
+    /// The scheme the welcome screen is shown in: the appearance last
+    /// chosen.
+    welcome_scheme: beresta::theme::Scheme,
 }
 
 #[allow(
@@ -130,6 +133,8 @@ impl App {
             .as_deref()
             .map_or_else(Remembered::default, Remembered::load);
 
+        let remembered_theme = remembered.theme.clone();
+        let remembered_place = remembered.appearance;
         Self {
             title,
             mode,
@@ -152,6 +157,11 @@ impl App {
             menus: None,
             watcher: None,
             failure: None,
+            welcome_scheme: beresta_app::appearance::Appearance::of_writer(
+                remembered_theme.as_deref(),
+                remembered_place,
+            )
+            .scheme(),
         }
     }
 
@@ -367,6 +377,7 @@ impl App {
         let window = Affine::scale(scale);
         match &mut self.mode {
             Mode::Welcome(ui) => {
+                self.painter.set_scheme(self.welcome_scheme, true);
                 for item in &welcome_items(self.window_size, ui) {
                     self.painter
                         .draw_item(&mut self.scene, item, &ui.book, window);
@@ -405,7 +416,7 @@ impl App {
         let scale = self.scale();
         self.compose(scale);
         if let Some((_, gpu)) = self.window.as_mut()
-            && let Err(error) = gpu.draw(&self.scene, DESK)
+            && let Err(error) = gpu.draw(&self.scene, self.painter.scheme().tone(DESK))
         {
             self.failure = Some(error.to_string());
         }
@@ -609,11 +620,22 @@ impl App {
             wants_vault = std::mem::take(&mut workspace.wants_vault);
             let zoom_step = Some(workspace.zoom_step);
             let spelling = Some(workspace.spelling.is_on);
-            is_changed =
-                self.remembered.zoom_step != zoom_step || self.remembered.spelling != spelling;
+            // The appearance is kept once the slider rests.
+            let appearance = &workspace.appearance;
+            let place = (!appearance.is_sliding).then_some(appearance.place);
+            let theme = Some(appearance.theme().name.clone());
+            let is_appearance_changed = place.is_some()
+                && (self.remembered.appearance != place || self.remembered.theme != theme);
+            is_changed = self.remembered.zoom_step != zoom_step
+                || self.remembered.spelling != spelling
+                || is_appearance_changed;
             if is_changed {
                 self.remembered.zoom_step = zoom_step;
                 self.remembered.spelling = spelling;
+            }
+            if is_appearance_changed {
+                self.remembered.appearance = place;
+                self.remembered.theme = theme;
             }
         }
         if is_changed {
@@ -1044,6 +1066,7 @@ impl ApplicationHandler<Wake> for App {
                 } else if let Mode::Workspace(workspace) = &mut self.mode {
                     workspace.release();
                 }
+                self.after_workspace();
                 self.request_redraw();
             }
             WindowEvent::MouseInput {
