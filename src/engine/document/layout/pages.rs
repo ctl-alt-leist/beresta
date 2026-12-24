@@ -48,6 +48,18 @@ impl GlyphRun {
     }
 }
 
+/// Where a link on a page leads, as it was written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Leads {
+    /// A web address, or a file beside the note: `[text](address)`.
+    Address(String),
+    /// Another note, by its name: `[[Name]]`.
+    Note(String),
+    /// A work cited, or an equation, figure, or table referred to, by its
+    /// key: `[@key]`, `[@eq:name]`.
+    Key(String),
+}
+
 /// Something drawn on a page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -85,6 +97,16 @@ pub enum Item {
         /// Its color.
         color: Color,
     },
+    /// Where a link's text is set, drawing nothing: a press there follows
+    /// it.
+    Link {
+        /// Its top-left corner.
+        origin: (f32, f32),
+        /// Its width and height.
+        size: (f32, f32),
+        /// Where it leads.
+        leads: Arc<Leads>,
+    },
 }
 
 impl Item {
@@ -95,9 +117,9 @@ impl Item {
     pub fn reaches(&self, from: f32, to: f32) -> bool {
         let (top, bottom) = match self {
             Self::Text { origin, run } => (origin.1 - 2.0 * run.size, origin.1 + 2.0 * run.size),
-            Self::Image { origin, size, .. } | Self::Fill { origin, size, .. } => {
-                (origin.1, origin.1 + size.1)
-            }
+            Self::Image { origin, size, .. }
+            | Self::Fill { origin, size, .. }
+            | Self::Link { origin, size, .. } => (origin.1, origin.1 + size.1),
             Self::Rule { from, to, style } => (
                 from.1.min(to.1) - style.width,
                 from.1.max(to.1) + style.width,
@@ -140,6 +162,15 @@ impl Item {
                 origin: shift(origin),
                 size,
                 color,
+            },
+            Self::Link {
+                origin,
+                size,
+                leads,
+            } => Self::Link {
+                origin: shift(origin),
+                size,
+                leads,
             },
         }
     }

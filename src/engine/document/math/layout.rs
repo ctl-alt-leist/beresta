@@ -669,6 +669,7 @@ impl Setting<'_, '_, '_> {
             size: self.size(mode),
             color,
             rise: 0.0,
+            link: None,
         };
         let runs = Setter {
             book: &mut *self.typesetter.book,

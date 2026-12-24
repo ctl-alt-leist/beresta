@@ -30,6 +30,7 @@ use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
 use crate::view::{DESK, PageView};
 use beresta::document::layout::fonts::FontBook;
+use beresta::document::layout::pages::Leads;
 use beresta::document::render::screen::PAPER;
 use beresta::document::render::svg;
 use beresta::editor::Editor;
@@ -1775,6 +1776,65 @@ impl Workspace {
         }
     }
 
+    /// Follows the link on the pages under `point`: a reference goes to
+    /// what it names on the pages, a citation opens its work, a wikilink
+    /// its note, and a link its address. False when no link is there.
+    fn follow_on_pages(&mut self, point: (f32, f32)) -> bool {
+        let (left, top, _, _) = self.desk();
+        let leads = self
+            .paged
+            .as_ref()
+            .filter(|paged| matches!(paged.source, Source::Note))
+            .and_then(|paged| {
+                paged
+                    .view
+                    .link_at((f64::from(point.0 - left), f64::from(point.1 - top)))
+            });
+        if let Some(leads) = &leads {
+            match leads.as_ref() {
+                Leads::Address(address) => self.follow_address(address),
+                Leads::Note(name) => self.follow_wikilink(name),
+                Leads::Key(key) => self.follow_key_on_pages(key),
+            }
+        }
+
+        leads.is_some()
+    }
+
+    /// Shows on the pages the equation, figure, or table `key` names, or,
+    /// when it names a work, opens it as [`Workspace::follow`] does.
+    fn follow_key_on_pages(&mut self, key: &str) {
+        let place = self
+            .note
+            .as_ref()
+            .and_then(|pane| pane.reference_place(key));
+        match place {
+            Some((path, offset)) => {
+                let on_pages = |workspace: &Self| {
+                    let root = workspace.note.as_ref().and_then(|pane| {
+                        pane.among.as_ref().map(|among| among.project.root.clone())
+                    });
+                    let relative =
+                        root.and_then(|root| path.strip_prefix(&root).ok().map(Path::to_path_buf));
+                    workspace
+                        .paged
+                        .as_ref()
+                        .zip(relative)
+                        .and_then(|(paged, relative)| paged.view.place_of(&relative, offset))
+                };
+                // A place in another document is shown on that one's pages.
+                if on_pages(self).is_none() {
+                    self.open_note(&path);
+                }
+                let found = on_pages(self);
+                if let Some(((n, y), paged)) = found.zip(self.paged.as_mut()) {
+                    paged.view.place(n, y);
+                }
+            }
+            None => self.follow_key(key),
+        }
+    }
+
     fn follow_address(&mut self, address: &str) {
         let is_web = address.contains("://") || address.starts_with("mailto:");
         let beside = self
@@ -1887,9 +1947,9 @@ impl Workspace {
                 self.press_reading(point, follows.is_some(), now);
                 true
             }
-            // The pages are for reading: a press there, or a touch, leaves
-            // them as they are.
-            Target::Note if self.desk_shows() == Desk::Pages => false,
+            // The pages are for reading: a press there, or a touch, follows
+            // a link under it and otherwise leaves them as they are.
+            Target::Note if self.desk_shows() == Desk::Pages => self.follow_on_pages(point),
             Target::Note if in_margin => {
                 self.focus = Focus::Note;
                 self.clicks = None;
@@ -4187,6 +4247,67 @@ mod tests {
                 .text()
                 .starts_with("# Emergent Links"),
             "the open note shows the title the document was given"
+        );
+    }
+
+    #[test]
+    fn a_reference_a_link_and_a_wikilink_on_the_pages_are_followed_there() {
+        let filler = "A paragraph of words that fills the page, line after line. ".repeat(12);
+        let one = format!(
+            "See [@eq:gauss], [the site](https://example.org), and [[2. Two]].\n\n{}\
+             $$\na = b\n$$ {{#gauss numbered = true}}\n",
+            format!("{filler}\n\n").repeat(12)
+        );
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md", ".beresta/"]);
+        std::fs::write(root.path().join("1. One.md"), one).expect("the first note");
+        std::fs::write(root.path().join("2. Two.md"), "# Two\n\nWords.\n").expect("the second");
+        workspace.open(&root.path().join("1. One.md"));
+        workspace.show_pages();
+        let press_on = |workspace: &mut Workspace, wanted: &Leads| {
+            let paged = workspace.paged.as_mut().expect("the pages");
+            paged.view.scroll = 0.0;
+            let zoom = paged.view.zoom;
+            let (left, top) = paged.view.page_origin(0);
+            let (x, y) = paged.view.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Link {
+                        origin,
+                        size,
+                        leads,
+                    } if leads.as_ref() == wanted => Some((
+                        f64::from(origin.0 + 0.5 * size.0),
+                        f64::from(origin.1 + 0.5 * size.1),
+                    )),
+                    _ => None,
+                })
+                .expect("the link is on the first page");
+            let (desk_left, desk_top, _, _) = workspace.desk();
+            #[allow(clippy::cast_possible_truncation, reason = "a point in the window")]
+            let point = (
+                desk_left + (left + x * zoom) as f32,
+                desk_top + (top + y * zoom) as f32,
+            );
+            assert!(workspace.press(point, false), "{wanted:?} leads somewhere");
+        };
+
+        press_on(&mut workspace, &Leads::Key("eq:gauss".to_owned()));
+        let paged = workspace.paged.as_ref().expect("the pages stay");
+        assert!(paged.view.scroll > 0.0, "the pages are at the equation");
+        press_on(
+            &mut workspace,
+            &Leads::Address("https://example.org".to_owned()),
+        );
+        assert_eq!(
+            workspace.wants_address.take().as_deref(),
+            Some("https://example.org")
+        );
+        press_on(&mut workspace, &Leads::Note("2. Two".to_owned()));
+        assert_eq!(workspace.note_path(), Some(root.path().join("2. Two.md")));
+        assert!(
+            workspace.paged.is_some(),
+            "the pages stay, now of the note followed"
         );
     }
 

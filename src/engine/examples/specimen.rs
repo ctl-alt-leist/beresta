@@ -102,12 +102,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         size: 7.0,
         color: GRAY,
         rise: 0.0,
+        link: None,
     };
     let body_look = TextLook {
         font: text_font.clone(),
         size,
         color: BLACK,
         rise: 0.0,
+        link: None,
     };
 
     let mut pages = Vec::new();

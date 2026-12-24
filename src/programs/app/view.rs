@@ -133,6 +133,32 @@ impl PageView {
         found
     }
 
+    /// Where the link under `point`, a point of the window in logical
+    /// pixels, leads; none when no link's text is there.
+    #[must_use]
+    pub fn link_at(
+        &self,
+        point: (f64, f64),
+    ) -> Option<std::sync::Arc<beresta::document::layout::pages::Leads>> {
+        let found = self.point_on(point).and_then(|(n, y)| {
+            let x = (point.0 - self.page_origin(n).0) / self.zoom;
+            self.pages[n].items.iter().find_map(|item| match item {
+                beresta::document::layout::pages::Item::Link {
+                    origin,
+                    size,
+                    leads,
+                } => {
+                    let is_on = (f64::from(origin.0)..=f64::from(origin.0 + size.0)).contains(&x)
+                        && (f64::from(origin.1)..=f64::from(origin.1 + size.1)).contains(&y);
+                    is_on.then(|| leads.clone())
+                }
+                _ => None,
+            })
+        });
+
+        found
+    }
+
     /// Where the content at `point` on the pages was written: the last
     /// mark at or above it, on its page or the pages before.
     #[must_use]

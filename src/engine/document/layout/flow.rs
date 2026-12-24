@@ -7,9 +7,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::document::layout::fonts::{FontBook, FontId, MathKey};
-use crate::document::layout::pages::{Item, Page, Written};
+use crate::document::layout::pages::{Item, Leads, Page, Written};
 use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
 use crate::document::layout::style::{
     Align, FontChoice, PageNumbers, RuleStyle, RunningHeads, Style,
@@ -251,6 +252,7 @@ impl<'a> Flow<'a> {
             size,
             color: headings.color,
             rise: 0.0,
+            link: None,
         };
         let title = self.project.title();
         let title_look = look(headings.title_size, &headings.font);
@@ -367,6 +369,7 @@ impl<'a> Flow<'a> {
                                 size,
                                 color: self.style.headings.color,
                                 rise: 0.0,
+                                link: None,
                             };
                             let rule = self.style.headings.rule;
                             let page =
@@ -714,6 +717,7 @@ impl<'a> Flow<'a> {
             size: style.size,
             color: headings.color,
             rise: 0.0,
+            link: None,
         }
     }
 
@@ -731,6 +735,7 @@ impl<'a> Flow<'a> {
             size: self.style.text.size,
             color: self.style.text.color,
             rise: 0.0,
+            link: None,
         }
     }
 
@@ -790,6 +795,7 @@ impl<'a> Flow<'a> {
                 size: style.text.size,
                 color: style.text.color,
                 rise: 0.0,
+                link: None,
             };
             self.setter
                 .set(&words(label, &upright), frame.width, 0.0, Align::Left)
@@ -904,6 +910,7 @@ impl<'a> Flow<'a> {
             size: style.caption_size,
             color: style.caption_color,
             rise: 0.0,
+            link: None,
         };
         let mut pieces = Vec::new();
         if let Some(label) = label {
@@ -986,6 +993,7 @@ impl<'a> Flow<'a> {
             size: code.block_size,
             color: self.style.text.color,
             rise: 0.0,
+            link: None,
         };
         let line_height = code.block_line_height * look.size;
         let background = code.background;
@@ -1242,6 +1250,48 @@ impl<'a> Flow<'a> {
     // Inlines
     // ========================================================================
 
+    /// The pieces of a citation of `keys`, each key's words leading to it.
+    fn cite_pieces(&mut self, keys: &[String], look: &TextLook) -> Vec<Piece> {
+        let accent = self.accent_look(look);
+        let cited = words(&self.document.citation_text(keys), &accent);
+        let n_words = cited
+            .iter()
+            .filter(|piece| matches!(piece, Piece::Text(..)))
+            .count();
+        // Each key's words lead to it when there are as many
+        // words as keys, as in "[1, 2]"; otherwise all of them
+        // lead to the first.
+        let mut n = 0;
+        let pieces: Vec<Piece> = cited
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Text(text, look) => {
+                    let key = if n_words == keys.len() {
+                        keys.get(n)
+                    } else {
+                        keys.first()
+                    };
+                    n += 1;
+                    Piece::Text(
+                        text,
+                        TextLook {
+                            link: key.map(|key| Arc::new(Leads::Key(key.clone()))),
+                            ..look
+                        },
+                    )
+                }
+                other => other,
+            })
+            .collect();
+        for key in keys.iter().filter(|key| !key.contains(':')) {
+            if !self.cited.contains(key) {
+                self.cited.push(key.clone());
+            }
+        }
+
+        pieces
+    }
+
     fn pieces(&mut self, inlines: &[Inline], look: &TextLook) -> Vec<Piece> {
         let mut pieces = Vec::new();
 
@@ -1274,8 +1324,18 @@ impl<'a> Flow<'a> {
                     pieces.extend(self.pieces(content, &inner));
                 }
                 InlineKind::Strike(content) => pieces.extend(self.pieces(content, look)),
-                InlineKind::Link { content, .. } | InlineKind::WikiLink { content, .. } => {
-                    let accent = self.accent_look(look);
+                InlineKind::Link { url, content } => {
+                    let accent = TextLook {
+                        link: Some(Arc::new(Leads::Address(url.clone()))),
+                        ..self.accent_look(look)
+                    };
+                    pieces.extend(self.pieces(content, &accent));
+                }
+                InlineKind::WikiLink { target, content } => {
+                    let accent = TextLook {
+                        link: Some(Arc::new(Leads::Note(target.clone()))),
+                        ..self.accent_look(look)
+                    };
                     pieces.extend(self.pieces(content, &accent));
                 }
                 InlineKind::Code(text) => {
@@ -1291,15 +1351,7 @@ impl<'a> Flow<'a> {
                     let set = self.math(tex, size, false);
                     pieces.push(Piece::Math(set, look.clone()));
                 }
-                InlineKind::Cite(keys) => {
-                    let accent = self.accent_look(look);
-                    pieces.extend(words(&self.document.citation_text(keys), &accent));
-                    for key in keys.iter().filter(|key| !key.contains(':')) {
-                        if !self.cited.contains(key) {
-                            self.cited.push(key.clone());
-                        }
-                    }
-                }
+                InlineKind::Cite(keys) => pieces.extend(self.cite_pieces(keys, look)),
                 InlineKind::FootnoteReference(label) => {
                     let number = self.footnote_number(label);
                     let mark = TextLook {
@@ -1704,6 +1756,7 @@ fn typeset_math(
             size,
             color: style.text.color,
             rise: 0.0,
+            link: None,
         };
         let lines = setter.set(
             &[Piece::Text(tex.clone(), look)],
@@ -1774,9 +1827,20 @@ pub(crate) fn line_items(line: SetLine, left: f32, baseline: f32) -> Vec<Item> {
     let mut items: Vec<Item> = line
         .runs
         .into_iter()
-        .map(|placed| Item::Text {
-            origin: (left + placed.x, baseline - placed.rise),
-            run: placed.run,
+        .flat_map(|placed| {
+            let origin = (left + placed.x, baseline - placed.rise);
+            // A link's text is pressed over its whole height, from a little
+            // above its capitals to a little below its baseline.
+            let pressed = placed.link.map(|leads| Item::Link {
+                origin: (origin.0, origin.1 - placed.run.size),
+                size: (placed.run.width(), 1.3 * placed.run.size),
+                leads,
+            });
+            std::iter::once(Item::Text {
+                origin,
+                run: placed.run,
+            })
+            .chain(pressed)
         })
         .collect();
     for (x, set) in line.boxes {

@@ -686,6 +686,7 @@ mod tests {
             size: 11.0,
             color: crate::document::layout::units::Color::BLACK,
             rise: 0.0,
+            link: None,
         };
         let pieces = vec![Piece::Text("one".to_owned(), look.clone())];
         let other = vec![Piece::Text("two".to_owned(), look)];

@@ -654,6 +654,7 @@ impl Builder<'_> {
             size: self.style.text.size,
             color: self.style.text.color,
             rise: 0.0,
+            link: None,
         }
     }
 
@@ -665,6 +666,7 @@ impl Builder<'_> {
             size: size * self.style.source_scale,
             color: SOURCE,
             rise: 0.0,
+            link: None,
         }
     }
 
@@ -1077,6 +1079,7 @@ impl Builder<'_> {
             size: self.style.text.size * self.style.source_scale,
             color: self.style.text.color,
             rise: 0.0,
+            link: None,
         };
         let line_height = self.style.code.block_line_height;
         let syntax = self.style.syntax;
@@ -1285,6 +1288,7 @@ impl Builder<'_> {
                     size: headings.levels[level - 1].size,
                     color: headings.color,
                     rise: 0.0,
+                    link: None,
                 };
                 let (align, line_height) = (headings.levels[level - 1].align, headings.line_height);
                 let (before, after) = (headings.space_before, headings.space_after);
