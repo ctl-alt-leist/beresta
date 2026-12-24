@@ -241,6 +241,15 @@ pub fn project_syncs(root: &Path) -> bool {
     read_project_file(root).is_some_and(|file| file.sync)
 }
 
+/// Whether `text`, the bytes of a `.beresta/project.toml`, says the project
+/// syncs; none when it is not such a file.
+#[must_use]
+pub fn says_syncs(text: &str) -> Option<bool> {
+    toml::from_str::<ProjectFile>(text)
+        .ok()
+        .map(|file| file.sync)
+}
+
 /// Has the project at `root` sync, or not, keeping its id.
 ///
 /// # Errors

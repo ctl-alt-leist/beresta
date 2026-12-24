@@ -817,6 +817,37 @@ fn a_project_never_arrives_inside_another_project() {
 }
 
 #[test]
+fn a_project_gone_from_a_device_and_stopped_on_another_is_let_go() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let real = fs::canonicalize(place.path()).expect("real");
+    let base = real.as_path();
+    let folder = base.join("cloud");
+    let (desk, pad) = (named("desk"), named("pad"));
+    let on_desk = settings(&folder, &base.join("Desk"), &base.join("desk state"));
+    let on_pad = settings(&folder, &base.join("Pad"), &base.join("pad state"));
+    let paper = base.join("Desk/Gauge Fields");
+    fs::create_dir_all(paper.join(".beresta")).expect("a project");
+    fs::write(paper.join("1. Fibers.md"), NOTE).expect("written");
+    start(&on_desk, &desk, &paper).expect("started");
+    drop(sync_all(&on_desk, &desk));
+    let arrived = join(&on_pad, &pad).expect("joined");
+    drop(sync_all(&on_pad, &pad));
+
+    // Thrown away on the pad, and kept still, it is missing there; once the
+    // desk stops it, the pad lets it go rather than wait for it.
+    fs::remove_dir_all(&arrived[0]).expect("thrown away");
+    let missing = sync_all(&on_pad, &pad);
+    assert!(
+        matches!(missing[0].outcome, Outcome::Missing),
+        "{missing:?}"
+    );
+    stop(&on_desk, &desk, &paper).expect("stopped");
+
+    assert!(sync_all(&on_pad, &pad).is_empty(), "let go");
+    assert!(Synced::load(&on_pad).expect("read").projects.is_empty());
+}
+
+#[test]
 fn a_project_made_by_hand_in_the_projects_folder_starts_syncing() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let real = fs::canonicalize(place.path()).expect("real");

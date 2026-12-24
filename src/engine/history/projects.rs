@@ -14,12 +14,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
+use crate::history::identity::{
+    project_id, project_syncs, says_syncs, set_project_id, set_project_syncs,
+};
 use crate::history::merge::Conflict;
 use crate::history::storage::{FolderStorage, Storage};
-use crate::history::store::{Log, Revision, write_atomically};
+use crate::history::store::{Log, Revision, Snapshot, write_atomically};
 use crate::history::{Device, History, HistoryError, Settings, SyncReport, from_home, to_home};
 use crate::project::paths::PROJECT_DIRECTORY;
+
+/// The project's own file, as a snapshot names its path.
+const PROJECT_PATH: &str = ".beresta/project.toml";
 
 /// The file in the state folder that records the projects this device
 /// syncs.
@@ -339,10 +344,15 @@ pub fn locate(
         };
         located.push((id.clone(), folder.clone(), now));
     }
-    // A project stopped, here or on another device, is let go.
+    // A project stopped, here or on another device, is let go; so is one
+    // found nowhere here that another device has since stopped, which
+    // would otherwise be waited for forever.
     let stopped: Vec<String> = located
         .iter()
-        .filter(|(_, _, now)| now.as_ref().is_some_and(|root| !project_syncs(root)))
+        .filter(|(id, _, now)| match now {
+            Some(root) => !project_syncs(root),
+            None => is_stopped_in_storage(settings, id),
+        })
         .map(|(id, _, _)| id.clone())
         .collect();
     if !stopped.is_empty() {
@@ -355,6 +365,35 @@ pub fn locate(
     }
 
     Ok(located)
+}
+
+/// Whether the project `id` has stopped syncing, as the latest revision any
+/// device left of it in the sync folder says: its `.beresta/project.toml`
+/// there reads `sync = false`. Of two heads made in one second the stop is
+/// taken, since letting a missing project go only takes it off this
+/// device's record. A project storage says nothing of is not stopped.
+fn is_stopped_in_storage(settings: &Settings, id: &str) -> bool {
+    let says = settings.storage_of(id).and_then(|folder| {
+        let storage = FolderStorage::new(&folder);
+        let get = |key: &str| storage.get(key).ok().flatten();
+        let says_of = |revision: &Revision| {
+            let snapshot = Snapshot::decode(&get(&revision.snapshot.key())?).ok()?;
+            let bytes = get(&snapshot.files.get(PROJECT_PATH)?.key())?;
+
+            says_syncs(std::str::from_utf8(&bytes).ok()?)
+        };
+        let heads = storage.list("logs/").ok()?.into_iter().filter_map(|key| {
+            let log = Log::decode(&get(&key)?).ok()?;
+            let revision = Revision::decode(&get(&log.head()?.key())?).ok()?;
+            let syncs = says_of(&revision)?;
+
+            Some((revision.time, !syncs))
+        });
+
+        heads.max().map(|(_, is_stopped)| is_stopped)
+    });
+
+    says == Some(true)
 }
 
 /// Syncs every project this device syncs, as `device`: first bringing in

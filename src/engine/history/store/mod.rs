@@ -132,7 +132,12 @@ impl Snapshot {
         text.into_bytes()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, HistoryError> {
+    /// A snapshot read from its bytes.
+    ///
+    /// # Errors
+    ///
+    /// The bytes are not a snapshot.
+    pub fn decode(bytes: &[u8]) -> Result<Self, HistoryError> {
         let text = std::str::from_utf8(bytes)
             .map_err(|_| HistoryError::Corrupt("a snapshot is not text".to_owned()))?;
         let mut lines = text.lines();
