@@ -831,6 +831,12 @@ impl Shell {
                 projects::Outcome::Failed(why) => {
                     beresta::log::write(&format!("sync: {}: {why}", one.root.display()));
                 }
+                projects::Outcome::Missing => {
+                    beresta::log::write(&format!(
+                        "sync: {} is not where it was last seen, nor anywhere in the projects folder",
+                        one.root.display()
+                    ));
+                }
                 _ => {}
             }
         }
