@@ -212,6 +212,8 @@ impl Painter {
                 let color = self.tone(style.color);
                 scene.stroke(&stroke, transform, paint(color), None, &line);
             }
+            // A link draws nothing; it is only where a press follows it.
+            Item::Link { .. } => {}
             Item::Fill {
                 origin,
                 size,

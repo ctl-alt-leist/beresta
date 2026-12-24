@@ -118,6 +118,8 @@ fn draw(surface: &mut Surface<'_>, item: &Item, book: &FontBook, issues: &mut Ve
                 surface.set_stroke(None);
             }
         }
+        // A link draws nothing; it is only where a press follows it.
+        Item::Link { .. } => {}
         Item::Fill {
             origin,
             size,

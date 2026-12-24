@@ -5,7 +5,9 @@
 //! last line of a paragraph keeps its natural spacing.
 
 use crate::document::layout::fonts::{FontBook, FontId, Quick, QuickHasher, SetParagraph};
-use crate::document::layout::pages::GlyphRun;
+use std::sync::Arc;
+
+use crate::document::layout::pages::{GlyphRun, Leads};
 use crate::document::layout::style::{Align, FontChoice};
 use crate::document::layout::units::Color;
 use crate::document::math::layout::MathBox;
@@ -30,6 +32,8 @@ pub struct TextLook {
     pub color: Color,
     /// How far it is raised above the baseline, as for a footnote mark.
     pub rise: f32,
+    /// Where it leads, when it is a link's text.
+    pub link: Option<Arc<Leads>>,
 }
 
 /// A piece of a paragraph before it is set.
@@ -57,6 +61,8 @@ pub struct Placed {
     pub rise: f32,
     /// The glyphs.
     pub run: GlyphRun,
+    /// Where it leads, when it is a link's text.
+    pub link: Option<Arc<Leads>>,
 }
 
 /// A set line.
@@ -86,7 +92,7 @@ pub struct SetLine {
 
 /// A part of a word: a raised glyph run, or set math.
 enum Part {
-    Run(GlyphRun, f32),
+    Run(GlyphRun, f32, Option<Arc<Leads>>),
     Math(MathBox),
 }
 
@@ -96,8 +102,9 @@ enum Split {
     None,
     /// After a hyphen written in the word, which stays as written.
     Explicit,
-    /// At a hyphenation point, where a hyphen is added: its run and rise.
-    Hyphen(GlyphRun, f32),
+    /// At a hyphenation point, where a hyphen is added: its run, rise,
+    /// and where it leads, as the word it ends does.
+    Hyphen(GlyphRun, f32, Option<Arc<Leads>>),
 }
 
 /// One unbreakable word, or a fragment of one between hyphenation points:
@@ -126,7 +133,7 @@ impl Word {
     /// The width a hyphen adds when a line ends after this word.
     fn hyphen_width(&self) -> f32 {
         match &self.split {
-            Split::Hyphen(run, _) => run.width(),
+            Split::Hyphen(run, ..) => run.width(),
             Split::None | Split::Explicit => 0.0,
         }
     }
@@ -267,9 +274,11 @@ impl Setter<'_> {
                 line_words.last().is_none_or(|word| word.breaks_after) || words.len() == 0;
             if let Some(word) = line_words.last_mut() {
                 // A line ending at a hyphenation point shows the hyphen.
-                if let Split::Hyphen(run, rise) = std::mem::replace(&mut word.split, Split::None) {
+                if let Split::Hyphen(run, rise, link) =
+                    std::mem::replace(&mut word.split, Split::None)
+                {
                     word.width += run.width();
-                    word.runs.push(Part::Run(run, rise));
+                    word.runs.push(Part::Run(run, rise, link));
                 }
                 word.space_after = 0.0;
             }
@@ -313,12 +322,14 @@ impl Setter<'_> {
                             Split::Explicit
                         } else {
                             let hyphen = self.shape("-", look).into_iter().next();
-                            hyphen.map_or(Split::None, |run| Split::Hyphen(run, look.rise))
+                            hyphen.map_or(Split::None, |run| {
+                                Split::Hyphen(run, look.rise, look.link.clone())
+                            })
                         };
                         if let Some(word) = words.last_mut() {
                             for run in runs {
                                 word.width += run.width();
-                                word.runs.push(Part::Run(run, look.rise));
+                                word.runs.push(Part::Run(run, look.rise, look.link.clone()));
                             }
                             if splits {
                                 word.split = split;
@@ -398,7 +409,7 @@ impl Setter<'_> {
             line.anchors.extend(word.anchors);
             for part in word.runs {
                 match part {
-                    Part::Run(run, rise) => {
+                    Part::Run(run, rise, leads) => {
                         let loaded = self.book.get(run.font);
                         line.ascent = line.ascent.max(loaded.ascent * run.size + rise);
                         line.descent = line.descent.max(loaded.descent * run.size - rise);
@@ -408,7 +419,12 @@ impl Setter<'_> {
                             line.text_size = line.text_size.max(run.size);
                         }
                         let run_width = run.width();
-                        line.runs.push(Placed { x, rise, run });
+                        line.runs.push(Placed {
+                            x,
+                            rise,
+                            run,
+                            link: leads,
+                        });
                         x += run_width;
                     }
                     Part::Math(set) => {
@@ -566,6 +582,7 @@ fn fingerprint(pieces: &[Piece], measure: (f32, f32, Align, bool)) -> u64 {
         look.size.to_bits().hash(hasher);
         look.rise.to_bits().hash(hasher);
         (look.color.red, look.color.green, look.color.blue).hash(hasher);
+        look.link.hash(hasher);
     };
     for piece in pieces {
         match piece {

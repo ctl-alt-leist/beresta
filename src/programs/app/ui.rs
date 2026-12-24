@@ -131,6 +131,7 @@ impl Ui {
             size: look.size,
             color: look.color,
             rise: 0.0,
+            link: None,
         };
 
         setter.shape(text, &text_look)
