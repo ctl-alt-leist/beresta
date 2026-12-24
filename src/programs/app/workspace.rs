@@ -1248,41 +1248,6 @@ impl Workspace {
         }
     }
 
-    /// Leaves the pages for the note at the place on them under `point`,
-    /// its cursor where that content was written; true when there was one.
-    fn leave_pages_at(&mut self, point: (f32, f32)) -> bool {
-        let (left, top, _, _) = self.desk();
-        let root = self
-            .note
-            .as_ref()
-            .and_then(|pane| pane.among.as_ref().map(|among| among.project.root.clone()));
-        let written = self
-            .paged
-            .as_ref()
-            .filter(|paged| matches!(paged.source, Source::Note))
-            .and_then(|paged| {
-                paged
-                    .view
-                    .written_at((f64::from(point.0 - left), f64::from(point.1 - top)))
-                    .cloned()
-            });
-        let found = root.zip(written);
-        if let Some((root, written)) = &found {
-            self.paged = None;
-            let path = root.join(&written.note);
-            if self.note_path().as_deref() != Some(path.as_path()) {
-                self.open_note(&path);
-            }
-            let height = self.visible_height();
-            if let Some(pane) = self.note.as_mut() {
-                pane.go_to(written.offset, height);
-            }
-            self.focus = Focus::Note;
-        }
-
-        found.is_some()
-    }
-
     /// Opens the devices card: every device that has written to the
     /// vault's projects, with its last edit.
     pub fn show_devices(&mut self) {
@@ -1741,9 +1706,11 @@ impl Workspace {
     /// anywhere, and the press goes on as a press.
     pub fn follow(&mut self, point: (f32, f32)) -> bool {
         let column = self.in_column(point);
+        // The note is hidden under the pages, so nothing of it is followed.
         let found = self
             .note
             .as_ref()
+            .filter(|_| self.paged.is_none())
             .and_then(|pane| pane.destination_at(column));
         if let Some(destination) = &found {
             match destination {
@@ -1920,7 +1887,9 @@ impl Workspace {
                 self.press_reading(point, follows.is_some(), now);
                 true
             }
-            Target::Note if self.desk_shows() == Desk::Pages => self.leave_pages_at(point),
+            // The pages are for reading: a press there, or a touch, leaves
+            // them as they are.
+            Target::Note if self.desk_shows() == Desk::Pages => false,
             Target::Note if in_margin => {
                 self.focus = Focus::Note;
                 self.clicks = None;
@@ -4222,8 +4191,8 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_pages_opens_the_note_where_that_content_was_written() {
-        let (root, mut workspace, _two) = two_notes();
+    fn a_press_on_the_pages_leaves_them_shown_and_the_note_as_it_was() {
+        let (_root, mut workspace, _two) = two_notes();
         workspace.show_pages();
         let paged = workspace.paged.as_mut().expect("the pages");
         paged.view.scroll = 0.0;
@@ -4235,23 +4204,13 @@ mod tests {
             desk_left + (left + 100.0 * zoom) as f32,
             desk_top + (top + 200.0 * zoom) as f32,
         );
+        let opened = workspace.note_path();
+        workspace.press(point, false);
         workspace.press(point, false);
 
-        assert!(workspace.paged.is_none(), "the pages are left");
-        assert_eq!(
-            workspace.note_path().as_deref(),
-            Some(root.path().join("1. One.md").as_path()),
-            "the first page is the first note's"
-        );
-        let head = workspace
-            .note
-            .as_ref()
-            .expect("a note")
-            .editor
-            .selection()
-            .main()
-            .head;
-        assert!(head > 0, "the cursor is where the content was written");
+        assert!(workspace.paged.is_some(), "the pages stay");
+        assert!(!workspace.follow(point), "the hidden note is not followed");
+        assert_eq!(workspace.note_path(), opened);
     }
 
     /// How far down the window the cursor's line is, as a share of it.
