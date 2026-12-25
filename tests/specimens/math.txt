@@ -16,6 +16,7 @@ k_g = \frac{\cot β}{R} \qquad \sqrt{1 - \frac{v^2}{c^2}}
 \left( \sum_{n} \frac{1}{n^2} \right) \left[ \int f \right] \left\{ a \right\}
 # Accents and alphabets.
 \hat{H} + \tilde{x} + \bar{z} + \dot{q} + \vec{v} + \overline{AB} + \mathbb{R}^2 + \mathcal{L} + \mathfrak{g}
+inline: \psi_n + \hat{\psi}_n^\dagger + \hat{x}^2 + (a + b)^y + \left( a + b \right)^y + \left[ \frac{a}{b} \right]_n
 # Environments.
 \begin{aligned} k_g &= \frac{\cot β}{R} \\ \\ \oint ds \, k_g &= 2π \cos β \end{aligned}
 \begin{pmatrix} a & b \\ c & d \end{pmatrix} \qquad f(x) = \begin{cases} 1 & x > 0 \\ 0 & x \leq 0 \end{cases}

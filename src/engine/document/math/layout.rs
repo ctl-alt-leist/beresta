@@ -1179,7 +1179,6 @@ impl Setting<'_, '_, '_> {
         let mut base = base;
         let ink = base.ink.take();
         let constants = self.font.constants;
-        let script_mode = mode.superscript();
         let italic = base.italic;
         let base_width = base.width;
         let base_ascent = base.ascent;
@@ -1196,7 +1195,7 @@ impl Setting<'_, '_, '_> {
             let drop = if is_glyph {
                 0.0
             } else {
-                base_ascent - this.constant(constants.superscript_baseline_drop_max(), script_mode)
+                base_ascent - this.constant(constants.superscript_baseline_drop_max(), mode)
             };
             standard
                 .max(drop)
@@ -1206,7 +1205,7 @@ impl Setting<'_, '_, '_> {
             let drop = if is_glyph {
                 0.0
             } else {
-                base_descent + this.constant(constants.subscript_baseline_drop_min(), script_mode)
+                base_descent + this.constant(constants.subscript_baseline_drop_min(), mode)
             };
             this.constant(constants.subscript_shift_down(), mode)
                 .max(drop)
@@ -1940,6 +1939,37 @@ mod tests {
     }
 
     #[test]
+    fn a_boxs_scripts_drop_from_its_edges_by_the_fonts_own_measure() {
+        // The font gives the drops at the size of the base they hang from,
+        // as it gives every other constant, so a fenced (a + b)² sets its 2
+        // as far below the fence's top as the font says, not less. A bare
+        // parenthesis is a letter to TeX, and takes a letter's shifts.
+        with_setting(|setting| {
+            for mode in [Mode::TEXT, Mode::DISPLAY] {
+                let constants = setting.font.constants;
+                let base = setting.list(&parse("\\left( a + b \\right)"), mode);
+                let drop_max = setting.constant(constants.superscript_baseline_drop_max(), mode);
+                let drop_min = setting.constant(constants.subscript_baseline_drop_min(), mode);
+                let (_, up) =
+                    origin_of(&setting.list(&parse("\\left( a + b \\right)^2"), mode), '2');
+                let (_, down) =
+                    origin_of(&setting.list(&parse("\\left( a + b \\right)_2"), mode), '2');
+
+                assert!(
+                    (up - (base.ascent - drop_max)).abs() < 1e-4,
+                    "superscript at {up} under a top at {}",
+                    base.ascent
+                );
+                assert!(
+                    (-down - (base.descent + drop_min)).abs() < 1e-4,
+                    "subscript at {down} under a bottom at {}",
+                    base.descent
+                );
+            }
+        });
+    }
+
+    #[test]
     fn a_large_operators_superscript_rides_at_its_top() {
         with_setting(|setting| {
             let operator = setting.list(&parse("\\int"), Mode::DISPLAY);
@@ -2018,6 +2048,7 @@ mod tests {
                     ("E^2", "\\hat{E}^2"),
                     ("G^2", "\\tilde{G}^2"),
                     ("E_n^2", "\\bar{E}_n^2"),
+                    ("\\psi_n^2", "\\hat{\\psi}_n^2"),
                     ("x'", "\\dot{x}'"),
                 ] {
                     let alone = setting.list(&parse(plain), mode);
