@@ -321,6 +321,20 @@ pub enum Region {
     Status,
 }
 
+/// Something the workspace asks of the shell, which only the shell can do: the platform's own
+/// pickers, browser, file manager, and clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// The writer is to choose a folder to open as the vault.
+    ChooseVault,
+    /// An address to open in the system's handler for it, a web page or a mail.
+    Open(String),
+    /// A file or folder to show where the platform keeps it.
+    Reveal(PathBuf),
+    /// Text to put on the clipboard.
+    Copy(String),
+}
+
 /// A vault open in the window.
 pub struct Workspace {
     /// The vault.
@@ -349,11 +363,9 @@ pub struct Workspace {
     pub zoom_step: usize,
     /// The button the pointer is over.
     hovered: Option<Control>,
-    /// Whether a press asked for another vault, which the app chooses.
-    pub wants_vault: bool,
-    /// A web address a followed link asked for, which the app opens in the
-    /// browser.
-    pub wants_address: Option<String>,
+    /// What the workspace has asked of the shell and the shell has yet to do, in the order
+    /// asked; the shell takes them after every event, through [`Workspace::take_effects`].
+    effects: Vec<Effect>,
     /// The find bar, while it is open.
     pub find: Option<FindBar>,
     /// The vault search, while it is open in the sidebar.
@@ -373,15 +385,11 @@ pub struct Workspace {
     /// where, as the iPad keeps them in its own folder; else the settings
     /// say.
     pub projects: Option<PathBuf>,
-    /// Text to put on the clipboard, which the shell puts there.
-    pub wants_copy: Option<String>,
     /// The menu a right click opened, on a row of the file tree or on a
     /// misspelled word.
     pub context_menu: Option<ContextMenu>,
     /// The dictionary, and whether misspelled words are marked.
     pub spelling: Spelling,
-    /// A file or folder to show in the Finder.
-    pub wants_reveal: Option<PathBuf>,
     /// The notes edited and left, most recent last: each with its editor,
     /// so its undo history comes back when it opens again, and where it was
     /// scrolled.
@@ -432,6 +440,17 @@ pub fn write_defaults() {
 }
 
 impl Workspace {
+    /// What the workspace has asked of the shell since it was last asked, in the order asked,
+    /// each given once.
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// Asks `effect` of the shell.
+    pub fn ask(&mut self, effect: Effect) {
+        self.effects.push(effect);
+    }
+
     /// The vault at `root` open in a window `size` big, with no note open.
     #[must_use]
     pub fn new(root: &Path, size: (f32, f32)) -> Self {
@@ -454,8 +473,7 @@ impl Workspace {
             },
             zoom_step: DEFAULT_ZOOM,
             hovered: None,
-            wants_vault: false,
-            wants_address: None,
+            effects: Vec::new(),
             find: None,
             search: None,
             outline: None,
@@ -464,10 +482,8 @@ impl Workspace {
             reading: None,
             library: None,
             projects: None,
-            wants_copy: None,
             context_menu: None,
             spelling: Spelling::new(None),
-            wants_reveal: None,
             composing: String::new(),
             kept: Vec::new(),
             focus: Focus::Note,
@@ -732,6 +748,39 @@ impl Workspace {
         {
             pane.save();
             self.refresh_problems();
+        }
+        self.tell_kept_outside();
+    }
+
+    /// Takes into the open note what changed on disk among `paths`, its own file or, when
+    /// `profile_changed`, its profile; true when the note changed.
+    fn take_in_note(&mut self, paths: &[PathBuf], profile_changed: bool) -> bool {
+        let note_changed = self.note.as_mut().is_some_and(|pane| {
+            // A figure the note draws may be one of the files changed.
+            pane.kept.0.clear();
+            let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
+            if profile_changed {
+                pane.restyle();
+            }
+            was_changed || profile_changed
+        });
+        self.tell_kept_outside();
+
+        note_changed
+    }
+
+    /// Tells the writer where another editor's clashing version of the note was kept, once.
+    fn tell_kept_outside(&mut self) {
+        let kept = self.note.as_mut().and_then(|pane| pane.kept_outside.take());
+        if let Some(kept) = kept {
+            let place = kept
+                .strip_prefix(&self.vault.root)
+                .unwrap_or(&kept)
+                .display()
+                .to_string();
+            self.say(format!(
+                "changed elsewhere on the lines written here; the other version is in {place}"
+            ));
         }
     }
 
@@ -1461,7 +1510,7 @@ impl Workspace {
     /// Does what the chrome's button `control`, pressed at `point`, does.
     fn press_control(&mut self, control: Control, point: (f32, f32)) {
         match control {
-            Control::Vault => self.wants_vault = true,
+            Control::Vault => self.effects.push(Effect::ChooseVault),
             Control::Sidebar => self.toggle_sidebar(),
             Control::View if self.reading.is_some() => self.toggle_reading(),
             Control::View => self.toggle_pages(),
@@ -1576,7 +1625,7 @@ impl Workspace {
             FileAction::NewFolder => self.make_new(&folder, true),
             FileAction::Rename if !is_root => self.start_rename(path),
             FileAction::Trash if !is_root => self.trash(path),
-            FileAction::Reveal => self.wants_reveal = Some(path.to_owned()),
+            FileAction::Reveal => self.effects.push(Effect::Reveal(path.to_owned())),
             FileAction::Rename | FileAction::Trash => {}
         }
     }
@@ -1813,7 +1862,7 @@ impl Workspace {
                 }
             }
             (None, Some(Opened::File(paper))) => self.open_pdf(&paper),
-            (None, Some(Opened::Address(address))) => self.wants_address = Some(address),
+            (None, Some(Opened::Address(address))) => self.effects.push(Effect::Open(address)),
             (None, None) => {
                 self.say(format!("Nothing to open for {key}"));
             }
@@ -1886,7 +1935,7 @@ impl Workspace {
             .and_then(|note| note.parent().map(|folder| folder.join(address)))
             .filter(|path| path.exists());
         match (is_web, beside) {
-            (true, _) => self.wants_address = Some(address.to_owned()),
+            (true, _) => self.effects.push(Effect::Open(address.to_owned())),
             (false, Some(path)) => self.open(&path),
             (false, None) => self.say(format!("No file {address} beside the note")),
         }
@@ -2451,7 +2500,7 @@ impl Workspace {
             LibraryOffer::Open(handle) => self.open_work(handle),
             LibraryOffer::Cite(handle) => self.cite_work(handle),
             LibraryOffer::CopyKey(handle) => {
-                self.wants_copy = Some(format!("[@{handle}]"));
+                self.effects.push(Effect::Copy(format!("[@{handle}]")));
                 self.say(format!("Copied [@{handle}]"));
             }
             _ => {
@@ -2783,15 +2832,7 @@ impl Workspace {
         if tree_changed {
             self.reread_vault();
         }
-        let note_changed = self.note.as_mut().is_some_and(|pane| {
-            // A figure the note draws may be one of the files changed.
-            pane.kept.0.clear();
-            let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
-            if profile_changed {
-                pane.restyle();
-            }
-            was_changed || profile_changed
-        });
+        let note_changed = self.take_in_note(paths, profile_changed);
         if profile_changed {
             self.fit_note();
         }
@@ -3234,6 +3275,7 @@ impl Workspace {
         if saved {
             self.refresh_problems();
         }
+        self.tell_kept_outside();
 
         saved
     }
@@ -3663,6 +3705,25 @@ mod tests {
         workspace.open(&root.path().join("Two.md"));
         let written = std::fs::read_to_string(root.path().join("One.md")).expect("it reads");
         assert!(written.contains('!'));
+    }
+
+    #[test]
+    fn a_clash_with_another_editor_is_told_and_its_version_kept() {
+        let (root, mut workspace) = workspace(&["One.md"]);
+        let note = root.path().join("One.md");
+        workspace.open(&note);
+        let pane = workspace.note.as_mut().expect("a note");
+        pane.editor.set_has_cursor(true);
+        pane.key(crate::note::Action::Type("!".to_owned()), Instant::now());
+        std::fs::write(&note, "Written in Helix.\n").expect("written");
+        workspace.take_in(std::slice::from_ref(&note));
+        let message = workspace.message.clone().unwrap_or_default();
+        assert!(message.contains("_outside/One.md"), "{message}");
+        workspace.save();
+        let saved = std::fs::read_to_string(&note).expect("read");
+        assert!(saved.contains('!'), "this side is saved");
+        let kept = std::fs::read_to_string(root.path().join("_outside/One.md")).expect("kept");
+        assert_eq!(kept, "Written in Helix.");
     }
 
     #[test]
@@ -4259,13 +4320,15 @@ mod tests {
         );
         follow(&mut workspace, "[@kogut");
         assert_eq!(
-            workspace.wants_address.take().as_deref(),
-            Some("https://arxiv.org/abs/hep-lat/0001")
+            workspace.take_effects(),
+            [Effect::Open(
+                "https://arxiv.org/abs/hep-lat/0001".to_owned()
+            )]
         );
         follow(&mut workspace, "the site");
         assert_eq!(
-            workspace.wants_address.take().as_deref(),
-            Some("https://example.org")
+            workspace.take_effects(),
+            [Effect::Open("https://example.org".to_owned())]
         );
         follow(&mut workspace, "the other");
         assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
@@ -4560,8 +4623,8 @@ mod tests {
             &Leads::Address("https://example.org".to_owned()),
         );
         assert_eq!(
-            workspace.wants_address.take().as_deref(),
-            Some("https://example.org")
+            workspace.take_effects(),
+            [Effect::Open("https://example.org".to_owned())]
         );
         press_on(&mut workspace, &Leads::Note("2. Two".to_owned()));
         assert_eq!(workspace.note_path(), Some(root.path().join("2. Two.md")));
@@ -5054,7 +5117,7 @@ mod tests {
         let (_root, mut workspace) = workspace(&["One.md"]);
         let (x, y) = Sidebar::vault_button().origin;
         assert!(workspace.press((x + 2.0, y + 2.0), false));
-        assert!(workspace.wants_vault);
+        assert_eq!(workspace.take_effects(), [Effect::ChooseVault]);
         let (x, y) = workspace.sidebar_button().origin;
         assert!(x > WIDTH);
         assert!(workspace.hover((x + 2.0, y + 2.0)));

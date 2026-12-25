@@ -28,7 +28,7 @@ use beresta_app::state::{self, Remembered};
 use beresta_app::sync;
 use beresta_app::ui::{self, LabelLook, MUTED, Ui};
 use beresta_app::view::{self, DESK, LINE, PageView};
-use beresta_app::workspace::{self, Workspace};
+use beresta_app::workspace::{self, Effect, Workspace};
 
 /// What wakes the event loop besides the window: files changed on disk, as
 /// the watcher hands them over, or an item chosen from the menu bar.
@@ -584,13 +584,7 @@ impl App {
     /// before it: a file asked to be shown is shown in the Finder, and a
     /// note opened in place of another is remembered.
     fn after(&mut self, before: Option<&Path>) {
-        let reveal = match &mut self.mode {
-            Mode::Workspace(workspace) => workspace.wants_reveal.take(),
-            _ => None,
-        };
-        if let Some(path) = reveal {
-            reveal_in_finder(&path);
-        }
+        self.answer();
         if self.open_note().as_deref() != before {
             self.remember();
         }
@@ -622,10 +616,9 @@ impl App {
     /// for is asked of the writer, and a zoom or a choice of marking
     /// misspelled words it made is remembered.
     fn after_workspace(&mut self) {
-        let mut wants_vault = false;
+        self.answer();
         let mut is_changed = false;
         if let Mode::Workspace(workspace) = &mut self.mode {
-            wants_vault = std::mem::take(&mut workspace.wants_vault);
             let zoom_step = Some(workspace.zoom_step);
             let spelling = Some(workspace.spelling.is_on);
             // The appearance is kept once the slider rests.
@@ -649,8 +642,24 @@ impl App {
         if is_changed {
             self.remember();
         }
-        if wants_vault {
-            self.choose_vault();
+    }
+
+    /// Does what the workspace has asked of the shell, in the order asked: the one place the
+    /// Mac answers it, after every key, press, and choice.
+    fn answer(&mut self) {
+        let effects = match &mut self.mode {
+            Mode::Workspace(workspace) => workspace.take_effects(),
+            _ => Vec::new(),
+        };
+        for effect in effects {
+            match effect {
+                Effect::ChooseVault => self.choose_vault(),
+                Effect::Open(address) => open_address(&address),
+                Effect::Reveal(path) => reveal_in_finder(&path),
+                Effect::Copy(text) => {
+                    self.clipboard.set_text(text);
+                }
+            }
         }
     }
 
@@ -707,22 +716,9 @@ impl App {
                 if !follows {
                     workspace.press(pointer, extend);
                 }
-                let wants_vault = std::mem::take(&mut workspace.wants_vault);
-                if let Some(address) = workspace.wants_address.take() {
-                    open_address(&address);
-                }
-                if let Some(path) = workspace.wants_reveal.take() {
-                    reveal_in_finder(&path);
-                }
-                if let Some(text) = workspace.wants_copy.take() {
-                    self.clipboard.set_text(text);
-                }
                 if workspace.note_path() != before || follows {
                     self.remember();
                     self.update_title();
-                }
-                if wants_vault {
-                    self.choose_vault();
                 }
             }
             Mode::Welcome(_) if on_button => self.choose_vault(),

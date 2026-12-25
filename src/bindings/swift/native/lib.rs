@@ -23,7 +23,7 @@ use beresta_app::state::{self, Remembered};
 use beresta_app::sync::{Outcome, When};
 use beresta_app::ui::Button;
 use beresta_app::view::DESK;
-use beresta_app::workspace::{self, Desk, Workspace};
+use beresta_app::workspace::{self, Desk, Effect, Workspace};
 use vello::Scene;
 
 uniffi::setup_scaffolding!();
@@ -259,6 +259,8 @@ pub struct Wants {
     pub address: Option<String>,
     /// A file to show where Files keeps it.
     pub reveal: Option<String>,
+    /// Text to put on the pasteboard.
+    pub copy: Option<String>,
 }
 
 /// A rectangle in the view, in points from its top-left corner.
@@ -532,17 +534,21 @@ impl Shell {
     /// each asked once.
     #[must_use]
     pub fn wants(&self) -> Wants {
-        let mut inner = self.lock();
-        let workspace = &mut inner.workspace;
+        let effects = self.lock().workspace.take_effects();
 
-        Wants {
-            vault: std::mem::take(&mut workspace.wants_vault),
-            address: workspace.wants_address.take(),
-            reveal: workspace
-                .wants_reveal
-                .take()
-                .map(|path| path.to_string_lossy().into_owned()),
-        }
+        effects
+            .into_iter()
+            .fold(Wants::default(), |mut wants, effect| {
+                match effect {
+                    Effect::ChooseVault => wants.vault = true,
+                    Effect::Open(address) => wants.address = Some(address),
+                    Effect::Reveal(path) => {
+                        wants.reveal = Some(path.to_string_lossy().into_owned());
+                    }
+                    Effect::Copy(text) => wants.copy = Some(text),
+                }
+                wants
+            })
     }
 
     /// The zoom step, a place in the steps there are.
@@ -1309,6 +1315,12 @@ mod tests {
         assert_eq!(shell.wants(), Wants::default());
         shell.choose(vault_line.choice);
         assert!(shell.wants().vault, "the shell is asked for a folder");
+        // A citation copied from the library reaches the pasteboard.
+        shell
+            .lock()
+            .workspace
+            .ask(Effect::Copy("[@page-1993]".to_owned()));
+        assert_eq!(shell.wants().copy.as_deref(), Some("[@page-1993]"));
         assert_eq!(shell.wants(), Wants::default(), "and asked once");
     }
 

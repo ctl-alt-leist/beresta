@@ -244,7 +244,7 @@ final class ShellView: UIView, UIKeyInput {
     }
 
     /// Does what the workspace asked of the shell: a folder chosen, an
-    /// address opened, a file shown in Files.
+    /// address opened, text copied, a file shown in Files.
     private func answer() {
         if let wants = shell?.wants() {
             if wants.vault {
@@ -252,6 +252,9 @@ final class ShellView: UIView, UIKeyInput {
             }
             if let address = wants.address, let url = URL(string: address) {
                 UIApplication.shared.open(url)
+            }
+            if let copy = wants.copy {
+                UIPasteboard.general.string = copy
             }
             if let reveal = wants.reveal {
                 let folder = URL(fileURLWithPath: reveal).deletingLastPathComponent().path
