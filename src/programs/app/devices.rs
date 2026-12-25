@@ -3,7 +3,7 @@
 //! from File ▸ Sync ▸ Devices as a card over the window, closed by
 //! Escape or a press beside it.
 
-use beresta::files::PROJECT_DIRECTORY;
+use beresta::files::{HISTORY_DIRECTORY, PROJECT_DIRECTORY};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -75,7 +75,11 @@ impl Devices {
     pub fn gather(vault: &Path) -> Self {
         let histories: Vec<(String, Vec<Activity>)> = projects(vault)
             .into_iter()
-            .filter(|root| root.join(PROJECT_DIRECTORY).join("history").is_dir())
+            .filter(|root| {
+                root.join(PROJECT_DIRECTORY)
+                    .join(HISTORY_DIRECTORY)
+                    .is_dir()
+            })
             .filter_map(|root| {
                 let name = root
                     .strip_prefix(vault)

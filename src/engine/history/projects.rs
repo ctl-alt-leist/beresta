@@ -8,7 +8,9 @@
 //! in the sync folder, and this one has never had, arrives in the projects
 //! folder at the place that device keeps it.
 
-use crate::files::{HISTORY_LOCK_FILE, PROJECT_DIRECTORY, PROJECT_FILE, PROJECT_PATH};
+use crate::files::{
+    HISTORY_DIRECTORY, HISTORY_LOCK_FILE, PROJECT_DIRECTORY, PROJECT_FILE, PROJECT_PATH,
+};
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -506,7 +508,7 @@ fn locked<T>(
     work: impl FnOnce() -> Result<T, HistoryError>,
 ) -> Result<Option<T>, HistoryError> {
     let lock_path = root.join(PROJECT_DIRECTORY).join(HISTORY_LOCK_FILE);
-    let file = fs::create_dir_all(root.join(PROJECT_DIRECTORY).join("history"))
+    let file = fs::create_dir_all(root.join(PROJECT_DIRECTORY).join(HISTORY_DIRECTORY))
         .and_then(|()| File::create(&lock_path))
         .map_err(|error| HistoryError::io(&lock_path, error))?;
     let is_held = match file.try_lock() {

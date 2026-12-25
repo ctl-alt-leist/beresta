@@ -37,4 +37,5 @@ pub mod timing;
 pub mod ui;
 pub mod vault;
 pub mod view;
+pub mod work;
 pub mod workspace;

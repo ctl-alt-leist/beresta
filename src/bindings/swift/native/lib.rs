@@ -67,6 +67,16 @@ pub trait Pasteboard: Send + Sync {
     fn set_text(&self, text: String);
 }
 
+/// What the iPad does when work the workspace runs beside the UI thread is
+/// done: called from that work's thread, it asks the main thread to take the
+/// work in, with [`Shell::take_in_work`], and to draw again if anything
+/// changed.
+#[uniffi::export(with_foreign)]
+pub trait Waker: Send + Sync {
+    /// Work is done.
+    fn wake(&self);
+}
+
 /// The pasteboard as the workspace reaches a clipboard.
 struct Board<'a>(&'a dyn Pasteboard);
 
@@ -328,6 +338,9 @@ struct Inner {
     scale: f64,
     /// What is remembered for the next launch.
     remembered: Remembered,
+    /// What work done beside the UI thread wakes, given to each workspace
+    /// the shell opens.
+    waker: Option<beresta_app::work::Waker>,
 }
 
 #[uniffi::export]
@@ -381,8 +394,27 @@ impl Shell {
         };
         inner.workspace = Workspace::reopened(&real(vault), size, &remembered, None);
         inner.workspace.projects = Some(self.projects.clone());
+        if let Some(waker) = inner.waker.clone() {
+            inner.workspace.set_waker(waker);
+        }
         drop(inner);
         self.remember();
+    }
+
+    /// Has `waker` woken each time work the workspace runs beside the UI
+    /// thread is done, in this vault and any opened later.
+    pub fn set_waker(&self, waker: Arc<dyn Waker>) {
+        let waker: beresta_app::work::Waker = Arc::new(move || waker.wake());
+        let mut inner = self.lock();
+        inner.workspace.set_waker(Arc::clone(&waker));
+        inner.waker = Some(waker);
+    }
+
+    /// Takes in the work done beside the UI thread; true when what is drawn
+    /// changed, and the view should be drawn again.
+    #[must_use]
+    pub fn take_in_work(&self) -> bool {
+        self.lock().workspace.take_in_work()
     }
 
     /// The folder open as the vault.
@@ -790,6 +822,7 @@ impl Shell {
                 painter: beresta_app::backdrop::painter(),
                 scale,
                 remembered,
+                waker: None,
             }),
             projects: real(projects),
             choices: offered(),
