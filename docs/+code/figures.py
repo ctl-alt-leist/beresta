@@ -19,8 +19,8 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import FancyArrowPatch, Rectangle
 from morphis.visuals.ink.theme import INK
 from numpy import asarray, linspace, meshgrid, stack, zeros_like
-from path import at, bowed, keyframes
-from theme import load
+from path import at, keyframes
+from theme import load, names
 from tone import scheme, strength, tone
 
 FIGURES = Path(__file__).resolve().parents[1] / "+figures"
@@ -136,7 +136,7 @@ def plane() -> None:
     )
 
     # The straight path, light's paper and ink drawn evenly to dark's.
-    light, dark = stops[2].scheme, stops[0].scheme
+    light, dark = stops[-1].scheme, stops[0].scheme
     shares = linspace(0, 1, 50)
     axes.plot(
         [(1 - s) * light.paper[0] + s * dark.paper[0] for s in shares],
@@ -145,7 +145,16 @@ def plane() -> None:
         linewidth=0.9,
         linestyle=(0, (4, 2)),
     )
-    axes.text(0.42, 0.62, "the straight path", color=RED, fontsize=8, rotation=-47, ha="center", va="center")
+    axes.text(
+        0.42,
+        0.62,
+        "the straight path",
+        color=RED,
+        fontsize=8,
+        rotation=-47,
+        ha="center",
+        va="center",
+    )
 
     # The theme's path: a dot for each place, in its own paper with its ink's ring.
     runs = keyframes(stops, floor, warmth)
@@ -179,11 +188,8 @@ def plane() -> None:
     axes.add_patch(arrow)
     middle = 0.5 * (seam[0].paper[0] + seam[1].paper[0]), 0.5 * (seam[0].ink[0] + seam[1].ink[0])
     axes.text(middle[0] + 0.1, middle[1] + 0.12, "the seam", color=SEPIA, fontsize=8.5)
-    for name, stop, offset in [
-        ("dark", stops[0], (-0.02, -0.07)),
-        ("soft", stops[1], (0.0, -0.07)),
-        ("light", stops[2], (-0.06, 0.05)),
-    ]:
+    offsets = [(-0.02, -0.07), (0.0, -0.07), (-0.1, 0.03), (-0.12, -0.01)]
+    for name, stop, offset in zip(names(), stops, offsets):
         axes.annotate(
             name,
             (stop.scheme.paper[0], stop.scheme.ink[0]),
@@ -228,7 +234,10 @@ def shares() -> None:
 
     figure, axes = plt.subplots(figsize=(5.4, 3.5))
     axes.plot(print_share, print_share, color=GRAPHITE[1], linewidth=0.6, linestyle=(0, (2, 2)))
-    for mode, color, label in [("contrast", INKED, "placed by contrast"), ("linear", RED, "placed by lightness")]:
+    for mode, color, label in [
+        ("contrast", INKED, "placed by contrast"),
+        ("linear", RED, "placed by lightness"),
+    ]:
         chosen = scheme(rgb_to_hex(oklab_to_rgb(dark.paper)), rgb_to_hex(oklab_to_rgb(dark.ink)), lightness=mode)
         toned = tone(prints, chosen)
         paper_y = apca_y(oklab_to_rgb(chosen.paper))
@@ -254,14 +263,16 @@ def shares() -> None:
 
 
 def bow() -> None:
-    """The paper's path from light toward soft in OKLCH's lightness and chroma: the chord
-    through gray, and the bowed path the theme takes, each in the papers it passes."""
+    """The paper's path on the light side, from light down to the seam, in OKLCH's lightness
+    and chroma: as the theme draws it, bowed into warm tones, and as it would be drawn
+    straight, each in the papers it passes."""
     stops, settings = load()
-    soft, light = stops[1].scheme, stops[2].scheme
-    shares = linspace(0, 1, 41)
+    floor = settings["floor"]
     figure, axes = plt.subplots(figsize=(5.4, 3.3))
-    for warmth, label, offset in [(0.0, "straight", -0.004), (settings["warmth"], "bowed", 0.004)]:
-        papers = [bowed(light.paper, soft.paper, s, warmth) for s in shares]
+    for warmth, label, offset in [(0.0, "straight", -0.0035), (settings["warmth"], "bowed", 0.0045)]:
+        seam = keyframes(stops, floor, warmth)[1][0].at
+        places = linspace(1.0, seam + 1e-9, 41)
+        papers = [at(stops, place, floor, warmth).paper for place in places]
         polar = oklab_to_oklch(asarray(papers))
         axes.plot(polar[:, 0], polar[:, 1], color=GRAPHITE[2], linewidth=0.7, zorder=1)
         for paper, point in zip(papers[::4], polar[::4]):
@@ -274,20 +285,22 @@ def bow() -> None:
                 edgecolors=GRAPHITE[2],
                 linewidths=0.5,
             )
-        axes.text(polar[14, 0], polar[14, 1] + 0.003 + offset, label, fontsize=8.5, style="italic", ha="right")
-    runs = keyframes(stops, settings["floor"], settings["warmth"])
-    near, far = runs[0][-1].scheme.paper[0], runs[1][0].scheme.paper[0]
-    axes.axvspan(near, far, color="#f3f1ee", zorder=0, linewidth=0)
-    axes.text(0.5 * (near + far), 0.0465, "passed over at the seam", fontsize=8, ha="center", color=SEPIA)
+        axes.text(polar[-6, 0], polar[-6, 1] + offset, label, fontsize=8.5, style="italic", ha="center", va="center")
+    runs = keyframes(stops, floor, settings["warmth"])
+    far = runs[1][0].scheme.paper[0]
+    for name, stop in zip(names(), stops):
+        if not stop.scheme.is_dark:
+            axes.axvline(stop.scheme.paper[0], color=GRAPHITE[0], linewidth=0.5, zorder=0)
+            axes.text(stop.scheme.paper[0] - 0.004, 0.046, name, fontsize=9, style="italic")
+    axes.axvline(far, color=SEPIA, linewidth=0.5, zorder=0)
+    axes.text(far + 0.002, 0.046, "seam", fontsize=8.5, color=SEPIA, ha="right")
     axes.set(
         xlabel="paper's lightness, OKLab $L$",
         ylabel="chroma, OKLCH $C$",
-        xlim=(soft.paper[0] - 0.03, 1.03),
+        xlim=(far - 0.01, 1.01),
         ylim=(-0.004, 0.05),
     )
     axes.invert_xaxis()
-    axes.text(0.99, 0.045, "light", fontsize=9, style="italic")
-    axes.text(soft.paper[0] + 0.035, 0.045, "soft", fontsize=9, style="italic")
     save(figure, "themes-bow.svg")
 
 
@@ -323,10 +336,19 @@ def palette() -> None:
         axes.add_patch(Rectangle((n, 0), 1.02, len(ROLES) + 0.6, color=paper, linewidth=0))
         toned = tone(asarray([hex_to_rgb(code) for _, code in ROLES]), chosen)
         for k, color in enumerate(toned):
-            axes.add_patch(Rectangle((n + 0.2, len(ROLES) - k - 0.55), 0.6, 0.62, color=rgb_to_hex(color), linewidth=0))
+            axes.add_patch(
+                Rectangle(
+                    (n + 0.2, len(ROLES) - k - 0.55),
+                    0.6,
+                    0.62,
+                    color=rgb_to_hex(color),
+                    linewidth=0,
+                )
+            )
     for k, (name, _) in enumerate(ROLES):
         axes.text(-0.6, len(ROLES) - k - 0.24, name, ha="right", va="center", fontsize=7.5)
-    for name, place in [("dark", 0.0), ("soft", 0.5), ("light", 1.0)]:
+    for name, stop in zip(names(), stops):
+        place = stop.at
         axes.text(place * (count - 1) + 0.5, -0.55, name, ha="center", fontsize=8.5, style="italic")
     seam = keyframes(stops, settings["floor"], settings["warmth"])[0][-1].at
     axes.text(seam * (count - 1) + 0.5, len(ROLES) + 0.95, "seam", ha="center", fontsize=8, color=SEPIA)
@@ -344,8 +366,8 @@ def app(stills: Path) -> None:
     """The app's own frames at six places, the desk cropped from each, in a grid."""
     from PIL import Image, ImageDraw, ImageFont
 
-    places = ["0.00", "0.25", "0.50", "0.66", "0.68", "1.00"]
-    names = ["dark", "", "soft", "before the seam", "after the seam", "light"]
+    places = ["0.00", "0.33", "0.51", "0.53", "0.67", "1.00"]
+    names = ["dark", "dusk", "before the seam", "after the seam", "dawn", "light"]
     crop = (470, 60, 1920, 1080)
     tile = (crop[2] - crop[0], crop[3] - crop[1])
     scale = 0.5

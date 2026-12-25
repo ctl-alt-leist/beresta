@@ -11,19 +11,27 @@ THEME = Path(__file__).resolve().parents[2] / "assets" / "themes" / "beresta.tom
 
 
 def load() -> tuple[list[Stop], dict]:
-    """The theme's stops, dark, soft, and light, and its settings."""
+    """The theme's stops, from dark to light and placed evenly along the slider, and its
+    settings."""
     settings = tomllib.loads(THEME.read_text())
-    places = {"dark": 0.0, "soft": 0.5, "light": 1.0}
+    listed = settings["stops"]
+    last = max(len(listed) - 1, 1)
     stops = [
-        Stop(at, scheme(settings[name]["paper"], settings[name]["ink"], settings[name].get("chroma", 1.0)))
-        for name, at in places.items()
+        Stop(n / last, scheme(stop["paper"], stop["ink"], stop.get("chroma", 1.0))) for n, stop in enumerate(listed)
     ]
 
     return stops, settings
 
 
+def names() -> list[str]:
+    """The stops' names, in their order, as the card labels them."""
+    _, settings = load()
+
+    return [stop["name"].lower() for stop in settings["stops"]]
+
+
 def stop_schemes() -> dict[str, Scheme]:
-    """The three stops' schemes by name."""
+    """The stops' schemes by name."""
     stops, _ = load()
 
-    return dict(zip(["dark", "soft", "light"], (stop.scheme for stop in stops)))
+    return dict(zip(names(), (stop.scheme for stop in stops)))

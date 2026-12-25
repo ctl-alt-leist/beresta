@@ -69,6 +69,8 @@ enum Menus {
                     runs.append([])
                 case .profiles:
                     runs[runs.count - 1].append(profiles)
+                case .stops:
+                    runs[runs.count - 1].append(stops)
                 case .item, .mark:
                     runs[runs.count - 1].append(command(line))
                 }
@@ -95,6 +97,19 @@ enum Menus {
             )
         }
         return UICommand(title: line.title, action: action, propertyList: choice)
+    }
+
+    /// The theme's stops, read each time the menu opens, the one the slider
+    /// rests on marked.
+    private static var stops: UIMenuElement {
+        UIDeferredMenuElement.uncached { completion in
+            let listed = ShellView.current?.stops() ?? []
+            completion(listed.enumerated().map { n, stop in
+                UIAction(title: stop.title, state: stop.isMarked ? .on : .off) { _ in
+                    ShellView.current?.chooseStop(n)
+                }
+            })
+        }
     }
 
     /// The open note's project's profiles, read each time the menu opens,

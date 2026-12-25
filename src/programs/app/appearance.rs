@@ -1,16 +1,13 @@
-//! The appearance: which theme dresses the window, and where along its slider, from dark
-//! through soft to light, the window rests. A button in the title bar opens a small card to
-//! set it at a glance, the three stops as swatches and the whole path as a slider; the View
+//! The appearance: which theme dresses the window, and where along its slider, from its
+//! darkest stop to its lightest, the window rests. A button in the title bar opens a small card
+//! to set it at a glance, the theme's stops as swatches and the whole path as a slider; the View
 //! menu holds the same choices and steps the slider by keys.
 
 use beresta::document::layout::pages::Item;
 use beresta::document::render::screen::PAPER;
-use beresta::theme::{Scheme, Stop, Theme};
+use beresta::theme::{Scheme, Theme};
 
 use crate::ui::{self, BORDER, LabelLook, MUTED, Ui};
-
-/// How far one step of the keys or of Lighter and Darker moves the slider.
-pub const STEP: f64 = 1.0 / 16.0;
 
 /// The theme and the place along its slider.
 #[derive(Clone, Debug)]
@@ -19,7 +16,8 @@ pub struct Appearance {
     pub themes: Vec<Theme>,
     /// The one in force, by its place in `themes`.
     pub theme: usize,
-    /// Where along the slider the window rests: 0 dark, ½ soft, 1 light.
+    /// Where along the slider the window rests: 0 at the theme's darkest stop, 1 at its
+    /// lightest.
     pub place: f64,
     /// Whether the slider is being dragged, so pictures, slow to tone,
     /// wait until it rests.
@@ -50,7 +48,7 @@ impl Appearance {
         Self {
             themes,
             theme,
-            place: place.unwrap_or(Stop::Light.place()).clamp(0.0, 1.0),
+            place: place.unwrap_or(1.0).clamp(0.0, 1.0),
             is_sliding: false,
         }
     }
@@ -76,10 +74,18 @@ impl Appearance {
         self.theme().scheme_at(self.place)
     }
 
-    /// The stop the slider rests on, if it rests on one.
+    /// The stop the slider rests on, by its place among the theme's stops, if it rests on one.
     #[must_use]
-    pub fn stop(&self) -> Option<Stop> {
-        Stop::at(self.place)
+    pub fn stop(&self) -> Option<usize> {
+        self.theme().stop_at(self.place)
+    }
+
+    /// Rests the slider on the theme's `n`th stop.
+    pub fn rest_on(&mut self, n: usize) {
+        let place = self.theme().stops.get(n).map(|stop| stop.place);
+        if let Some(place) = place {
+            self.set_place(place);
+        }
     }
 
     /// Rests the slider at `place`.
@@ -87,12 +93,21 @@ impl Appearance {
         self.place = place.clamp(0.0, 1.0);
     }
 
-    /// Moves the slider a step toward light, or toward dark.
+    /// Moves the slider a step toward light, or toward dark: a quarter of the way between two
+    /// stops, on a grid that meets every stop.
     pub fn step(&mut self, is_lighter: bool) {
-        let step = if is_lighter { STEP } else { -STEP };
-        // Steps land on a grid of their own, so they meet the stops.
-        let steps = ((self.place + step) / STEP).round();
-        self.set_place(steps * STEP);
+        let step = self.theme().step();
+        if step > 0.0 {
+            // The next point of the grid in the step's direction, so a slider resting between
+            // two points moves to the nearer one ahead rather than past it.
+            let at = self.place / step;
+            let steps = if is_lighter {
+                (at + 1e-6).floor() + 1.0
+            } else {
+                (at - 1e-6).ceil() - 1.0
+            };
+            self.set_place(steps * step);
+        }
     }
 
     /// Puts the theme named `name` in force.
@@ -116,8 +131,10 @@ impl Appearance {
 const CARD: (f32, f32) = (244.0, 150.0);
 /// The space inside its edge.
 const INSET: f32 = 12.0;
-/// A swatch's size.
-const SWATCH: (f32, f32) = (66.0, 46.0);
+/// A swatch's height.
+const SWATCH_HEIGHT: f32 = 46.0;
+/// The space between two swatches.
+const SWATCH_GAP: f32 = 8.0;
 /// The slider's track: its top within the card, and its height.
 const TRACK_TOP: f32 = 86.0;
 const TRACK: f32 = 16.0;
@@ -127,8 +144,8 @@ const STRIPS: u16 = 110;
 /// What a press on the card does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
-    /// Rests the slider on a stop.
-    Stop(Stop),
+    /// Rests the slider on a stop, by its place among the theme's stops.
+    Stop(usize),
     /// Begins sliding, at this place.
     Slide(f64),
     /// Puts the next theme in force.
@@ -144,17 +161,20 @@ pub enum Hit {
 pub struct Card {
     /// Its top-left corner.
     pub origin: (f32, f32),
+    /// How many stops it shows as swatches: the theme's.
+    pub stops: usize,
 }
 
 impl Card {
     /// The card hanging from the button whose bottom-right corner is
-    /// `corner`, kept inside a window `size` big.
+    /// `corner`, kept inside a window `size` big, for a theme of `stops`.
     #[must_use]
-    pub fn under(corner: (f32, f32), size: (f32, f32)) -> Self {
+    pub fn under(corner: (f32, f32), size: (f32, f32), stops: usize) -> Self {
         let left = (corner.0 - CARD.0).clamp(0.0, (size.0 - CARD.0).max(0.0));
 
         Self {
             origin: (left, corner.1 + 4.0),
+            stops,
         }
     }
 
@@ -164,11 +184,19 @@ impl Card {
         (self.origin.0, self.origin.1, CARD.0, CARD.1)
     }
 
-    fn swatch_origin(self, n: usize) -> (f32, f32) {
-        let gap = (CARD.0 - 2.0 * INSET - 3.0 * SWATCH.0) / 2.0;
-        // Three swatches.
+    /// A swatch's size: the card's width shared among the stops.
+    fn swatch(self) -> (f32, f32) {
+        // A theme has a handful of stops.
         #[allow(clippy::cast_precision_loss)]
-        let across = n as f32 * (SWATCH.0 + gap);
+        let count = self.stops.max(1) as f32;
+        let width = (CARD.0 - 2.0 * INSET - (count - 1.0) * SWATCH_GAP) / count;
+
+        (width, SWATCH_HEIGHT)
+    }
+
+    fn swatch_origin(self, n: usize) -> (f32, f32) {
+        #[allow(clippy::cast_precision_loss)]
+        let across = n as f32 * (self.swatch().0 + SWATCH_GAP);
 
         (self.origin.0 + INSET + across, self.origin.1 + INSET + 16.0)
     }
@@ -200,12 +228,9 @@ impl Card {
                 && point.1 < origin.1 + size.1
         };
         let (track_left, track_top, track_width) = self.track();
-        let swatch = Stop::ALL
-            .into_iter()
-            .enumerate()
-            .find(|(n, _)| inside(self.swatch_origin(*n), SWATCH));
-        if let Some((_, stop)) = swatch {
-            Hit::Stop(stop)
+        let swatch = (0..self.stops).find(|n| inside(self.swatch_origin(*n), self.swatch()));
+        if let Some(n) = swatch {
+            Hit::Stop(n)
         } else if inside(
             (track_left - 6.0, track_top - 8.0),
             (track_width + 12.0, TRACK + 16.0),
@@ -218,6 +243,48 @@ impl Card {
         } else {
             Hit::Outside
         }
+    }
+
+    /// The theme's stops as swatches, each its paper with its name in its ink, the one the
+    /// slider rests on ringed.
+    fn swatches(&self, ui: &mut Ui, appearance: &Appearance) -> Vec<Item> {
+        let mut as_is = Vec::new();
+        let current = appearance.stop();
+        let swatch = self.swatch();
+        for (n, stop) in appearance.theme().stops.iter().enumerate() {
+            let scheme = stop.scheme;
+            let origin = self.swatch_origin(n);
+            let ink = scheme.ink_color();
+            let is_current = current == Some(n);
+            let ring = if is_current {
+                appearance.scheme().ink_color()
+            } else {
+                Scheme::tone(&appearance.scheme(), ui::BORDER)
+            };
+            let thick = if is_current { 2.0 } else { 1.0 };
+            as_is.push(ui::fill(
+                (origin.0 - thick, origin.1 - thick),
+                (swatch.0 + 2.0 * thick, swatch.1 + 2.0 * thick),
+                ring,
+            ));
+            as_is.push(ui::fill(origin, swatch, scheme.paper_color()));
+            let look = LabelLook {
+                size: 12.0,
+                ..LabelLook::PLAIN.in_color(ink)
+            };
+            let name_width = ui.width(&stop.name, look).min(swatch.0);
+            as_is.extend(ui.label(
+                &stop.name,
+                look,
+                (
+                    origin.0 + 0.5 * (swatch.0 - name_width),
+                    ui::baseline_in(origin.1, swatch.1, look),
+                ),
+                swatch.0,
+            ));
+        }
+
+        as_is
     }
 
     /// What is drawn: the items toned with the rest of the chrome, and
@@ -241,38 +308,7 @@ impl Card {
             width,
         ));
         let theme = appearance.theme();
-        let current = appearance.stop();
-        for (n, stop) in Stop::ALL.into_iter().enumerate() {
-            let scheme = theme.stops[n];
-            let origin = self.swatch_origin(n);
-            let ink = scheme.ink_color();
-            let ring = if current == Some(stop) {
-                appearance.scheme().ink_color()
-            } else {
-                Scheme::tone(&appearance.scheme(), ui::BORDER)
-            };
-            let thick = if current == Some(stop) { 2.0 } else { 1.0 };
-            as_is.push(ui::fill(
-                (origin.0 - thick, origin.1 - thick),
-                (SWATCH.0 + 2.0 * thick, SWATCH.1 + 2.0 * thick),
-                ring,
-            ));
-            as_is.push(ui::fill(origin, SWATCH, scheme.paper_color()));
-            let look = LabelLook {
-                size: 12.0,
-                ..LabelLook::PLAIN.in_color(ink)
-            };
-            let name_width = ui.width(stop.name(), look);
-            as_is.extend(ui.label(
-                stop.name(),
-                look,
-                (
-                    origin.0 + 0.5 * (SWATCH.0 - name_width),
-                    ui::baseline_in(origin.1, SWATCH.1, look),
-                ),
-                SWATCH.0,
-            ));
-        }
+        as_is.extend(self.swatches(ui, appearance));
         let (track_left, track_top, track_width) = self.track();
         let strip = track_width / f32::from(STRIPS);
         for n in 0..STRIPS {
@@ -307,14 +343,14 @@ impl Card {
             (3.0, TRACK + 8.0),
             shown.ink_color(),
         ));
-        let names = ["dark", "soft", "light"];
-        for (stop, name) in Stop::ALL.into_iter().zip(names) {
+        for stop in &theme.stops {
+            let name = stop.name.to_lowercase();
             let look = small;
-            let name_width = ui.width(name, look);
+            let name_width = ui.width(&name, look);
             #[allow(clippy::cast_possible_truncation)]
-            let x = track_left + (stop.place() as f32) * track_width;
+            let x = track_left + (stop.place as f32) * track_width;
             let x = (x - 0.5 * name_width).clamp(track_left, track_left + track_width - name_width);
-            toned.extend(ui.label(name, look, (x, track_top + TRACK + 14.0), name_width + 1.0));
+            toned.extend(ui.label(&name, look, (x, track_top + TRACK + 14.0), name_width + 1.0));
         }
         let theme_text = if appearance.themes.len() > 1 {
             format!("Theme: {}  ›", theme.name)
@@ -339,44 +375,54 @@ mod tests {
     #[test]
     fn steps_meet_the_stops_and_stay_on_the_slider() {
         let mut appearance = Appearance::default();
-        assert_eq!(appearance.stop(), Some(Stop::Light));
+        let last = appearance.theme().stops.len() - 1;
+        assert_eq!(appearance.stop(), Some(last));
         appearance.step(true);
         assert!((appearance.place - 1.0).abs() < 1e-9);
-        for _ in 0..8 {
-            appearance.step(false);
+        // Four steps from one stop reach the next, down to the first.
+        for n in (0..last).rev() {
+            for _ in 0..4 {
+                appearance.step(false);
+            }
+            assert_eq!(appearance.stop(), Some(n));
         }
-        assert_eq!(appearance.stop(), Some(Stop::Soft));
-        appearance.set_place(0.33);
         appearance.step(false);
-        assert!((appearance.place - 0.25).abs() < 1e-9);
-        for _ in 0..20 {
-            appearance.step(false);
-        }
-        assert_eq!(appearance.stop(), Some(Stop::Dark));
+        assert!(appearance.place.abs() < 1e-9, "it stays on the slider");
+        appearance.set_place(0.4);
+        appearance.step(true);
+        assert!(
+            (appearance.place - 5.0 / 12.0).abs() < 1e-9,
+            "steps keep to the grid"
+        );
+        appearance.set_place(0.4);
+        appearance.step(false);
+        assert!(
+            (appearance.place - 4.0 / 12.0).abs() < 1e-9,
+            "and go to its nearer point behind"
+        );
     }
 
     #[test]
     fn a_theme_not_there_is_berestas() {
-        let appearance = Appearance::new(vec![Theme::beresta()], Some("Gone"), Some(0.5));
+        let appearance = Appearance::new(vec![Theme::beresta()], Some("Gone"), Some(1.0 / 3.0));
         assert_eq!(appearance.theme().name, "Beresta");
-        assert_eq!(appearance.stop(), Some(Stop::Soft));
+        assert_eq!(appearance.stop(), Some(1));
         assert!(appearance.scheme().is_dark());
     }
 
     #[test]
     fn the_card_answers_its_swatches_its_track_and_the_space_beside_it() {
-        let card = Card::under((900.0, 40.0), (1000.0, 700.0));
+        let card = Card::under((900.0, 40.0), (1000.0, 700.0), 4);
         let (left, top, width, height) = card.frame();
         assert!(left + width <= 1000.0);
-        let first = card.swatch_origin(0);
-        assert_eq!(
-            card.hit((first.0 + 5.0, first.1 + 5.0)),
-            Hit::Stop(Stop::Dark)
-        );
-        let last = card.swatch_origin(2);
-        assert_eq!(
-            card.hit((last.0 + 5.0, last.1 + 5.0)),
-            Hit::Stop(Stop::Light)
+        for n in 0..4 {
+            let origin = card.swatch_origin(n);
+            assert_eq!(card.hit((origin.0 + 5.0, origin.1 + 5.0)), Hit::Stop(n));
+        }
+        let last = card.swatch_origin(3);
+        assert!(
+            last.0 + card.swatch().0 <= left + width - INSET + 0.01,
+            "the swatches fit"
         );
         let (track_left, track_top, track_width) = card.track();
         let Hit::Slide(place) = card.hit((track_left + 0.25 * track_width, track_top + 4.0)) else {

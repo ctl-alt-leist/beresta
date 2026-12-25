@@ -367,6 +367,14 @@ impl App {
                 .as_ref()
                 .map_or(&no_profiles, |pane| &pane.profiles);
             menus.show_profiles(profiles);
+            let stops: Vec<String> = workspace
+                .appearance
+                .theme()
+                .stops
+                .iter()
+                .map(|stop| stop.name.clone())
+                .collect();
+            menus.show_stops(&stops);
             menus.show(workspace.shown());
         }
     }
