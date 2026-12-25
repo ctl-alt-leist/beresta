@@ -20,13 +20,12 @@ use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
 use crate::document::model::{
-    Block, BlockKind, CitationStyle, Document, DocumentNote, Inline, InlineKind,
+    Block, BlockKind, CitationStyle, Document, DocumentNote, Inline, InlineKind, lone_image,
 };
-use crate::document::render::svg;
 use crate::document::tex::parse::parse;
 use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
-use crate::project::images::find_image;
+use crate::project::images::Image;
 use crate::project::roles::{Role, title_of};
 use crate::project::{Author, Entry, EntryKind, Project};
 
@@ -858,10 +857,11 @@ impl<'a> Flow<'a> {
     /// `frame` at `width` of it, or the profile's figure width, and no
     /// taller than three quarters of the text.
     fn image(&mut self, image: &str, width: Option<f64>, directory: &Path, frame: Frame) {
-        let path = find_image(image, directory, &self.project.root);
-        let dimensions = path.as_ref().and_then(|path| svg::image_size(path));
-        match (path, dimensions) {
-            (Some(path), Some(dimensions)) => {
+        match self.document.images.get(image, directory).cloned() {
+            Some(Image {
+                path,
+                size: dimensions,
+            }) => {
                 #[allow(
                     clippy::cast_possible_truncation,
                     reason = "a figure's width is a small fraction"
@@ -887,7 +887,7 @@ impl<'a> Flow<'a> {
                     false,
                 );
             }
-            _ => self
+            None => self
                 .issues
                 .push(Issue::new(image, "no image by this name was found")),
         }
@@ -1881,22 +1881,6 @@ fn horizontal(left: f32, width: f32, style: RuleStyle) -> Item {
         to: (left + width, 0.0),
         style,
     }
-}
-
-/// The image a paragraph holds when it holds nothing else, as an embed
-/// `![[name]]` or `![alt](name)` on a line of its own does.
-fn lone_image(content: &[Inline]) -> Option<&str> {
-    let mut images = content.iter().filter(|inline| match &inline.kind {
-        InlineKind::Text(text) => !text.trim().is_empty(),
-        _ => true,
-    });
-    let first = images.next();
-    let image = match (first.map(|inline| &inline.kind), images.next()) {
-        (Some(InlineKind::Image { source, .. }), None) => Some(source.as_str()),
-        _ => None,
-    };
-
-    image
 }
 
 /// The byline of `authors`: their names on one line, joined as a journal

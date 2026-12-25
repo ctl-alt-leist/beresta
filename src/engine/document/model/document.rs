@@ -3,6 +3,7 @@
 //! checked against what the document and its bibliography name.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use crate::document::format::parse;
 use crate::document::format::syntax::{Span, SyntaxNode};
@@ -10,9 +11,11 @@ use crate::document::model::numbering::{
     Counts, NoteNumbers, NumberingSettings, number_note, outermost_level,
 };
 use crate::document::model::{
-    Block, BlockKind, Inline, InlineKind, Note, read_note, read_parsed_note, reference_key,
+    Block, BlockKind, Inline, InlineKind, Note, lone_image, read_note, read_parsed_note,
+    reference_key,
 };
 use crate::issues::Issue;
+use crate::project::images::Images;
 use crate::project::{NotePlace, Project, ProjectError};
 
 /// The prefixes of keys that refer into the document rather than to the bibliography.
@@ -94,6 +97,11 @@ pub struct Document {
     pub first_level: usize,
     /// References and citations that name nothing.
     pub issues: Vec<Issue>,
+    /// The images its figures show, found and measured as it is read, so laying it out reads
+    /// no file.
+    pub images: Images,
+    /// The project's root, from which its images are found.
+    root: PathBuf,
 }
 
 /// The compiled level `[typography.headings] first_level` names: 2 for
@@ -188,8 +196,13 @@ impl Document {
             footnote_numbers,
             first_level,
             issues: Vec::new(),
+            images: Images::default(),
+            root: project.root.clone(),
         };
         document.issues = document.check_citations(project);
+        for index in 0..document.notes.len() {
+            document.find_images(index);
+        }
 
         Ok(document)
     }
@@ -238,6 +251,38 @@ impl Document {
         self.citation_numbers = number_citations(&self.notes);
         self.footnote_numbers =
             number_footnotes(self.notes.iter().map(|document_note| &document_note.note));
+        self.find_images(index);
+    }
+
+    /// Finds and measures every image again, as when a file the document shows has changed.
+    pub fn measure_images_again(&mut self) {
+        self.images.forget();
+        for index in 0..self.notes.len() {
+            self.find_images(index);
+        }
+    }
+
+    /// Finds and measures the images the note in place `index` shows, those not found before.
+    fn find_images(&mut self, index: usize) {
+        if let Some(document_note) = self.notes.get(index) {
+            let directory = self.root.join(
+                document_note
+                    .place
+                    .relative
+                    .parent()
+                    .unwrap_or(Path::new("")),
+            );
+            for block in document_note.note.each_block() {
+                let named = match &block.kind {
+                    BlockKind::Figure { image, .. } => Some(image.as_str()),
+                    BlockKind::Paragraph { content } => lone_image(content),
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    self.images.find(name, &directory, &self.root);
+                }
+            }
+        }
     }
 
     /// What a citation of `keys` prints: references into the document by

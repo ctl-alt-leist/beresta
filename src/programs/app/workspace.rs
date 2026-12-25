@@ -34,7 +34,6 @@ use crate::view::{DESK, PageView};
 use beresta::document::layout::fonts::FontBook;
 use beresta::document::layout::pages::Leads;
 use beresta::document::render::screen::PAPER;
-use beresta::document::render::svg;
 use beresta::editor::Editor;
 use beresta::editor::follow::Destination;
 use beresta::editor::outline::{self, Heading};
@@ -634,7 +633,7 @@ impl Workspace {
     /// that cannot be read leaves a message.
     fn open_image(&mut self, path: &Path) {
         self.save();
-        match svg::image_size(path) {
+        match beresta::project::images::image_size(path) {
             Some((image_width, image_height)) => {
                 let (_, _, width, height) = self.desk();
                 let room = (width - 2.0 * PAGE_CUSHION) / self.zoom();
@@ -755,6 +754,9 @@ impl Workspace {
         let note_changed = self.note.as_mut().is_some_and(|pane| {
             // A figure the note draws may be one of the files changed.
             pane.kept.0.clear();
+            if let Some(among) = pane.among.as_mut() {
+                among.document.measure_images_again();
+            }
             let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
             if profile_changed {
                 pane.restyle();
