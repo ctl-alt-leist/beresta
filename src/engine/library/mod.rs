@@ -14,7 +14,7 @@
 //! names its file by its path from the library's root. A name pattern is a
 //! standard to rename by when asked, never a rule a file must keep.
 
-pub mod names;
+pub(crate) mod names;
 
 use crate::files::{
     CATALOG_FILE, DOCUMENT_FILE, GROUPS_FILE, LIBRARY_FILE, PROJECT_DIRECTORY, REFERENCES_FILE,

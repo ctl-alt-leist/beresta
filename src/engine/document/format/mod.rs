@@ -4,13 +4,13 @@
 //! the editor hides and reveals markup in place. The format is specified in
 //! `docs/4. Source Format.md` and pinned by `tests/conformance/`.
 
-pub mod blocks;
+pub(crate) mod blocks;
 pub mod directives;
-pub mod inlines;
-pub mod lines;
+pub(crate) mod inlines;
+pub(crate) mod lines;
 pub mod lint;
 pub mod settings;
-pub mod syntax;
+pub(crate) mod syntax;
 pub mod wrap;
 
 use crate::document::format::lines::Line;

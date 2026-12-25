@@ -8,14 +8,6 @@ use crate::library::Work;
 /// `1993_page_information-in-black-hole-radiation.pdf`.
 pub const DEFAULT_PATTERN: &str = "{year}_{authors}_{title}";
 
-/// The patterns offered by name, each with what it makes of one work.
-pub const PATTERNS: [(&str, &str); 4] = [
-    ("year, authors, title", DEFAULT_PATTERN),
-    ("authors, year, title", "{authors}_{year}_{title}"),
-    ("handle", "{handle}"),
-    ("handle and title", "{handle}_{title}"),
-];
-
 /// The most of a title a name keeps, in characters, cut where a word ends:
 /// a name stays short enough to read in a list of files.
 pub const TITLE_LIMIT: usize = 90;

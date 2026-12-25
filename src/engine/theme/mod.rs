@@ -13,8 +13,8 @@
 //! and the slider crosses from the last legible scheme of one polarity to the first of the
 //! other. `docs/13. Themes.md` sets out the reasoning, and `docs/+code/` draws it.
 
-pub mod color;
-pub mod tone;
+pub(crate) mod color;
+pub(crate) mod tone;
 
 use crate::files::THEMES_FOLDER;
 use std::path::Path;

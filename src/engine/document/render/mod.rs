@@ -3,4 +3,4 @@
 pub mod pdf;
 #[cfg(feature = "screen")]
 pub mod screen;
-pub mod svg;
+pub(crate) mod svg;

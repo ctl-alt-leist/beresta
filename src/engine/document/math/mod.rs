@@ -6,5 +6,5 @@
 //! font's MATH table. The LaTeX reader that builds trees is `tex`.
 
 pub mod layout;
-pub mod symbols;
-pub mod tree;
+pub(crate) mod symbols;
+pub(crate) mod tree;

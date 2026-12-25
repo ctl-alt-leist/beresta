@@ -10,15 +10,15 @@
 //! ([`bibliography`]). See `docs/3. Projects.md`.
 
 pub mod bibliography;
-pub mod document_info;
-pub mod error;
+pub(crate) mod document_info;
+pub(crate) mod error;
 pub mod images;
 pub mod order;
 pub mod paths;
 pub mod profile;
 pub mod roles;
 pub mod titles;
-pub mod tree;
+pub(crate) mod tree;
 pub mod unsynced;
 
 use crate::files::{DOCUMENT_FILE, PROJECT_DIRECTORY, REFERENCES_FILE};
