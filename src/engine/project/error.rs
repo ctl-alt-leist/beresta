@@ -27,6 +27,15 @@ pub enum ProjectError {
         source: Box<toml::de::Error>,
     },
 
+    /// A project cannot be called this: the name is empty, is a path, or is
+    /// hidden, scratch, or auxiliary.
+    #[error("“{0}” cannot name a project")]
+    Unnamable(String),
+
+    /// A file of the name a project was to have is there already.
+    #[error("“{0}” is there already")]
+    Taken(String),
+
     /// A configuration file being changed is not valid TOML.
     #[error("{origin}: {source}")]
     Unchangeable {

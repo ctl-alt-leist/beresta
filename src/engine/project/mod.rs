@@ -272,6 +272,48 @@ pub fn references_of(document: &DocumentInfo, root: &Path, folder: &Path) -> Opt
     })
 }
 
+/// Makes a project named `name` in the folder `projects`, as a document of one
+/// note: its `.beresta/`, a `+document.toml` titled with its name, and a note
+/// of that name opening with it as its heading. Gives the note.
+///
+/// # Errors
+///
+/// The name is empty, is a path, or is hidden, scratch, or auxiliary; a file
+/// of that name is there already; or the project cannot be written.
+pub fn make(projects: &Path, name: &str) -> Result<PathBuf, ProjectError> {
+    let name = name.trim();
+    let is_plain =
+        !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with(['.', '+', '_']);
+    let root = projects.join(name);
+    let made = if !is_plain {
+        Err(ProjectError::Unnamable(name.to_owned()))
+    } else if root.exists() {
+        Err(ProjectError::Taken(name.to_owned()))
+    } else {
+        write_new(&root, name)
+    };
+
+    made
+}
+
+/// Writes the files of a new project named `name` at `root`; gives its note.
+fn write_new(root: &Path, name: &str) -> Result<PathBuf, ProjectError> {
+    let anchor = root.join(PROJECT_DIRECTORY);
+    std::fs::create_dir_all(&anchor)
+        .map_err(|source| crate::files::FileError::new(&anchor, source))?;
+    let information =
+        titles::with_title("", name).map_err(|source| ProjectError::Unchangeable {
+            origin: DOCUMENT_FILE.to_owned(),
+            source: Box::new(source),
+        })?;
+    crate::files::write_atomically(&root.join(DOCUMENT_FILE), information.as_bytes())?;
+    let note = root.join(format!("{name}.md"));
+    let heading = titles::with_heading("", name);
+    crate::files::write_atomically(&note, format!("{heading}\n").as_bytes())?;
+
+    Ok(note)
+}
+
 /// The root of the project `start` belongs to: the nearest directory, from
 /// `start` upward, that holds `.beresta/`. A relative `start` is taken from
 /// the current directory, and symlinks keep the names they were given.
@@ -292,4 +334,33 @@ pub fn find_root(start: &Path) -> Result<PathBuf, ProjectError> {
         .map(Path::to_path_buf);
 
     root.ok_or(ProjectError::NotInProject(absolute))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_made_reads_back_titled_and_one_of_its_name_is_not_made_twice() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let note = make(folder.path(), " Field \"Notes\" ").expect("made");
+        let root = folder.path().join("Field \"Notes\"");
+        assert_eq!(note, root.join("Field \"Notes\".md"));
+        let project = Project::open(&note, None).expect("a project");
+        assert_eq!(project.document.title.as_deref(), Some("Field \"Notes\""));
+        assert_eq!(
+            titles::heading_of(&std::fs::read_to_string(&note).expect("read")),
+            Some("Field \"Notes\"")
+        );
+        assert!(matches!(
+            make(folder.path(), "Field \"Notes\""),
+            Err(ProjectError::Taken(_))
+        ));
+        for bad in ["", "a/b", ".hidden", "_scratch", "+aside"] {
+            assert!(
+                matches!(make(folder.path(), bad), Err(ProjectError::Unnamable(_))),
+                "{bad:?}"
+            );
+        }
+    }
 }

@@ -1078,18 +1078,10 @@ pub fn make_project(
     name: &str,
     sync_folder: Option<String>,
 ) -> Result<String, ShellError> {
-    let name = name.trim();
     let refused = |reason: String| ShellError::Project { reason };
-    let is_plain =
-        !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with(['.', '+', '_']);
-    let root = Path::new(projects).join(name);
-    let made = if !is_plain {
-        Err(refused(format!("“{name}” cannot name a project")))
-    } else if root.exists() {
-        Err(refused(format!("“{name}” is there already")))
-    } else {
-        write_project(&root, name).map_err(|error| refused(error.to_string()))
-    };
+    let made = beresta::project::make(Path::new(projects), name)
+        .map_err(|error| refused(error.to_string()));
+    let root = Path::new(projects).join(name.trim());
     let synced = match (made, sync_folder) {
         (Ok(note), Some(folder)) => {
             let settings = Settings {
@@ -1105,20 +1097,6 @@ pub fn make_project(
     };
 
     synced.map(|note| note.to_string_lossy().into_owned())
-}
-
-/// Writes a new project's files at `root`; returns its note.
-fn write_project(root: &Path, name: &str) -> std::io::Result<PathBuf> {
-    let title = toml::Value::String(name.to_owned());
-    std::fs::create_dir_all(root.join(beresta::files::PROJECT_DIRECTORY))?;
-    std::fs::write(
-        root.join(beresta::files::DOCUMENT_FILE),
-        format!("[document]\ntitle = {title}\n"),
-    )?;
-    let note = root.join(format!("{name}.md"));
-    std::fs::write(&note, format!("# {name}\n\n"))?;
-
-    Ok(note)
 }
 
 /// Writes `line` to the device's log, `log.txt` in its state folder, for
