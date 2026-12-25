@@ -2148,10 +2148,10 @@ impl Workspace {
             ),
             _ if on_find_bar => Target::FindBar,
             _ if outline.is_some() => outline
-                .and_then(|panel| panel.row_at(point.1, self.headings().len()))
+                .and_then(|panel| panel.list.row_at(point.1, self.headings().len()))
                 .map_or(Target::OutlineSpace, Target::OutlineRow),
             _ if problems.is_some() => problems
-                .and_then(|panel| panel.row_at(point.1, self.problems.0.len()))
+                .and_then(|panel| panel.list.row_at(point.1, self.problems.0.len()))
                 .map_or(Target::ProblemSpace, Target::ProblemRow),
             _ if in_field => Target::SearchField,
             _ if in_results => search
@@ -2798,18 +2798,19 @@ impl Workspace {
         });
         let count = self.headings().len();
         let heading_changed = self.outline_mut().is_some_and(|panel| {
-            let row = panel.row_at(point.1, count).filter(|_| over_sidebar);
-            let changed = row != panel.hovered;
-            panel.hovered = row;
+            let row = panel.list.row_at(point.1, count).filter(|_| over_sidebar);
+            let changed = row != panel.list.hovered;
+            panel.list.hovered = row;
             changed
         });
         let problem_count = self.problems.0.len();
         let problem_changed = self.problems_panel_mut().is_some_and(|panel| {
             let row = panel
+                .list
                 .row_at(point.1, problem_count)
                 .filter(|_| over_sidebar);
-            let changed = row != panel.hovered;
-            panel.hovered = row;
+            let changed = row != panel.list.hovered;
+            panel.list.hovered = row;
             changed
         });
         let spot = match self.target_at(point) {
@@ -2890,9 +2891,9 @@ impl Workspace {
                 let problem_count = self.problems.0.len();
                 match &mut self.side {
                     Side::Search(panel) => panel.scroll_by(amount, self.size.1),
-                    Side::Outline(panel) => panel.scroll_by(amount, count, self.size.1),
+                    Side::Outline(panel) => panel.list.scroll_by(amount, count, self.size.1),
                     Side::Problems(panel) => {
-                        panel.scroll_by(amount, problem_count, self.size.1);
+                        panel.list.scroll_by(amount, problem_count, self.size.1);
                     }
                     Side::Files => {
                         self.sidebar.scroll_by(&self.vault, amount, self.size.1);
@@ -4494,7 +4495,7 @@ mod tests {
             "the outline shows the sidebar"
         );
         assert_eq!(workspace.headings().len(), 3);
-        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        let row = |n: f32| (40.0, crate::list::List::rows_top() + 6.0 + (n + 0.5) * ROW);
         workspace.press(row(2.0), false);
         let head = workspace
             .note
@@ -4539,7 +4540,7 @@ mod tests {
         // A row leads to its line.
         let row = (
             40.0,
-            ProblemsPanel::rows_top()
+            crate::list::List::rows_top()
                 + 6.0
                 + (f32::from(u16::try_from(missing).expect("few problems")) + 0.5)
                     * crate::problems::ROW,
@@ -4810,7 +4811,7 @@ mod tests {
     #[test]
     fn a_heading_chosen_in_the_outline_sits_a_fifth_of_the_way_down_the_note() {
         let (_root, mut workspace, text) = long_note();
-        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        let row = |n: f32| (40.0, crate::list::List::rows_top() + 6.0 + (n + 0.5) * ROW);
         workspace.press(row(1.0), false);
         let pane = workspace.note.as_ref().expect("a note");
         assert_eq!(
@@ -4837,7 +4838,7 @@ mod tests {
     fn a_heading_chosen_in_the_outline_is_found_on_the_pages() {
         let (_root, mut workspace, text) = long_note();
         workspace.show_pages();
-        let row = |n: f32| (40.0, Outline::rows_top() + 6.0 + (n + 0.5) * ROW);
+        let row = |n: f32| (40.0, crate::list::List::rows_top() + 6.0 + (n + 0.5) * ROW);
         workspace.press(row(2.0), false);
         let paged = workspace.paged.as_ref().expect("the pages");
         let three = text.find("## Three").expect("written");

@@ -7,84 +7,50 @@ use std::path::Path;
 use beresta::document::layout::pages::Item;
 use beresta::issues::Issue;
 
+use crate::list::{List, PAD, TITLE};
 use crate::sidebar::{HEADER, WIDTH};
 use crate::ui::{self, HOVER, LabelLook, MUTED, Ui};
-
-/// The room around the rows, as the file tree leaves it.
-const PAD: f32 = 6.0;
-
-/// The height of the line naming the panel above the rows.
-const TITLE: f32 = 30.0;
 
 /// The height of a row: a line for what is wrong, and one for where.
 pub const ROW: f32 = 40.0;
 
-/// The problems panel, while it is open.
-#[derive(Clone, Debug, Default)]
+/// The problems panel, while it is open: where its rows are.
+#[derive(Clone, Debug)]
 pub struct ProblemsPanel {
-    /// How far down the rows are scrolled.
-    pub scroll: f32,
-    /// The row the pointer is over.
-    pub hovered: Option<usize>,
+    /// The rows, a problem each.
+    pub list: List,
+}
+
+impl Default for ProblemsPanel {
+    fn default() -> Self {
+        Self {
+            list: List::new(ROW),
+        }
+    }
 }
 
 impl ProblemsPanel {
-    /// Where the rows begin, before scrolling.
-    #[must_use]
-    pub fn rows_top() -> f32 {
-        HEADER + TITLE
-    }
-
-    /// The problem whose row is at height `y` of the window, among `count`.
-    #[must_use]
-    pub fn row_at(&self, y: f32, count: usize) -> Option<usize> {
-        let inside = y - Self::rows_top() - PAD + self.scroll;
-        // Rows are a few hundred at most, far inside f32's whole numbers.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let n = (inside / ROW).floor() as usize;
-
-        (y >= Self::rows_top() && inside >= 0.0 && n < count).then_some(n)
-    }
-
-    /// Scrolls the rows by `amount`, among `count` problems, in a window
-    /// `height` tall.
-    pub fn scroll_by(&mut self, amount: f32, count: usize, height: f32) {
-        #[allow(clippy::cast_precision_loss, reason = "problems are few")]
-        let rows = count as f32 * ROW;
-        let most = (Self::rows_top() + 2.0 * PAD + rows - height).max(0.0);
-        self.scroll = (self.scroll + amount).clamp(0.0, most);
-    }
-
     /// What is drawn below the sidebar's header in a window `height` tall:
     /// the panel's name, then a row for each of `problems`, its place
     /// named from `root`.
     pub fn items(&self, ui: &mut Ui, problems: &[Issue], root: &Path, height: f32) -> Vec<Item> {
-        let mut items = vec![ui::fill(
-            (0.0, HEADER),
-            (WIDTH - 1.0, height - HEADER),
-            ui::CHROME,
-        )];
+        let mut items = vec![List::background(height)];
         let small = LabelLook {
             size: 11.0,
             ..LabelLook::PLAIN.in_color(MUTED)
         };
         let left = PAD + 8.0;
         let row_width = WIDTH - PAD - 8.0 - left;
-        let mut top = Self::rows_top() + PAD - self.scroll;
-        for (n, problem) in problems.iter().enumerate() {
-            let is_shown = top + ROW > Self::rows_top() && top < height;
-            if is_shown {
-                if self.hovered == Some(n) {
-                    items.push(ui::fill((PAD, top), (WIDTH - 2.0 * PAD, ROW), HOVER));
-                }
-                let message = LabelLook::PLAIN.in_color(ui::TEXT);
-                items.extend(ui.label(&problem.message, message, (left, top + 17.0), row_width));
-                items.extend(ui.label(&place(problem, root), small, (left, top + 33.0), row_width));
+        for (n, top) in self.list.shown(problems.len(), height) {
+            let problem = &problems[n];
+            if self.list.hovered == Some(n) {
+                items.push(self.list.fill(top, HOVER));
             }
-            top += ROW;
+            let message = LabelLook::PLAIN.in_color(ui::TEXT);
+            items.extend(ui.label(&problem.message, message, (left, top + 17.0), row_width));
+            items.extend(ui.label(&place(problem, root), small, (left, top + 33.0), row_width));
         }
-        // The panel's name is drawn over rows scrolled under it.
-        items.push(ui::fill((0.0, HEADER), (WIDTH - 1.0, TITLE), ui::CHROME));
+        items.push(List::title_band());
         let name = match problems.len() {
             0 => "No problems".to_owned(),
             1 => "1 problem".to_owned(),
@@ -119,13 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_row_is_found_under_the_pointer_and_names_its_place() {
-        let panel = ProblemsPanel::default();
-        let first = ProblemsPanel::rows_top() + PAD;
-        assert_eq!(panel.row_at(first + 0.5 * ROW, 2), Some(0));
-        assert_eq!(panel.row_at(first + 1.5 * ROW, 2), Some(1));
-        assert_eq!(panel.row_at(first + 2.5 * ROW, 2), None);
-        assert_eq!(panel.row_at(HEADER + 1.0, 2), None, "the panel's name");
+    fn a_row_names_its_place() {
         let root = Path::new("/Projects/Book");
         let at = Issue::at("/Projects/Book/1. Fibers.md", 12, "a line runs long");
         assert_eq!(place(&at, root), "1. Fibers.md, line 12");
