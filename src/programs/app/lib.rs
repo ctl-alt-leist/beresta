@@ -20,6 +20,7 @@ pub mod input;
 pub mod keys;
 pub mod library;
 pub mod light;
+pub mod list;
 pub mod menus;
 pub mod note;
 pub mod outline;
