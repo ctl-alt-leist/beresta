@@ -425,9 +425,10 @@ mod tests {
             folder: Some(PathBuf::from("/Shared")),
             ..Settings::default()
         };
-        assert_eq!(
-            settings.storage_of("7k2m-9xqd"),
-            Some(PathBuf::from("/Shared/7k2m-9xqd"))
-        );
+        let shared = settings.sync_folder().expect("a sync folder");
+        assert_eq!(shared.watched(), Path::new("/Shared"));
+        let changed = Path::new("/Shared/7k2m-9xqd/logs/a1b2-c3d4");
+        assert_eq!(shared.project_of(changed).as_deref(), Some("7k2m-9xqd"));
+        assert_eq!(shared.project_of(Path::new("/Elsewhere/7k2m-9xqd")), None);
     }
 }

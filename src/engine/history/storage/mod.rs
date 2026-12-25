@@ -40,6 +40,64 @@ pub trait Storage {
     fn list(&self, prefix: &str) -> Result<Vec<String>, HistoryError>;
 }
 
+/// Where devices meet: the sync folder, holding the storage of every
+/// project syncing through it, a folder each named by the project's id.
+/// Every reach into it goes through here, to find the projects it holds, a
+/// project's storage, or the project a change in it is news of, so another
+/// kind of place to meet, a bucket, takes the place of this alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncFolder {
+    folder: PathBuf,
+}
+
+impl SyncFolder {
+    /// The sync folder at `folder`.
+    #[must_use]
+    pub fn new(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_path_buf(),
+        }
+    }
+
+    /// The folder to watch: a change in it is news that a project's storage
+    /// has something new.
+    #[must_use]
+    pub fn watched(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The ids of the projects with storage here; a hidden or `_` name, and
+    /// anything not a folder, is no project's.
+    #[must_use]
+    pub fn projects(&self) -> Vec<String> {
+        let items = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let mut ids: Vec<String> = items
+            .filter(|item| item.path().is_dir())
+            .filter_map(|item| item.file_name().into_string().ok())
+            .filter(|name| !name.starts_with('_') && !name.starts_with('.'))
+            .collect();
+        ids.sort();
+
+        ids
+    }
+
+    /// The storage of the project `id`.
+    #[must_use]
+    pub fn storage_of(&self, id: &str) -> FolderStorage {
+        FolderStorage::new(&self.folder.join(id))
+    }
+
+    /// The project whose storage holds `path`, a path changed in the sync
+    /// folder; none for a path outside it.
+    #[must_use]
+    pub fn project_of(&self, path: &Path) -> Option<String> {
+        path.strip_prefix(&self.folder)
+            .ok()
+            .and_then(|within| within.components().next())
+            .map(|first| first.as_os_str().to_string_lossy().into_owned())
+    }
+}
+
 /// A directory that a provider mirrors between devices: iCloud Drive,
 /// Dropbox, Syncthing, or a disk they share.
 pub struct FolderStorage {
@@ -133,6 +191,24 @@ fn bring_down(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sync_folder_holds_a_project_in_each_folder_named_plainly() {
+        let folder = tempfile::tempdir().expect("a folder");
+        for made in ["7k2m-9xqd", "a1b2-c3d4", "_old", ".hidden"] {
+            fs::create_dir(folder.path().join(made)).expect("made");
+        }
+        fs::write(folder.path().join("notes.txt"), "").expect("written");
+        let shared = SyncFolder::new(folder.path());
+        assert_eq!(shared.projects(), ["7k2m-9xqd", "a1b2-c3d4"]);
+        shared
+            .storage_of("7k2m-9xqd")
+            .put("logs/a", b"log")
+            .expect("put");
+        assert!(folder.path().join("7k2m-9xqd/logs/a").is_file());
+        let changed = folder.path().join("a1b2-c3d4/objects/ab/cdef");
+        assert_eq!(shared.project_of(&changed).as_deref(), Some("a1b2-c3d4"));
+    }
 
     #[test]
     fn an_offloaded_file_has_not_arrived_and_any_other_failure_is_one() {

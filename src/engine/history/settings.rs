@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::storage::SyncFolder;
 use super::{Folder, HistoryError, read_toml, write_toml};
 
 /// How this device records and syncs, as `sync.toml` in the configuration
@@ -93,10 +94,10 @@ impl Settings {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Beresta")))
     }
 
-    /// The folder the project with id `project` syncs through.
+    /// Where devices meet, which every project syncs through.
     #[must_use]
-    pub fn storage_of(&self, project: &str) -> Option<PathBuf> {
-        self.folder().map(|folder| folder.join(project))
+    pub fn sync_folder(&self) -> Option<SyncFolder> {
+        self.folder().map(|folder| SyncFolder::new(&folder))
     }
 }
 
