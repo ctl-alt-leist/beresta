@@ -39,6 +39,9 @@ const GROUPS_HEADER: &str = "# The groups of this library: each a name and the h
 /// A failure to read or change a library.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
+    /// The document a work is cited in could not be read.
+    #[error(transparent)]
+    Project(#[from] crate::project::ProjectError),
     /// The folder has no `.beresta/library.toml`.
     #[error("{0} is not a library: it has no .beresta/library.toml")]
     NotALibrary(PathBuf),
@@ -866,12 +869,8 @@ impl Library {
             .entry_text(handle)
             .ok_or_else(|| LibraryError::NoWork(handle.to_owned()))?;
         let document_path = project.join(DOCUMENT_FILE);
-        let document = read_optional(&document_path)?.unwrap_or_default();
-        let named = parsed::<toml::Table>(&document_path, &document)?
-            .get("document")
-            .and_then(|table| table.get("references"))
-            .and_then(|value| value.as_str())
-            .map(str::to_owned);
+        let named =
+            crate::project::document_info::DocumentInfo::read(project, &mut Vec::new())?.references;
         // A references file nearer than the project's root, such as one the
         // project keeps for all its documents, is found without being named.
         let root = crate::project::find_root(project).unwrap_or_else(|_| project.to_path_buf());
@@ -881,6 +880,7 @@ impl Library {
             .map(|directory| directory.join(REFERENCES_FILE))
             .find(|file| file.is_file());
         if named.is_none() && nearest.is_none() {
+            let document = read_optional(&document_path)?.unwrap_or_default();
             let mut written = editable(&document_path, &document)?;
             if let Some(table) = toml_edits::table(&mut written, "document") {
                 toml_edits::set(table, "references", REFERENCES_FILE, &[], Place::First);
