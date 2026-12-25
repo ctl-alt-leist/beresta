@@ -128,11 +128,11 @@ impl Workspace {
                 true
             }
             Choice::Panel(Panel::Outline) => {
-                self.toggle_outline();
+                self.toggle_panel(Panel::Outline);
                 true
             }
             Choice::Panel(Panel::Problems) => {
-                self.toggle_problems();
+                self.toggle_panel(Panel::Problems);
                 true
             }
             Choice::Desk(Desk::Pages) => {
@@ -335,21 +335,18 @@ fn search_key(workspace: &mut Workspace, press: &Press) {
     match &press.key {
         Key::Named(NamedKey::Escape) => workspace.close_search(),
         Key::Named(NamedKey::Enter) => {
-            let chosen = workspace
-                .search
-                .as_ref()
-                .and_then(|panel| panel.chosen().cloned());
+            let chosen = workspace.search().and_then(|panel| panel.chosen().cloned());
             if let Some(hit) = chosen {
                 workspace.open_hit(&hit);
             }
         }
         Key::Named(NamedKey::ArrowDown) => {
-            if let Some(panel) = workspace.search.as_mut() {
+            if let Some(panel) = workspace.search_mut() {
                 panel.step(1);
             }
         }
         Key::Named(NamedKey::ArrowUp) => {
-            if let Some(panel) = workspace.search.as_mut() {
+            if let Some(panel) = workspace.search_mut() {
                 panel.step(-1);
             }
         }
