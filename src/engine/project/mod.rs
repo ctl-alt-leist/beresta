@@ -21,6 +21,7 @@ pub mod titles;
 pub mod tree;
 pub mod unsynced;
 
+use crate::files::{DOCUMENT_FILE, PROJECT_DIRECTORY, REFERENCES_FILE};
 use std::path::{Path, PathBuf};
 
 use toml::Value;
@@ -32,7 +33,7 @@ pub use profile::{Profile, ProfileSource};
 pub use tree::{Entry, EntryKind, NotePlace};
 
 use crate::issues::Issue;
-use crate::project::paths::{PROJECT_DIRECTORY, REFERENCES_FILE, normalize};
+use crate::project::paths::normalize;
 
 /// A project, read: its document's information, its profile, its
 /// bibliography, and its contents in document order.
@@ -85,7 +86,7 @@ impl Project {
                     Ok(bibliography) => Some(bibliography),
                     Err(error) => {
                         issues.push(Issue::new(
-                            "+document.toml",
+                            crate::files::DOCUMENT_FILE,
                             format!("its references cannot be read, so citations are left unresolved: {error}"),
                         ));
                         None
@@ -205,7 +206,7 @@ pub fn find_document(start: &Path) -> Result<PathBuf, ProjectError> {
     let folder = absolute
         .ancestors()
         .take_while(|directory| directory.starts_with(&root) && *directory != root)
-        .find(|directory| directory.join(paths::DOCUMENT_FILE).is_file())
+        .find(|directory| directory.join(DOCUMENT_FILE).is_file())
         .map_or(root.clone(), Path::to_path_buf);
 
     Ok(folder)
@@ -244,7 +245,7 @@ fn documents_under(root: &Path, relative: &Path, found: &mut Vec<PathBuf>) {
     order::sort_in_document_order(&mut inner, |name| name);
     for name in inner {
         let path = relative.join(name);
-        if root.join(&path).join(paths::DOCUMENT_FILE).is_file() {
+        if root.join(&path).join(DOCUMENT_FILE).is_file() {
             found.push(path.clone());
         }
         documents_under(root, &path, found);

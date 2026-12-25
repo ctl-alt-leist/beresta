@@ -5,9 +5,8 @@
 //! own. The folder is this device's: it does not sync, so what a project
 //! needs wherever it is opened belongs in the project's `.beresta/`.
 
+use crate::files::{FONTS_DIRECTORY, LEXICON_DIRECTORY, PROFILES_DIRECTORY};
 use std::path::PathBuf;
-
-use crate::project::paths::{FONTS_DIRECTORY, LEXICON_DIRECTORY, PROFILES_DIRECTORY};
 
 /// The variable naming the configuration folder, for a test or a second
 /// setup.

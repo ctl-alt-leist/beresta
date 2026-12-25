@@ -11,6 +11,10 @@ pub mod scan;
 pub mod storage;
 pub mod store;
 
+use crate::files::{
+    CONFLICTS_FILE, DEVICE_SYNC_FILE, FORMER_FILES, HOME_FILE, LOGGED_FILE, PROJECT_DIRECTORY,
+    PROJECT_PATH, RECORD_FILE, SENT_FILE, SYNC_RULES_FILE,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,15 +22,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::paths::PROJECT_DIRECTORY;
-use crate::project::unsynced::{PACKAGE_MANIFESTS, SYNC_FILE, SyncRules};
+use crate::files::{read_if_there, write_atomically};
+use crate::project::unsynced::{PACKAGE_MANIFESTS, SyncRules};
 use crate::project::{ProjectError, find_root};
 pub use identity::Device;
 use identity::{Id, project_id, project_id_or_new, set_project_id};
 use merge::{Conflict, ConflictKind, ancestors, common_ancestor, merge_snapshots, merge_text};
 use scan::{Index, scan};
 use storage::Storage;
-use store::{Log, LogEntry, ObjectName, Revision, Snapshot, Store, write_atomically};
+use store::{Log, LogEntry, ObjectName, Revision, Snapshot, Store};
 
 /// What can go wrong keeping or syncing the history.
 #[derive(Debug, thiserror::Error)]
@@ -60,16 +64,17 @@ impl HistoryError {
     /// An I/O error at `path`.
     #[must_use]
     pub fn io(path: &Path, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.to_path_buf(),
-            source,
-        }
+        Self::from(crate::files::FileError::new(path, source))
     }
 }
 
-/// The file in the configuration folder that says how this device records
-/// and syncs.
-pub const SETTINGS_FILE: &str = "sync.toml";
+impl From<crate::files::FileError> for HistoryError {
+    fn from(error: crate::files::FileError) -> Self {
+        let crate::files::FileError { path, source } = error;
+
+        Self::Io { path, source }
+    }
+}
 
 /// How this device records and syncs, as `sync.toml` in the configuration
 /// folder says. Which projects sync is not a setting but beresta's own record,
@@ -112,15 +117,14 @@ impl Settings {
     ///
     /// The file is there and cannot be read.
     pub fn load() -> Result<Self, HistoryError> {
-        let path = crate::config::folder().map(|folder| folder.join(SETTINGS_FILE));
+        let path = crate::config::folder().map(|folder| folder.join(DEVICE_SYNC_FILE));
         let read: Option<Self> = path.map(|path| read_toml(&path)).transpose()?.flatten();
         let settings = read.unwrap_or_default();
 
         Ok(Self {
             folder: settings.folder.map(|folder| from_home(&folder)),
             projects: settings.projects.map(|projects| from_home(&projects)),
-            record: crate::config::state_folder()
-                .map(|folder| folder.join(projects::PROJECTS_FILE)),
+            record: crate::config::state_folder().map(|folder| folder.join(RECORD_FILE)),
             ..settings
         })
     }
@@ -133,7 +137,7 @@ impl Settings {
     /// There is no configuration folder, or it cannot be written.
     pub fn save(&self) -> Result<(), HistoryError> {
         let path = crate::config::folder()
-            .map(|folder| folder.join(SETTINGS_FILE))
+            .map(|folder| folder.join(DEVICE_SYNC_FILE))
             .ok_or_else(|| HistoryError::Settings("no configuration folder".to_owned()))?;
         let written = Self {
             folder: self.folder.as_deref().map(to_home),
@@ -264,17 +268,6 @@ pub struct SyncReport {
     /// arriving.
     pub unfound: Vec<String>,
 }
-
-const HOME_FILE: &str = "home.toml";
-/// The project's id file, as the history names its path.
-const PROJECT_PATH: &str = ".beresta/project.toml";
-const SENT_FILE: &str = "sent";
-/// This device's log as it was last left in storage.
-const LOGGED_FILE: &str = "logged";
-const CONFLICTS_FILE: &str = "conflicts";
-/// What an earlier store kept of its device and its settings, read once and
-/// removed.
-const FORMER_FILES: [&str; 2] = ["device.toml", "settings.toml"];
 
 /// Which device keeps a store, and in which folder: a store found kept by
 /// another device, or in another folder, was carried there.
@@ -1114,7 +1107,7 @@ impl History {
     /// The sync rules `snapshot` holds, or the folder's when it holds none
     /// that has arrived.
     fn rules_of(&self, snapshot: &Snapshot) -> Result<SyncRules, HistoryError> {
-        let path = format!("{PROJECT_DIRECTORY}/{SYNC_FILE}");
+        let path = format!("{PROJECT_DIRECTORY}/{SYNC_RULES_FILE}");
         let arrived = snapshot
             .files
             .get(&path)
@@ -1230,6 +1223,7 @@ impl History {
             .collect();
 
         write_atomically(&self.store.directory().join(SENT_FILE), text.as_bytes())
+            .map_err(HistoryError::from)
     }
 
     fn save_conflicts(&self, conflicts: &[Conflict]) -> Result<(), HistoryError> {
@@ -1239,6 +1233,7 @@ impl History {
             &self.store.directory().join(CONFLICTS_FILE),
             text.as_bytes(),
         )
+        .map_err(HistoryError::from)
     }
 }
 
@@ -1308,16 +1303,6 @@ fn decode_conflict(line: &str) -> Result<Conflict, HistoryError> {
     })
 }
 
-/// The bytes of `file`, or none when it is not there; a file there that cannot be read is an
-/// error, never taken for an empty one, so a merge never writes over what it could not see.
-fn read_if_there(file: &Path) -> Result<Option<Vec<u8>>, HistoryError> {
-    match fs::read(file) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(HistoryError::io(file, source)),
-    }
-}
-
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1348,7 +1333,7 @@ fn read_toml<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, His
 fn write_toml<T: Serialize>(path: &Path, value: &T) -> Result<(), HistoryError> {
     let text = toml::to_string(value).map_err(|error| HistoryError::Settings(error.to_string()))?;
 
-    write_atomically(path, text.as_bytes())
+    write_atomically(path, text.as_bytes()).map_err(HistoryError::from)
 }
 
 /// A snapshot's files, read back as text, for tests and for showing.
@@ -1392,22 +1377,6 @@ mod tests {
             from_home(Path::new("/Volumes/Shared")),
             Path::new("/Volumes/Shared")
         );
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_read_is_an_error_not_an_empty_file() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = tempfile::tempdir().expect("a temporary directory");
-        let file = folder.path().join("Note.md");
-        assert!(read_if_there(&file).expect("absence is no error").is_none());
-        fs::write(&file, "Words.").expect("written");
-        assert_eq!(
-            read_if_there(&file).expect("read").as_deref(),
-            Some(&b"Words."[..])
-        );
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("locked");
-        assert!(read_if_there(&file).is_err(), "unreadable is not empty");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("unlocked");
     }
 
     #[test]

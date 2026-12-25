@@ -7,13 +7,14 @@
 //! and copies of the others', and beside them the index, the settings, and
 //! the record of what has been sent to storage.
 
+use crate::files::PROJECT_DIRECTORY;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::files::{temporary_beside, write_atomically};
 use crate::history::HistoryError;
 
 /// The directory, inside `.beresta/`, that holds the history.
@@ -366,9 +367,7 @@ impl Store {
     ///
     /// The directories cannot be made.
     pub fn open(root: &Path) -> Result<Self, HistoryError> {
-        let directory = root
-            .join(crate::project::paths::PROJECT_DIRECTORY)
-            .join(HISTORY_DIRECTORY);
+        let directory = root.join(PROJECT_DIRECTORY).join(HISTORY_DIRECTORY);
         for inner in ["objects", "logs"] {
             let path = directory.join(inner);
             fs::create_dir_all(&path).map_err(|source| HistoryError::io(&path, source))?;
@@ -573,7 +572,7 @@ impl Store {
     ///
     /// It cannot be written.
     pub fn set_log(&self, device: &str, log: &Log) -> Result<(), HistoryError> {
-        write_atomically(&self.log_path(device), &log.encode())
+        write_atomically(&self.log_path(device), &log.encode()).map_err(HistoryError::from)
     }
 
     /// The devices whose logs the store holds.
@@ -599,72 +598,9 @@ impl Store {
     }
 }
 
-/// A hidden file beside `path` for writing it whole before it is moved into place, its name
-/// unique to this process and this call, so two writers in one process, a note saving while a
-/// sync writes, never share one.
-fn temporary_beside(path: &Path) -> PathBuf {
-    static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-
-    path.with_file_name(format!(".{name}.beresta-{}-{n}", std::process::id()))
-}
-
-/// Writes `bytes` to `path` so that a reader sees the old file or the new,
-/// never part of one: into a hidden file beside it, then renamed over it.
-///
-/// # Errors
-///
-/// The directory cannot be made, or the file written or renamed.
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
-    let directory = path.parent().unwrap_or(Path::new("."));
-    let temporary = temporary_beside(path);
-    let written = fs::create_dir_all(directory)
-        .and_then(|()| {
-            let mut file = fs::File::create(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-
-    written.map_err(|source| HistoryError::io(path, source))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn writes_at_once_to_one_file_each_land_whole() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let path = directory.path().join("Note.md");
-        let writers: Vec<_> = (0..4)
-            .map(|writer| {
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    let text = format!("writer {writer}\n").repeat(500);
-                    for _ in 0..25 {
-                        write_atomically(&path, text.as_bytes()).expect("written whole");
-                    }
-                })
-            })
-            .collect();
-        for writer in writers {
-            writer.join().expect("the writer finishes");
-        }
-        let text = fs::read_to_string(&path).expect("read");
-        assert_eq!(
-            text.lines().collect::<std::collections::HashSet<_>>().len(),
-            1
-        );
-        let left: Vec<_> = fs::read_dir(directory.path()).expect("listed").collect();
-        assert_eq!(left.len(), 1, "no temporary file is left behind");
-    }
 
     #[test]
     fn a_file_stored_by_copying_is_named_by_its_bytes_and_copied_back_out() {

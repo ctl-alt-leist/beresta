@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::{CATALOG_FILE, GROUPS_FILE, REFERENCES_FILE, VOCABULARY_FILE};
 
 const CATALOG: &str = r#"# The catalog.
 

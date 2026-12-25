@@ -6,8 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::files::write_atomically;
 use crate::history::HistoryError;
-use crate::history::store::write_atomically;
 
 /// A place to sync through.
 pub trait Storage {
@@ -58,7 +58,7 @@ impl FolderStorage {
 
 impl Storage for FolderStorage {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<(), HistoryError> {
-        write_atomically(&self.directory.join(key), bytes)
+        write_atomically(&self.directory.join(key), bytes).map_err(HistoryError::from)
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, HistoryError> {

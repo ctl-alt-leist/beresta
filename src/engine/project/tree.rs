@@ -1,11 +1,12 @@
 //! The project's contents: the directories and notes that make up the
 //! document, in document order, and each note's place in the outline.
 
+use crate::files::{DOCUMENT_FILE, PROJECT_DIRECTORY};
 use std::path::{Path, PathBuf};
 
 use crate::project::error::ProjectError;
 use crate::project::order::sort_in_document_order;
-use crate::project::paths::{DOCUMENT_FILE, Membership, PROJECT_DIRECTORY, is_note_name};
+use crate::project::paths::{Membership, is_note_name};
 use crate::project::roles::{Division, Role};
 
 /// A directory or note of the document.

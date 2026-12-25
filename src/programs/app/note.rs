@@ -2,6 +2,7 @@
 //! window looks at it. Keys and clicks go to the editor; every change lays
 //! the note out again and saves it shortly after.
 
+use beresta::files::OUTSIDE_FOLDER;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -139,13 +140,10 @@ fn keep_outside(path: &Path, text: &str) -> Option<PathBuf> {
     let name = path.file_name()?;
     let kept = path.parent()?.join(OUTSIDE_FOLDER).join(name);
 
-    beresta::history::store::write_atomically(&kept, text.as_bytes())
+    beresta::files::write_atomically(&kept, text.as_bytes())
         .ok()
         .map(|()| kept)
 }
-
-/// The scratch folder beside a note where another editor's clashing version is kept.
-pub const OUTSIDE_FOLDER: &str = "_outside";
 
 /// What the editor holds of a file's `text`: all of it when the empty line
 /// after the last line break is shown, and otherwise the text without that
@@ -983,7 +981,7 @@ impl NotePane {
         // never writes over it, even before the watcher has told of it.
         self.take_in_disk();
         let file = file_text(self.editor.text(), self.style.final_empty_line);
-        let written = beresta::history::store::write_atomically(&self.path, file.as_bytes());
+        let written = beresta::files::write_atomically(&self.path, file.as_bytes());
         if written.is_ok() {
             // A heading edited in a document of one note is its title, so
             // the document takes it.

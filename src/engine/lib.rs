@@ -13,6 +13,7 @@ pub mod config;
 pub mod defaults;
 pub mod document;
 pub mod editor;
+pub mod files;
 pub mod history;
 pub mod issues;
 pub mod library;

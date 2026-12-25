@@ -12,21 +12,18 @@
 //! those files, so a default means the same thing to every writer of one
 //! version of beresta; the files are rewritten whenever they differ.
 
+use crate::files::DEFAULTS_FOLDER;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use toml::Table;
 
+use crate::files::write_atomically;
 use crate::history::HistoryError;
-use crate::history::store::write_atomically;
 
 /// The base: every key a profile may set, with its value. Every profile is
 /// laid over it.
 pub const BASE: &str = include_str!("../../assets/profiles/beresta/base.toml");
-
-/// The folder, within a lexicon folder or a fonts folder, that holds
-/// beresta's defaults.
-pub const DEFAULTS_FOLDER: &str = "defaults";
 
 /// A profile built into beresta: its name, the title a menu shows, and its
 /// text.

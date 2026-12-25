@@ -37,7 +37,8 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
             let source = std::fs::read_to_string(&path)?;
             let wrapped = lint::fix(&wrap::wrap(&source, width), &rules);
             if wrapped != source {
-                write_atomically(&path, &wrapped)?;
+                beresta::files::write_atomically(&path, wrapped.as_bytes())
+                    .map_err(io::Error::other)?;
                 changed.push(place.relative.display().to_string());
             }
         }
@@ -58,18 +59,6 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
     }
 
     Ok(ExitCode::SUCCESS)
-}
-
-/// Replaces the file at `path` with `text` at once, so no reader sees it
-/// half written.
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let temporary = path.with_file_name(format!(".{name}.wrapping"));
-    std::fs::write(&temporary, text)?;
-
-    std::fs::rename(&temporary, path)
 }
 
 #[cfg(test)]

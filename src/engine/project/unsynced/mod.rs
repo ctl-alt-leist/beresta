@@ -12,16 +12,11 @@
 //! (`.claude`, `.codex`, `.cursor`). Their instruction files, `CLAUDE.md`
 //! and `AGENTS.md`, are the writer's to read on every device, and sync.
 
+use crate::files::{PROJECT_DIRECTORY, SYNC_RULES_FILE};
 use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
-
-use crate::project::paths::PROJECT_DIRECTORY;
-
-/// The file in `.beresta/` in which the writer leaves out, or keeps, paths
-/// and names of the project.
-pub const SYNC_FILE: &str = "sync.toml";
 
 /// The size above which a file waits to sync until the writer keeps it or
 /// leaves it out, in megabytes, when `sync.toml` sets none: above anything
@@ -150,10 +145,10 @@ pub enum RulesError {
         message: String,
     },
     /// A path holds a `*`: patterns go among the names.
-    #[error("{SYNC_FILE}: the path {0:?} has a *; a pattern belongs in names")]
+    #[error("{SYNC_RULES_FILE}: the path {0:?} has a *; a pattern belongs in names")]
     PatternInPath(String),
     /// A name holds a `/`: a place goes among the paths.
-    #[error("{SYNC_FILE}: the name {0:?} has a /; a place belongs in paths")]
+    #[error("{SYNC_RULES_FILE}: the name {0:?} has a /; a place belongs in paths")]
     PathInName(String),
 }
 
@@ -290,7 +285,7 @@ impl SyncRules {
     ///
     /// The file cannot be read, or says something it should not.
     pub fn read(root: &Path) -> Result<Self, RulesError> {
-        let path = root.join(PROJECT_DIRECTORY).join(SYNC_FILE);
+        let path = root.join(PROJECT_DIRECTORY).join(SYNC_RULES_FILE);
         let rules = match fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -311,7 +306,7 @@ impl SyncRules {
     /// `/`.
     pub fn parse(text: &str) -> Result<Self, RulesError> {
         let file: SyncFile = toml::from_str(text).map_err(|error| RulesError::Parse {
-            path: SYNC_FILE.to_owned(),
+            path: SYNC_RULES_FILE.to_owned(),
             message: error.message().to_owned(),
         })?;
         let paths = file.leave.paths.iter().chain(&file.keep.paths);

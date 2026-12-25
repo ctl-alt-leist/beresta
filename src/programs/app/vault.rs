@@ -8,11 +8,11 @@
 //! whole, as the writer made it; a link to a folder is followed only when
 //! the writer opens it, so a link back up the tree is never walked.
 
+use beresta::files::PROJECT_DIRECTORY;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use beresta::project::order::sort_in_tree_order;
-use beresta::project::paths::PROJECT_DIRECTORY;
 
 /// How many files and folders a vault reads before it waits for the writer
 /// to open a folder: more than any writer's vault holds, and few enough to

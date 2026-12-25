@@ -9,8 +9,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::files::write_atomically;
 use crate::history::HistoryError;
-use crate::history::store::write_atomically;
 use crate::project::bibliography::Bibliography;
 
 /// The most suggestions a vocabulary offers for a word.
@@ -144,7 +144,7 @@ pub fn add_word(path: &Path, word: &str) -> Result<(), HistoryError> {
         std::fs::create_dir_all(folder).map_err(|source| HistoryError::io(folder, source))?;
     }
 
-    write_atomically(path, format!("{}\n", lines.join("\n")).as_bytes())
+    write_atomically(path, format!("{}\n", lines.join("\n")).as_bytes()).map_err(HistoryError::from)
 }
 
 /// A word as it is kept: with a typewriter apostrophe.

@@ -40,6 +40,14 @@ pub enum BuildError {
     },
 }
 
+impl From<crate::files::FileError> for BuildError {
+    fn from(error: crate::files::FileError) -> Self {
+        let crate::files::FileError { path, source } = error;
+
+        Self::Write { path, source }
+    }
+}
+
 /// A finished build.
 #[derive(Debug)]
 pub struct Build {
@@ -230,7 +238,7 @@ pub fn build_as(
     issues.extend(pdf_issues);
 
     let output = output_path(&target);
-    write_atomically(&output, &bytes)?;
+    crate::files::write_atomically(&output, &bytes)?;
 
     Ok(Build {
         output,
@@ -270,24 +278,6 @@ fn find_entry<'a>(entries: &'a [Entry], relative: &Path) -> Option<&'a Entry> {
             None
         }
     })
-}
-
-/// Writes `bytes` to a file beside `path` and moves it into place, so a
-/// reader never sees half a PDF.
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), BuildError> {
-    let mut temporary_name = path
-        .file_name()
-        .map_or_default(std::ffi::OsStr::to_os_string);
-    temporary_name.push(".partial");
-    let temporary = path.with_file_name(temporary_name);
-    let failure = |source| BuildError::Write {
-        path: path.to_path_buf(),
-        source,
-    };
-    std::fs::write(&temporary, bytes).map_err(failure)?;
-    std::fs::rename(&temporary, path).map_err(failure)?;
-
-    Ok(())
 }
 
 #[cfg(test)]

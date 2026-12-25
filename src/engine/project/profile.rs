@@ -19,21 +19,18 @@
 //! A profile says how a document is set, and names no file of any one
 //! document, so it can be handed from one writer, or one journal, to another.
 
+use crate::files::{
+    DEFAULTS_FOLDER, DOCUMENT_FILE, LEXICON_DIRECTORY, LIBRARY_FILE, OLD_LEXICON_FILE,
+    PROFILES_DIRECTORY, PROJECT_DIRECTORY, PROJECT_FILE,
+};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
-use crate::defaults::{self, BASE_TABLE, Builtin, DEFAULTS_FOLDER, Shelf};
+use crate::defaults::{self, BASE_TABLE, Builtin, Shelf};
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
-use crate::project::paths::{
-    DOCUMENT_FILE, LEXICON_DIRECTORY, LIBRARY_FILE, PROFILES_DIRECTORY, PROJECT_DIRECTORY,
-    PROJECT_FILE,
-};
-
-/// Where a project's lexicon was kept before it was a folder.
-const OLD_LEXICON_FILE: &str = "lexicon.txt";
 
 /// The profile used when neither `--as` nor `+document.toml` names one.
 pub const DEFAULT_PROFILE: &str = "article";

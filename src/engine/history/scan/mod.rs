@@ -3,15 +3,17 @@
 //! changed, and only those are read and hashed, so scanning an unchanged
 //! project reads no file.
 
+use crate::files::PROJECT_DIRECTORY;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::files::write_atomically;
 use crate::history::HistoryError;
-use crate::history::store::{ObjectName, Snapshot, Store, write_atomically};
-use crate::project::paths::{Membership, PROJECT_DIRECTORY};
+use crate::history::store::{ObjectName, Snapshot, Store};
+use crate::project::paths::Membership;
 use crate::project::unsynced::{Rule, SyncRules, is_package};
 
 /// What the index knows of one file.
@@ -123,6 +125,7 @@ impl Index {
         write_atomically(&store.directory().join(PENDING_FILE), pending.as_bytes())?;
 
         write_atomically(&store.directory().join(INDEX_FILE), text.as_bytes())
+            .map_err(HistoryError::from)
     }
 
     /// The snapshot the index describes: the folder's files, each pending
