@@ -6,8 +6,8 @@ import Foundation
 import UIKit
 
 final class Syncing {
-    /// How often a sync runs while the app is in front.
-    static let interval: TimeInterval = 60
+    /// How often a sync runs while the app is in front, as every surface syncs.
+    static let interval: TimeInterval = timing().syncInterval
 
     private let shell: Shell
     private let folder: URL
@@ -61,7 +61,7 @@ final class Syncing {
             let shell = shell
             let folder = folder
             // The light turns amber if the sync is still running then.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + timing().amberCheck) { [weak self] in
                 self?.synced()
             }
             queue.async { [weak self] in
@@ -84,7 +84,7 @@ final class Syncing {
 /// with no bytes in it; neither can be read until it is downloaded.
 enum Cloud {
     /// The longest a sync waits for iCloud to bring files down.
-    static let patience: TimeInterval = 30
+    static let patience: TimeInterval = timing().icloudPatience
 
     /// Asks iCloud to bring down every file under `folder` that it has not,
     /// and waits until they are here, or a while.

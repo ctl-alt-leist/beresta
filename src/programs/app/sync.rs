@@ -4,14 +4,9 @@
 //! writer: a conflict is recorded and counted, never announced.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use beresta::history::projects::{self, AGENT_LABEL, Sync};
 use beresta::history::{Device, Settings};
-
-/// How long apart the app syncs, while it is open: the background sync,
-/// when it runs, syncs as soon as anything changes.
-pub const INTERVAL: Duration = Duration::from_secs(60);
 
 /// What syncing came to, as the open vault sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

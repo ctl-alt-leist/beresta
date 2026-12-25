@@ -103,7 +103,7 @@ impl Default for Settings {
         Self {
             folder: None,
             projects: None,
-            session_minutes: 10,
+            session_minutes: crate::timing::SESSION_MINUTES,
             record: None,
         }
     }

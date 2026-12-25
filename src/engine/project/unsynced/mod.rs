@@ -18,14 +18,6 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-/// The size above which a file waits to sync until the writer keeps it or
-/// leaves it out, in megabytes, when `sync.toml` sets none: above anything
-/// a writer's notes, figures, or papers reach, so that only what was never
-/// meant to travel, an archive or a video or a dump of data, waits.
-pub const LARGE_MEGABYTES: u64 = 50;
-
-const MEGABYTE: u64 = 1024 * 1024;
-
 /// Why a built-in rule leaves a path out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -187,13 +179,13 @@ struct Large {
 impl Default for Large {
     fn default() -> Self {
         Self {
-            megabytes: LARGE_MEGABYTES,
+            megabytes: crate::limits::LARGE_MEGABYTES,
         }
     }
 }
 
 const fn large_megabytes() -> u64 {
-    LARGE_MEGABYTES
+    crate::limits::LARGE_MEGABYTES
 }
 
 /// The rule that leaves a path out, as a listing names it.
@@ -247,7 +239,7 @@ impl std::fmt::Display for Rule {
 pub fn megabytes(bytes: u64) -> String {
     // Sizes a writer meets are far inside f64's whole numbers.
     #[allow(clippy::cast_precision_loss)]
-    let amount = bytes as f64 / MEGABYTE as f64;
+    let amount = bytes as f64 / crate::limits::MEGABYTE as f64;
 
     if amount < 10.0 {
         format!("{amount:.1} MB")
@@ -272,7 +264,7 @@ impl Default for SyncRules {
         Self {
             leave: Lists::default(),
             keep: Lists::default(),
-            large: LARGE_MEGABYTES * MEGABYTE,
+            large: crate::limits::LARGE_MEGABYTES * crate::limits::MEGABYTE,
         }
     }
 }
@@ -319,7 +311,7 @@ impl SyncRules {
             (None, None) => Ok(Self {
                 leave: tidied(file.leave),
                 keep: tidied(file.keep),
-                large: file.large.megabytes.saturating_mul(MEGABYTE),
+                large: file.large.megabytes.saturating_mul(crate::limits::MEGABYTE),
             }),
         };
 

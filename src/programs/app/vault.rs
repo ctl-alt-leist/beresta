@@ -14,11 +14,6 @@ use std::path::{Path, PathBuf};
 
 use beresta::project::order::sort_in_tree_order;
 
-/// How many files and folders a vault reads before it waits for the writer
-/// to open a folder: more than any writer's vault holds, and few enough to
-/// read in a moment.
-pub const BOUND: usize = 10_000;
-
 /// A file or folder of the vault.
 #[allow(
     clippy::struct_excessive_bools,
@@ -84,7 +79,7 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// The vault at `root`, read now, breadth first up to [`BOUND`] files
+    /// The vault at `root`, read now, breadth first up to [`beresta::limits::VAULT_READ`] files
     /// and folders, a beresta project whole. Folders that cannot be read are
     /// shown empty.
     #[must_use]
@@ -96,7 +91,7 @@ impl Vault {
     /// in `opened` as well, as the tree shows them open.
     #[must_use]
     pub fn read_with(root: &Path, opened: &HashSet<PathBuf>) -> Self {
-        Self::read_within(root, opened, BOUND)
+        Self::read_within(root, opened, beresta::limits::VAULT_READ)
     }
 
     /// The vault at `root` read as [`Vault::read_with`] does, up to `bound`

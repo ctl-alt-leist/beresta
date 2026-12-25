@@ -17,10 +17,12 @@ pub mod files;
 pub mod history;
 pub mod issues;
 pub mod library;
+pub mod limits;
 pub mod log;
 pub mod problems;
 pub mod project;
 pub mod theme;
+pub mod timing;
 
 /// The engine's version, as the workspace declares it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

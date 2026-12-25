@@ -260,18 +260,13 @@ pub struct Sync {
     pub moved_from: Option<PathBuf>,
 }
 
-/// How many directories a search for projects looks in: more than any
-/// writer's folder of projects holds, and few enough that a folder of a
-/// hundred thousand, opened by chance, is searched in a moment.
-pub const SEARCHED: usize = 10_000;
-
 /// The projects under `folder`, the folder itself among them when it is
 /// one: each directory holding `.beresta/`, a project within another
 /// included, not looking into scratch or hidden directories, nor through a
-/// link. The search goes breadth first and looks in at most [`SEARCHED`] directories.
+/// link. The search goes breadth first and looks in at most [`crate::limits::PROJECTS_SEARCHED`] directories.
 #[must_use]
 pub fn projects(folder: &Path) -> Vec<PathBuf> {
-    projects_within(folder, SEARCHED)
+    projects_within(folder, crate::limits::PROJECTS_SEARCHED)
 }
 
 /// The projects under `folder`, as [`projects`] finds them, looking in at
