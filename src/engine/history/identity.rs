@@ -231,7 +231,7 @@ fn read_project_file(root: &Path) -> Result<Option<ProjectFile>, HistoryError> {
 }
 
 fn write_project_file(root: &Path, file: &ProjectFile) -> Result<(), HistoryError> {
-    let text = toml::to_string(file).map_err(|error| HistoryError::Settings(error.to_string()))?;
+    let text = toml::to_string(file)?;
 
     write_atomically(&project_file(root), text.as_bytes()).map_err(HistoryError::from)
 }

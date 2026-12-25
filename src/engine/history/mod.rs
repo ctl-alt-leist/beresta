@@ -32,6 +32,29 @@ use scan::{Index, scan};
 use storage::Storage;
 use store::{Log, LogEntry, ObjectName, Revision, Snapshot, Store};
 
+/// A folder the history needs, which a device may lack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    /// The configuration folder, which holds the device's sync settings.
+    Configuration,
+    /// The state folder, which holds the record of projects.
+    State,
+    /// The storage a project syncs through.
+    Storage,
+}
+
+impl std::fmt::Display for Folder {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Configuration => "configuration folder",
+            Self::State => "state folder",
+            Self::Storage => "folder to sync through",
+        };
+
+        formatter.write_str(name)
+    }
+}
+
 /// What can go wrong keeping or syncing the history.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -49,9 +72,32 @@ pub enum HistoryError {
     /// The project could not be found.
     #[error(transparent)]
     Project(#[from] ProjectError),
-    /// The history's settings could not be read or written.
-    #[error("the history settings: {0}")]
-    Settings(String),
+    /// A TOML file the history keeps could not be read.
+    #[error("{path} cannot be read: {source}")]
+    Toml {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong in it.
+        source: toml::de::Error,
+    },
+    /// A value could not be written as TOML.
+    #[error("cannot be written as TOML: {0}")]
+    Encode(#[from] toml::ser::Error),
+    /// A project's sync rules are not as they must be.
+    #[error(transparent)]
+    Rules(#[from] crate::project::unsynced::RulesError),
+    /// A folder the work needs is not there on this device.
+    #[error("there is no {0}")]
+    NoFolder(Folder),
+    /// Background sync was asked for off macOS, which alone runs it.
+    #[error("background sync is for macOS")]
+    NotOnMacos,
+    /// launchd would not start the background sync, saying this.
+    #[error("launchd would not start the background sync: {0}")]
+    Launchd(String),
+    /// The folders could not be watched, the watcher saying this.
+    #[error("the folders cannot be watched: {0}")]
+    Watch(String),
     /// A revision was asked for by a name that matches none, or several.
     #[error("no single revision is named {0}")]
     NoRevision(String),
@@ -138,7 +184,7 @@ impl Settings {
     pub fn save(&self) -> Result<(), HistoryError> {
         let path = crate::config::folder()
             .map(|folder| folder.join(DEVICE_SYNC_FILE))
-            .ok_or_else(|| HistoryError::Settings("no configuration folder".to_owned()))?;
+            .ok_or(HistoryError::NoFolder(Folder::Configuration))?;
         let written = Self {
             folder: self.folder.as_deref().map(to_home),
             projects: self.projects.as_deref().map(to_home),
@@ -1119,7 +1165,7 @@ impl History {
             None => SyncRules::read(&self.root),
         };
 
-        rules.map_err(|error| HistoryError::Settings(error.to_string()))
+        rules.map_err(HistoryError::from)
     }
 
     /// Leaves in storage every revision of this device's history that is
@@ -1322,7 +1368,10 @@ fn read_text(path: &Path) -> Result<String, HistoryError> {
 fn read_toml<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, HistoryError> {
     let read = if path.exists() {
         let text = read_text(path)?;
-        Some(toml::from_str(&text).map_err(|error| HistoryError::Settings(error.to_string()))?)
+        Some(toml::from_str(&text).map_err(|source| HistoryError::Toml {
+            path: path.to_path_buf(),
+            source,
+        })?)
     } else {
         None
     };
@@ -1331,7 +1380,7 @@ fn read_toml<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, His
 }
 
 fn write_toml<T: Serialize>(path: &Path, value: &T) -> Result<(), HistoryError> {
-    let text = toml::to_string(value).map_err(|error| HistoryError::Settings(error.to_string()))?;
+    let text = toml::to_string(value)?;
 
     write_atomically(path, text.as_bytes()).map_err(HistoryError::from)
 }
