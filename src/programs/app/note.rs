@@ -5,6 +5,8 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use beresta::history::merge::merge_text;
+
 use crate::find::MARK;
 use crate::keys::{Key, Modifiers};
 use std::time::{Duration, Instant};
@@ -130,6 +132,21 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: Modifiers) -> Action {
     }
 }
 
+/// Keeps `text`, another editor's version of the note at `path`, in the scratch folder
+/// `_outside` beside it, which nothing compiles or syncs; gives where, or none when it could
+/// not be written.
+fn keep_outside(path: &Path, text: &str) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let kept = path.parent()?.join(OUTSIDE_FOLDER).join(name);
+
+    beresta::history::store::write_atomically(&kept, text.as_bytes())
+        .ok()
+        .map(|()| kept)
+}
+
+/// The scratch folder beside a note where another editor's clashing version is kept.
+pub const OUTSIDE_FOLDER: &str = "_outside";
+
 /// What the editor holds of a file's `text`: all of it when the empty line
 /// after the last line break is shown, and otherwise the text without that
 /// break.
@@ -240,6 +257,9 @@ pub struct NotePane {
     pub scroll: f64,
     /// The text as last saved or read.
     saved: String,
+    /// Where another editor's version was kept, when its change and this one's touched the
+    /// same lines, until the workspace tells the writer.
+    pub kept_outside: Option<PathBuf>,
     /// When it is next saved, while it has changes not yet saved.
     pub save_due: Option<Instant>,
     /// When it was opened, from which the editor's clock counts.
@@ -378,6 +398,7 @@ impl NotePane {
             width,
             scroll: 0.0,
             saved,
+            kept_outside: None,
             save_due: None,
             opened: Instant::now(),
             goal_x: None,
@@ -684,10 +705,23 @@ impl NotePane {
         let on_disk = std::fs::read_to_string(&self.path)
             .ok()
             .map(|file| shown_text(&file, shows_final_line).to_owned());
-        let changed = on_disk.filter(|text| !self.is_dirty() && *text != self.saved);
-        if let Some(text) = &changed {
-            self.editor.set_text(text);
-            text.clone_into(&mut self.saved);
+        let changed = on_disk.filter(|text| *text != self.saved);
+        if let Some(outside) = &changed {
+            // The file is the truth, and another editor may have changed it while this one has
+            // edits not yet saved: the two are merged from the text both began with, so neither
+            // is lost. Where both changed the same lines the merge keeps this side's, and the
+            // other's whole file is kept beside the note for the writer to compare.
+            let text = if self.is_dirty() {
+                let (merged, is_clashed) = merge_text(&self.saved, self.editor.text(), outside);
+                if is_clashed {
+                    self.kept_outside = keep_outside(&self.path, outside);
+                }
+                merged
+            } else {
+                outside.clone()
+            };
+            self.editor.set_text(&text);
+            outside.clone_into(&mut self.saved);
             self.relayout();
         }
 
@@ -945,6 +979,9 @@ impl NotePane {
     /// A note that fails to save stays unsaved and is tried again at the
     /// next change or on closing.
     pub fn save(&mut self) {
+        // What another editor wrote since the last save or read is taken in first, so a save
+        // never writes over it, even before the watcher has told of it.
+        self.take_in_disk();
         let file = file_text(self.editor.text(), self.style.final_empty_line);
         let written = beresta::history::store::write_atomically(&self.path, file.as_bytes());
         if written.is_ok() {
@@ -1989,18 +2026,58 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_made_elsewhere_is_taken_in_unless_this_one_has_unsaved_changes() {
-        let (root, mut pane) = pane("one");
+    fn an_edit_made_elsewhere_is_taken_in_and_merged_with_unsaved_changes() {
+        let (root, mut pane) = pane("First line.\n\nSecond line.\n\nThird line.");
         let path = root.path().join("Note.md");
-        std::fs::write(&path, "one, changed elsewhere").expect("written");
+        std::fs::write(
+            &path,
+            "First line, from Helix.\n\nSecond line.\n\nThird line.\n",
+        )
+        .expect("written");
         assert!(pane.take_in_disk());
-        assert_eq!(pane.editor.text(), "one, changed elsewhere");
+        assert!(pane.editor.text().starts_with("First line, from Helix."));
         assert!(!pane.is_dirty());
         assert!(!pane.take_in_disk());
-        pane.key(Action::Type("!".to_owned()), Instant::now());
-        std::fs::write(&path, "changed again").expect("written");
-        assert!(!pane.take_in_disk());
-        assert!(pane.editor.text().contains('!') && !pane.editor.text().contains("again"));
+        // An edit here, not yet saved, and another there meanwhile: both stay.
+        let end = pane.editor.text().len();
+        pane.editor.select(end, end);
+        pane.key(Action::Type(" Here.".to_owned()), Instant::now());
+        std::fs::write(
+            &path,
+            "First line, from Helix.\n\nSecond, again.\n\nThird line.\n",
+        )
+        .expect("written");
+        assert!(pane.take_in_disk());
+        assert!(pane.editor.text().contains("Second, again."));
+        assert!(pane.editor.text().ends_with("Third line. Here."));
+        assert_eq!(pane.kept_outside, None, "no lines clashed");
+        // Saved before the watcher tells of a change, the change is still kept.
+        std::fs::write(
+            &path,
+            "First, third time.\n\nSecond, again.\n\nThird line.\n",
+        )
+        .expect("written");
+        pane.save();
+        let file = std::fs::read_to_string(&path).expect("read");
+        assert!(file.starts_with("First, third time.") && file.contains("Third line. Here."));
+    }
+
+    #[test]
+    fn where_both_editors_changed_one_line_the_other_version_is_kept_beside() {
+        let (root, mut pane) = pane("One line.");
+        let path = root.path().join("Note.md");
+        let end = pane.editor.text().len();
+        pane.editor.select(end, end);
+        pane.key(Action::Type(" Here.".to_owned()), Instant::now());
+        std::fs::write(&path, "One line, from Helix.\n").expect("written");
+        assert!(pane.take_in_disk());
+        assert_eq!(pane.editor.text(), "One line. Here.");
+        let kept = root.path().join(OUTSIDE_FOLDER).join("Note.md");
+        assert_eq!(pane.kept_outside.as_deref(), Some(kept.as_path()));
+        assert_eq!(
+            std::fs::read_to_string(&kept).expect("kept"),
+            "One line, from Helix."
+        );
     }
 
     #[test]

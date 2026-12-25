@@ -33,7 +33,7 @@ pub enum Chosen {
 
 impl Workspace {
     /// What a key does to the workspace; false when it does nothing. A key
-    /// that asks for a folder sets [`Workspace::wants_vault`] for the shell.
+    /// that asks for a folder asks [`Effect::ChooseVault`] of the shell.
     pub fn key(&mut self, press: &Press, clipboard: &mut dyn Clipboard) -> bool {
         let modifiers = press.modifiers;
         let command = modifiers.command || modifiers.control;
@@ -109,7 +109,7 @@ impl Workspace {
             library_key(self, press, command);
             true
         } else if is_open_vault_key {
-            self.wants_vault = true;
+            self.ask(crate::workspace::Effect::ChooseVault);
             true
         } else if is_quick_open_key {
             self.show_quick_open();
@@ -488,12 +488,16 @@ pub(crate) mod tests {
         assert!(workspace.key(&Press::of("c", COMMAND), &mut clipboard));
         assert_eq!(clipboard.0.as_deref(), Some("Text."));
 
-        assert!(!workspace.wants_vault);
+        assert_eq!(workspace.take_effects(), []);
         assert_eq!(
             workspace.choose(Choice::OpenVault, &mut clipboard),
             Chosen::Done(true)
         );
-        assert!(workspace.wants_vault, "the shell is asked for a folder");
+        assert_eq!(
+            workspace.take_effects(),
+            [crate::workspace::Effect::ChooseVault],
+            "the shell is asked for a folder"
+        );
 
         assert_eq!(
             workspace.choose(Choice::ZoomIn, &mut clipboard),
