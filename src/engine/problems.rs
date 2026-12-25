@@ -5,6 +5,7 @@
 //! titles that disagree, fonts only this device has, and files too large
 //! to sync unasked.
 
+use crate::document::format::syntax::line_of;
 use crate::document::format::{lint, wrap};
 use crate::document::layout::fonts::{self, FontBook};
 use crate::document::layout::style::Style;
@@ -105,8 +106,7 @@ fn html_figures(project: &Project, document: &Document) -> Vec<Issue> {
                         if html.trim_start().to_lowercase().starts_with("<figure"))
                 })
                 .map(move |block| {
-                    let before = note.source.get(..block.span.start).unwrap_or_default();
-                    let line = before.matches('\n').count() + 1;
+                    let line = line_of(&note.source, block.span.start);
                     Issue::at(
                         origin.clone(),
                         line,

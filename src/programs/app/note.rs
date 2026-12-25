@@ -1290,13 +1290,9 @@ impl NotePane {
     pub fn line_and_column(&self) -> (usize, usize) {
         let text = self.editor.text();
         let head = self.editor.selection().main().head.min(text.len());
-        let before = &text[..head];
-        let line_start = before.rfind('\n').map_or(0, |found| found + 1);
+        let line = beresta::editor::text::line_at(text, head);
 
-        (
-            before.matches('\n').count() + 1,
-            before[line_start..].chars().count() + 1,
-        )
+        (line.number, text[line.from..head].chars().count() + 1)
     }
 
     /// What is drawn: `marks` and the selection behind the text, the

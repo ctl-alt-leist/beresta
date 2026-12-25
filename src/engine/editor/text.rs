@@ -1,6 +1,7 @@
 //! Positions in a note's text: lines, words, and characters, as byte offsets
 //! that always fall on character boundaries.
 
+use crate::document::format::syntax::line_of;
 use std::ops::Range;
 
 /// One line of the text, without its line break.
@@ -32,7 +33,7 @@ impl Line {
 #[must_use]
 pub fn line_at(text: &str, position: usize) -> Line {
     let (from, to) = line_ends(text, position);
-    let number = 1 + text[..from].matches('\n').count();
+    let number = line_of(text, from);
 
     Line { number, from, to }
 }
