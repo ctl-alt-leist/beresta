@@ -45,18 +45,18 @@ impl Workspace {
         } else if let Some(choice @ (Choice::Lighter | Choice::Darker)) = choice {
             // The appearance steps whatever else is open, the devices card too.
             self.perform(choice)
-        } else if self.devices.is_some() {
+        } else if self.devices().is_some() {
             // The card takes every key; Escape closes it.
             if press.key == Key::Named(NamedKey::Escape) {
-                self.devices = None;
+                self.overlay = None;
             }
             true
-        } else if self.quick_open.is_some() {
+        } else if self.quick_open().is_some() {
             quick_open_key(self, press);
             true
-        } else if self.context_menu.is_some() && !command {
+        } else if self.context_menu().is_some() && !command {
             // A key closes the context menu and does nothing more.
-            self.context_menu = None;
+            self.overlay = None;
             true
         } else if self.sidebar.renaming.is_some() && !command {
             rename_key(self, press);
@@ -265,8 +265,8 @@ pub fn page_key(view: &mut PageView, press: &Press) -> bool {
 /// What a key does with the quick open panel up: it types into its field,
 /// moves the choice, opens the note chosen, or closes the panel.
 fn quick_open_key(workspace: &mut Workspace, press: &Press) {
-    match (&press.key, workspace.quick_open.as_mut()) {
-        (Key::Named(NamedKey::Escape), _) => workspace.quick_open = None,
+    match (&press.key, workspace.quick_open_mut()) {
+        (Key::Named(NamedKey::Escape), _) => workspace.overlay = None,
         (Key::Named(NamedKey::Enter), Some(panel)) => {
             let selected = panel.selected;
             workspace.choose_quick_open(selected);
