@@ -848,6 +848,65 @@ fn a_project_gone_from_a_device_and_stopped_on_another_is_let_go() {
 }
 
 #[test]
+fn a_file_too_large_waits_until_the_writer_keeps_it() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let real = fs::canonicalize(place.path()).expect("real");
+    let base = real.as_path();
+    let folder = base.join("cloud");
+    let (desk, pad) = (named("desk"), named("pad"));
+    let on_desk = settings(&folder, &base.join("Desk"), &base.join("desk state"));
+    let on_pad = settings(&folder, &base.join("Pad"), &base.join("pad state"));
+    let paper = base.join("Desk/Gauge Fields");
+    let megabyte = vec![b'x'; 1024 * 1024];
+    fs::create_dir_all(paper.join(".beresta")).expect("a project");
+    fs::create_dir_all(paper.join("+code")).expect("a folder");
+    fs::write(paper.join(".beresta/sync.toml"), "[large]\nmegabytes = 1\n").expect("rules");
+    fs::write(paper.join("1. Fibers.md"), NOTE).expect("written");
+    fs::write(paper.join("+code/run.csv"), b"t,x\n").expect("written");
+    start(&on_desk, &desk, &paper).expect("started");
+    drop(sync_all(&on_desk, &desk));
+    let arrived = join(&on_pad, &pad).expect("joined").remove(0);
+    drop(sync_all(&on_pad, &pad));
+    assert!(arrived.join("+code/run.csv").is_file());
+
+    // A large file made, and a small one grown large: neither goes, and what
+    // went of the small one before stays as it was.
+    fs::write(
+        paper.join("+code/movie.mp4"),
+        [megabyte.as_slice(), b"!"].concat(),
+    )
+    .expect("made");
+    fs::write(
+        paper.join("+code/run.csv"),
+        [megabyte.as_slice(), b"!"].concat(),
+    )
+    .expect("grown");
+    drop(sync_all(&on_desk, &desk));
+    drop(sync_all(&on_pad, &pad));
+    assert!(!arrived.join("+code/movie.mp4").exists(), "it waits");
+    assert_eq!(
+        fs::read(arrived.join("+code/run.csv")).expect("kept"),
+        b"t,x\n"
+    );
+    let held: Vec<String> = beresta::history::scan::held(&paper)
+        .expect("listed")
+        .into_iter()
+        .map(|(path, _, _)| path)
+        .collect();
+    assert_eq!(held, ["+code/movie.mp4", "+code/run.csv"]);
+
+    // Kept, it goes.
+    fs::write(
+        paper.join(".beresta/sync.toml"),
+        "[large]\nmegabytes = 1\n\n[keep]\npaths = [\"+code/movie.mp4\"]\n",
+    )
+    .expect("kept");
+    drop(sync_all(&on_desk, &desk));
+    drop(sync_all(&on_pad, &pad));
+    assert!(arrived.join("+code/movie.mp4").is_file(), "it goes");
+}
+
+#[test]
 fn a_project_made_by_hand_in_the_projects_folder_starts_syncing() {
     let place = tempfile::tempdir().expect("a temporary directory");
     let real = fs::canonicalize(place.path()).expect("real");

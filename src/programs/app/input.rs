@@ -85,6 +85,9 @@ impl Workspace {
         } else if letter == "h" && modifiers.shift {
             self.toggle_outline();
             true
+        } else if letter == "k" && modifiers.shift {
+            self.toggle_problems();
+            true
         } else if letter == "l" && modifiers.shift {
             self.toggle_library();
             true

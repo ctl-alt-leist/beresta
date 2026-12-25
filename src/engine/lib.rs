@@ -17,6 +17,7 @@ pub mod history;
 pub mod issues;
 pub mod library;
 pub mod log;
+pub mod problems;
 pub mod project;
 pub mod theme;
 

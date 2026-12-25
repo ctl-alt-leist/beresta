@@ -279,6 +279,7 @@ impl Choice {
             Self::Panel(Panel::Files) => Deed::Show(View::Panel(Panel::Files)),
             Self::Panel(Panel::Outline) => press("h", COMMAND | shift),
             Self::Panel(Panel::Search) => press("f", COMMAND | shift),
+            Self::Panel(Panel::Problems) => press("k", COMMAND | shift),
             Self::Desk(Desk::Editor) => press("e", COMMAND | shift),
             Self::Desk(Desk::Pages) => press("p", COMMAND | shift),
             Self::Desk(Desk::Reader) => press("r", COMMAND | shift),
@@ -491,6 +492,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Mark("Files", Choice::Panel(Panel::Files)),
                         Mark("Outline", Choice::Panel(Panel::Outline)),
                         Mark("Search", Choice::Panel(Panel::Search)),
+                        Mark("Problems", Choice::Panel(Panel::Problems)),
                     ],
                 ),
                 Menu(

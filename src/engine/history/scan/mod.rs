@@ -198,8 +198,15 @@ impl Index {
 ///
 /// A directory or a changed file cannot be read, or a blob stored.
 pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, HistoryError> {
-    let mut found = BTreeMap::new();
-    for (path, file) in shared_files(root)? {
+    let (files, left) = walk(root)?;
+    // A file held back for its size keeps what synced of it before, so it
+    // is never taken for deleted, and it is not read while it waits.
+    let mut found: BTreeMap<String, IndexEntry> = left
+        .iter()
+        .filter(|(_, rule)| matches!(rule, Rule::Large { .. }))
+        .filter_map(|(path, _)| index.entries.get(path).map(|entry| (path.clone(), *entry)))
+        .collect();
+    for (path, file) in files {
         let metadata = fs::metadata(&file).map_err(|source| HistoryError::io(&file, source))?;
         let known = index.entries.get(&path).filter(|entry| {
             entry.modified != 0
@@ -236,6 +243,24 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
 /// A directory cannot be read, or the project's sync rules.
 pub fn shared_files(root: &Path) -> Result<Vec<(String, PathBuf)>, HistoryError> {
     walk(root).map(|(files, _)| files)
+}
+
+/// The files of the project held back for their size, each with its size
+/// and the limit, until the writer keeps them or leaves them out.
+///
+/// # Errors
+///
+/// A directory cannot be read, or the project's sync rules.
+pub fn held(root: &Path) -> Result<Vec<(String, u64, u64)>, HistoryError> {
+    let held = unsynced(root)?
+        .into_iter()
+        .filter_map(|(path, rule)| match rule {
+            Rule::Large { size, limit } => Some((path, size, limit)),
+            _ => None,
+        })
+        .collect();
+
+    Ok(held)
 }
 
 /// What the project leaves out of its sync, by its sync rules or by the
@@ -287,6 +312,10 @@ fn walk(root: &Path) -> Result<Walked, HistoryError> {
                     .is_shared()
                     .then(|| rules.left_out(&path, package_from))
                     .flatten()
+                    .or_else(|| {
+                        let size = entry.metadata().ok().filter(|_| is_file)?.len();
+                        rules.held(&path, size).filter(|_| membership.is_shared())
+                    })
             };
             // `.beresta/` is the device's own, but the profiles in it are
             // shared, so it is opened while its other directories are not;

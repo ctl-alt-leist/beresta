@@ -97,7 +97,7 @@ mod tests {
         };
         let project = Project::open(root.path(), None).expect("it opens");
         assert!(
-            check(&project).contains("line 3 runs past 12"),
+            check(&project).contains("Note.md:3: the line runs past 12"),
             "{}",
             check(&project)
         );

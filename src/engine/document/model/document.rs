@@ -349,7 +349,11 @@ impl Document {
         let mut issues = Vec::new();
 
         for document_note in &self.notes {
-            let origin = document_note.place.relative.display().to_string();
+            let origin = project
+                .root
+                .join(&document_note.place.relative)
+                .display()
+                .to_string();
             for (span, key) in cited_keys(&document_note.note) {
                 let is_document_reference = DOCUMENT_REFERENCE_PREFIXES
                     .iter()
@@ -369,10 +373,7 @@ impl Document {
                     } else {
                         "the bibliography has no entry"
                     };
-                    issues.push(Issue::new(
-                        format!("{origin}:{line}"),
-                        format!("{what} {key}"),
-                    ));
+                    issues.push(Issue::at(origin.clone(), line, format!("{what} {key}")));
                 }
             }
         }
