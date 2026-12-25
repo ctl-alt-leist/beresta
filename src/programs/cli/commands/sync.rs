@@ -8,7 +8,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use beresta::history::merge::{Conflict, ConflictKind};
 use beresta::history::projects::{self, AGENT_LABEL, Outcome, Sync};
@@ -17,14 +16,6 @@ use beresta::project::find_root;
 use beresta::project::paths::Membership;
 use beresta::project::unsynced::SyncRules;
 use notify::{RecursiveMode, Watcher as _};
-
-/// How long a burst of changes must fall quiet before it is synced: a
-/// script writing ten figures syncs once, not ten times.
-const QUIET: Duration = Duration::from_secs(1);
-
-/// How long the background sync waits with nothing changing before it
-/// syncs anyway, in case a change went unannounced.
-const FALLBACK: Duration = Duration::from_secs(600);
 
 /// Syncs the project holding `path`, or with none every project this
 /// device syncs, and says what came of it.
@@ -186,8 +177,10 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
 /// The paths changed from the first change on until the changes fall quiet;
 /// none when nothing changes for the fallback's time.
 fn gather(receiver: &mpsc::Receiver<Vec<PathBuf>>) -> Vec<PathBuf> {
-    let mut changed = receiver.recv_timeout(FALLBACK).unwrap_or_default();
-    while let Ok(more) = receiver.recv_timeout(QUIET) {
+    let mut changed = receiver
+        .recv_timeout(beresta::timing::AGENT_FALLBACK)
+        .unwrap_or_default();
+    while let Ok(more) = receiver.recv_timeout(beresta::timing::AGENT_QUIET) {
         changed.extend(more);
     }
 

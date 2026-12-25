@@ -5,21 +5,11 @@
 //! with the count while conflicts are left. A sync that did nothing, and
 //! that the writer did not ask for, lights nothing.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use beresta::document::layout::units::Color;
 
 use crate::sync::Outcome;
-
-/// How long a sync runs before the amber shows, so a quick one goes
-/// straight to green.
-pub const AMBER_AFTER: Duration = Duration::from_millis(500);
-/// How long the green stays.
-pub const GREEN_FOR: Duration = Duration::from_secs(5);
-/// How long the green takes to fade.
-pub const FADE: Duration = Duration::from_millis(500);
-/// How often the fade is drawn.
-const FADE_STEP: Duration = Duration::from_millis(33);
 
 /// Working, and waiting.
 pub const AMBER: Color = Color {
@@ -120,15 +110,18 @@ impl SyncLight {
     pub fn shown(&self, now: Instant) -> Option<(Lamp, f32)> {
         let working = self
             .began
-            .filter(|(began, _)| now.saturating_duration_since(*began) >= AMBER_AFTER)
+            .filter(|(began, _)| {
+                now.saturating_duration_since(*began) >= crate::timing::AMBER_AFTER
+            })
             .map(|_| (Lamp::Working, 1.0));
         let left = self.left.and_then(|(lamp, ended)| {
             let since = now.saturating_duration_since(ended);
             match lamp {
-                Lamp::Done if since >= GREEN_FOR + FADE => None,
-                Lamp::Done if since >= GREEN_FOR => Some((
+                Lamp::Done if since >= crate::timing::GREEN_FOR + crate::timing::FADE => None,
+                Lamp::Done if since >= crate::timing::GREEN_FOR => Some((
                     lamp,
-                    1.0 - since.saturating_sub(GREEN_FOR).as_secs_f32() / FADE.as_secs_f32(),
+                    1.0 - since.saturating_sub(crate::timing::GREEN_FOR).as_secs_f32()
+                        / crate::timing::FADE.as_secs_f32(),
                 )),
                 _ => Some((lamp, 1.0)),
             }
@@ -143,13 +136,15 @@ impl SyncLight {
     pub fn next_change(&self, now: Instant) -> Option<Instant> {
         let amber = self
             .began
-            .map(|(began, _)| began + AMBER_AFTER)
+            .map(|(began, _)| began + crate::timing::AMBER_AFTER)
             .filter(|at| *at > now);
         let green = self.left.and_then(|(lamp, ended)| {
-            let fade_from = ended + GREEN_FOR;
+            let fade_from = ended + crate::timing::GREEN_FOR;
             match lamp {
                 Lamp::Done if now < fade_from => Some(fade_from),
-                Lamp::Done if now < fade_from + FADE => Some(now + FADE_STEP),
+                Lamp::Done if now < fade_from + crate::timing::FADE => {
+                    Some(now + crate::timing::FADE_STEP)
+                }
                 _ => None,
             }
         });
@@ -191,6 +186,7 @@ pub fn faded(color: Color, ground: Color, strength: f32) -> Color {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::Duration;
 
     fn after(start: Instant, millis: u64) -> Instant {
         start + Duration::from_millis(millis)

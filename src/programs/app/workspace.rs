@@ -7,7 +7,7 @@
 use beresta::files::{DOCUMENT_FILE, LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use beresta::document::layout::pages::{Item, Page};
 use beresta::document::layout::units::Color;
@@ -286,9 +286,6 @@ pub enum Control {
     Appearance,
 }
 
-/// How long apart, and how far, two presses may be to count as one double
-/// or triple click.
-const CLICK_INTERVAL: Duration = Duration::from_millis(500);
 const CLICK_DISTANCE: f32 = 4.0;
 
 /// How far the pointer must move, held, before it drags a selection, so a
@@ -2001,7 +1998,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|pane| column.0 < 0.0 || column.0 > pane.measure());
         let follows = self.clicks.filter(|clicks| {
-            now.saturating_duration_since(clicks.time) < CLICK_INTERVAL
+            now.saturating_duration_since(clicks.time) < crate::timing::CLICK_INTERVAL
                 && (clicks.point.0 - point.0).hypot(clicks.point.1 - point.1) < CLICK_DISTANCE
         });
 
@@ -3363,6 +3360,7 @@ mod tests {
     use crate::vault::tests::vault_of;
     use beresta::document::layout::pages::Item;
     use beresta::library::Shelf;
+    use std::time::Duration;
 
     fn workspace(files: &[&str]) -> (tempfile::TempDir, Workspace) {
         let root = vault_of(files);

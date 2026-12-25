@@ -10,7 +10,7 @@ use beresta::history::merge::merge_text;
 
 use crate::find::MARK;
 use crate::keys::{Key, Modifiers};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::reading::Reading;
 use beresta::document::format::wrap::DEFAULT_LINE_LENGTH;
@@ -67,10 +67,6 @@ pub const MISSPELLED: Color = Color {
 /// The step between the dots under a misspelled word, and a dot's size.
 const DOT_STEP: f32 = 3.0;
 const DOT: f32 = 1.5;
-
-/// How long after the last change a note is saved: long enough that a
-/// burst of typing is one write, short enough that little is ever unsaved.
-pub const AUTOSAVE: Duration = Duration::from_millis(600);
 
 /// What a key does in a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,7 +454,7 @@ impl NotePane {
     /// After a change at `now`: laid out again, and a save put off until
     /// the writer pauses.
     fn changed(&mut self, now: Instant) {
-        self.save_due = self.is_dirty().then_some(now + AUTOSAVE);
+        self.save_due = self.is_dirty().then_some(now + beresta::timing::AUTOSAVE);
         self.relayout();
     }
 
@@ -1945,10 +1941,10 @@ mod tests {
         let (root, mut pane) = pane("one");
         let start = Instant::now();
         pane.key(Action::Type("!".to_owned()), start);
-        let later = start + AUTOSAVE / 2;
+        let later = start + beresta::timing::AUTOSAVE / 2;
         pane.key(Action::Type("?".to_owned()), later);
-        assert!(!pane.save_if_due(start + AUTOSAVE));
-        assert!(pane.save_if_due(later + AUTOSAVE));
+        assert!(!pane.save_if_due(start + beresta::timing::AUTOSAVE));
+        assert!(pane.save_if_due(later + beresta::timing::AUTOSAVE));
         let written = std::fs::read_to_string(root.path().join("Note.md")).expect("it reads");
         assert_eq!(written, format!("{}\n", pane.editor.text()));
         assert_eq!(pane.save_due, None);
@@ -1995,7 +1991,10 @@ mod tests {
         let (_root, mut pane) = pane("one");
         let start = Instant::now();
         pane.key(Action::Type("!".to_owned()), start);
-        pane.key(Action::Run(Command::Undo), start + AUTOSAVE / 4);
+        pane.key(
+            Action::Run(Command::Undo),
+            start + beresta::timing::AUTOSAVE / 4,
+        );
         assert!(!pane.is_dirty());
         assert_eq!(pane.save_due, None);
     }
@@ -2005,8 +2004,14 @@ mod tests {
         let (_root, mut pane) = pane("");
         let start = Instant::now();
         pane.key(Action::Type("a".to_owned()), start);
-        pane.key(Action::Type("b".to_owned()), start + 4 * AUTOSAVE);
-        pane.key(Action::Run(Command::Undo), start + 5 * AUTOSAVE);
+        pane.key(
+            Action::Type("b".to_owned()),
+            start + 4 * beresta::timing::AUTOSAVE,
+        );
+        pane.key(
+            Action::Run(Command::Undo),
+            start + 5 * beresta::timing::AUTOSAVE,
+        );
         assert_eq!(pane.editor.text(), "a");
     }
 
@@ -2016,7 +2021,7 @@ mod tests {
         let now = Instant::now();
         pane.editor.select(0, 4);
         assert_eq!(pane.cut(now), "one ");
-        assert_eq!(pane.save_due, Some(now + AUTOSAVE));
+        assert_eq!(pane.save_due, Some(now + beresta::timing::AUTOSAVE));
         pane.editor.select(3, 3);
         pane.paste(" one", now);
         assert_eq!(pane.editor.text(), "two one");

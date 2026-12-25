@@ -1109,6 +1109,31 @@ pub fn write_log(line: &str) {
     beresta::log::write(line);
 }
 
+/// How the iPad keeps time with the other surfaces, in seconds, from the engine's and the
+/// app's hubs, so its syncs and its light keep the same time as the Mac's.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Timing {
+    /// How long apart syncs run while the app is in front.
+    pub sync_interval: f64,
+    /// When to draw the light again after a sync begins: a moment after it turns amber, so a
+    /// sync still running then is drawn amber.
+    pub amber_check: f64,
+    /// How long a sync waits for iCloud to bring files down.
+    pub icloud_patience: f64,
+}
+
+/// How the iPad keeps time.
+#[uniffi::export]
+#[must_use]
+pub fn timing() -> Timing {
+    Timing {
+        sync_interval: beresta::timing::SYNC_INTERVAL.as_secs_f64(),
+        amber_check: (beresta_app::timing::AMBER_AFTER + beresta_app::timing::DRAW_MARGIN)
+            .as_secs_f64(),
+        icloud_patience: beresta::timing::ICLOUD_PATIENCE.as_secs_f64(),
+    }
+}
+
 /// The version of beresta the shell is built from.
 #[uniffi::export]
 #[must_use]

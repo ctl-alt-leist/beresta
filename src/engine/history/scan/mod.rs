@@ -39,10 +39,6 @@ pub struct Index {
     pub pending: BTreeMap<String, ObjectName>,
 }
 
-/// A file modified this recently may change again within the same tick of
-/// its clock, so it is read again on the next scan.
-const RECENT_NANOSECONDS: u64 = 2_000_000_000;
-
 const INDEX_FILE: &str = "index";
 const PENDING_FILE: &str = "pending";
 
@@ -376,7 +372,9 @@ fn trusted_time(metadata: &fs::Metadata) -> u64 {
             u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
         });
 
-    if now.saturating_sub(modified) < RECENT_NANOSECONDS {
+    if now.saturating_sub(modified)
+        < u64::try_from(crate::timing::RECENT_CHANGE.as_nanos()).unwrap_or(u64::MAX)
+    {
         0
     } else {
         modified

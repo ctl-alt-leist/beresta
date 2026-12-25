@@ -302,7 +302,7 @@ impl App {
             });
         }
         // Until the sync comes back, none is due.
-        self.next_sync = Some(Instant::now() + sync::INTERVAL);
+        self.next_sync = Some(Instant::now() + beresta::timing::SYNC_INTERVAL);
     }
 
     /// Has the open vault's projects sync `when` says: through the device's
@@ -944,7 +944,7 @@ impl ApplicationHandler<Wake> for App {
             }
             Wake::Synced(vault, outcome) => {
                 self.is_syncing = false;
-                self.next_sync = Some(Instant::now() + sync::INTERVAL);
+                self.next_sync = Some(Instant::now() + beresta::timing::SYNC_INTERVAL);
                 if let Mode::Workspace(workspace) = &mut self.mode
                     && workspace.vault.root == vault
                 {

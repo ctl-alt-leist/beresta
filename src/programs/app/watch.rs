@@ -4,13 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher as _};
-
-/// How long changes are gathered after the first before they are taken
-/// in: a twentieth of a second, as in the earlier editor.
-pub const GATHER: Duration = Duration::from_millis(50);
 
 /// A vault being watched; the watching stops when this is dropped.
 pub struct Watcher {
@@ -38,7 +33,7 @@ pub fn watch(
     std::thread::spawn(move || {
         while let Ok(first) = receiver.recv() {
             let mut batch = first;
-            while let Ok(more) = receiver.recv_timeout(GATHER) {
+            while let Ok(more) = receiver.recv_timeout(beresta::timing::WATCH_GATHER) {
                 batch.extend(more);
             }
             batch.sort();
@@ -53,6 +48,7 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn a_file_written_in_the_vault_is_delivered() {
