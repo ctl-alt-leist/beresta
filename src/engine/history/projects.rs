@@ -22,7 +22,7 @@ use crate::history::identity::{
     project_id, project_syncs, says_syncs, set_project_id, set_project_syncs,
 };
 use crate::history::merge::Conflict;
-use crate::history::storage::{FolderStorage, Storage};
+use crate::history::storage::{Storage, SyncFolder};
 use crate::history::store::{Log, Revision, Snapshot};
 use crate::history::{
     Device, Folder, History, HistoryError, Settings, SyncReport, from_home, to_home,
@@ -394,8 +394,8 @@ pub fn locate(
 /// taken, since letting a missing project go only takes it off this
 /// device's record. A project storage says nothing of is not stopped.
 fn is_stopped_in_storage(settings: &Settings, id: &str) -> bool {
-    let says = settings.storage_of(id).and_then(|folder| {
-        let storage = FolderStorage::new(&folder);
+    let says = settings.sync_folder().and_then(|shared| {
+        let storage = shared.storage_of(id);
         let get = |key: &str| storage.get(key).ok().flatten();
         let says_of = |revision: &Revision| {
             let snapshot = Snapshot::decode(&get(&revision.snapshot.key())?).ok()?;
@@ -527,10 +527,11 @@ type Done = (SyncReport, Vec<Conflict>, Option<PathBuf>);
 fn synced(settings: &Settings, device: &Device, root: &Path) -> Result<Done, HistoryError> {
     let mut history = History::open_as(root, device.clone(), settings.clone())?;
     let storage = settings
-        .storage_of(history.project())
+        .sync_folder()
+        .map(|shared| shared.storage_of(history.project()))
         .ok_or(HistoryError::NoFolder(Folder::Storage))?;
     let place = place_of(settings, history.root());
-    let report = history.sync(&FolderStorage::new(&storage), place.as_deref())?;
+    let report = history.sync(&storage, place.as_deref())?;
     let left = history.conflicts()?;
     // Only a project in the projects folder follows, and only to a place in
     // it that is free.
@@ -655,25 +656,14 @@ fn start_unstarted(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>,
 /// The sync folder cannot be read, or the record written.
 pub fn join(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>, HistoryError> {
     Synced::change(settings, |synced| {
-        let shared: Vec<PathBuf> = settings
-            .folder()
-            .and_then(|folder| fs::read_dir(folder).ok())
-            .map_or_else(Vec::new, |items| {
-                items
-                    .filter_map(Result::ok)
-                    .map(|item| item.path())
-                    .collect()
-            });
+        let shared = settings.sync_folder();
+        let ids = shared.as_ref().map_or_else(Vec::new, SyncFolder::projects);
         let mut joined = Vec::new();
-        for (storage_folder, home) in shared
-            .iter()
-            .filter(|path| path.is_dir() && is_searched(path))
-            .filter_map(|path| settings.projects_folder().map(|home| (path, home)))
-        {
-            let id = storage_folder
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            let storage = FolderStorage::new(storage_folder);
+        for (id, home, shared) in ids.into_iter().filter_map(|id| {
+            let home = settings.projects_folder()?;
+            Some((id, home, shared.as_ref()?))
+        }) {
+            let storage = shared.storage_of(&id);
             let logs = storage.list("logs/")?;
             let had = logs.contains(&format!("logs/{}", device.id));
             let place = if synced.projects.contains_key(&id) || had {

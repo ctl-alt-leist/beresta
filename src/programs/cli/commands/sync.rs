@@ -126,12 +126,10 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
                     .is_none_or(|folder| !root.starts_with(folder))
             })
             .collect();
-        for watched in settings
-            .folder
-            .iter()
-            .chain(&settings.projects)
-            .chain(&outside)
-        {
+        let shared = settings
+            .sync_folder()
+            .map(|shared| shared.watched().to_path_buf());
+        for watched in shared.iter().chain(&settings.projects).chain(&outside) {
             watcher
                 .watch(watched, RecursiveMode::Recursive)
                 .map_err(|error| watch_error(&error))?;

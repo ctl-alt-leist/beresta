@@ -105,11 +105,8 @@ pub fn sync_touched(settings: &Settings, device: &Device, changed: &[PathBuf]) -
     let mut is_new = false;
     for path in changed {
         let shared_id = settings
-            .folder
-            .as_ref()
-            .and_then(|folder| path.strip_prefix(folder).ok())
-            .and_then(|within| within.components().next())
-            .map(|first| first.as_os_str().to_string_lossy().into_owned());
+            .sync_folder()
+            .and_then(|shared| shared.project_of(path));
         let synced_root = located
             .iter()
             .filter_map(|(_, _, now)| now.as_ref())
