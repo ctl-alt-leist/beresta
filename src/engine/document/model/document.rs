@@ -10,7 +10,7 @@ use crate::document::model::numbering::{
     Counts, NoteNumbers, NumberingSettings, number_note, outermost_level,
 };
 use crate::document::model::{
-    Block, Inline, InlineKind, Note, read_note, read_parsed_note, reference_key,
+    Block, BlockKind, Inline, InlineKind, Note, read_note, read_parsed_note, reference_key,
 };
 use crate::issues::Issue;
 use crate::project::{NotePlace, Project, ProjectError};
@@ -85,6 +85,9 @@ pub struct Document {
     pub citation_style: CitationStyle,
     /// The number of each work cited, in the order works are first cited.
     pub citation_numbers: BTreeMap<String, usize>,
+    /// The number each footnote prints with, as [`number_footnotes`] gives it: every
+    /// view of the document, the pages and the editor, prints these.
+    pub footnote_numbers: BTreeMap<String, usize>,
     /// The compiled level a note at the document's top takes when the
     /// document has several: 1, a chapter, or 2, a section, from
     /// `[typography.headings] first_level`.
@@ -174,12 +177,15 @@ impl Document {
 
         let references = gather_references(&notes);
         let citation_numbers = number_citations(&notes);
+        let footnote_numbers =
+            number_footnotes(notes.iter().map(|document_note| &document_note.note));
         let mut document = Self {
             notes,
             references,
             numbering,
             citation_style: CitationStyle::from_profile(&project.profile),
             citation_numbers,
+            footnote_numbers,
             first_level,
             issues: Vec::new(),
         };
@@ -230,6 +236,8 @@ impl Document {
         }
         self.references = gather_references(&self.notes);
         self.citation_numbers = number_citations(&self.notes);
+        self.footnote_numbers =
+            number_footnotes(self.notes.iter().map(|document_note| &document_note.note));
     }
 
     /// What a citation of `keys` prints: references into the document by
@@ -290,23 +298,6 @@ impl Document {
             .collect();
 
         Some(keys).filter(|keys| !keys.is_empty())
-    }
-
-    /// The number each footnote cited in the notes before place `index`
-    /// prints with, counted in the order footnotes are first cited, as the
-    /// pages number them; a note's own footnotes continue the count.
-    #[must_use]
-    pub fn footnote_numbers_before(&self, index: usize) -> BTreeMap<String, usize> {
-        let mut numbers = BTreeMap::new();
-        for document_note in self.notes.iter().take(index) {
-            for block in document_note.note.each_block() {
-                for inline in block_inlines(block) {
-                    collect_footnotes(inline, &mut numbers);
-                }
-            }
-        }
-
-        numbers
     }
 
     /// What a reference into the document prints, if anything has its name.
@@ -461,12 +452,59 @@ fn collect_cited(inline: &Inline, keys: &mut Vec<(Span, String)>) {
     }
 }
 
-/// Numbers the footnotes `inline` cites that have no number yet.
-fn collect_footnotes(inline: &Inline, numbers: &mut BTreeMap<String, usize>) {
-    match &inline.kind {
-        InlineKind::FootnoteReference(label) => {
+/// The number each footnote of `notes` prints with, counted through them in order. A
+/// footnote takes the next number where it is first cited, so the numbers rise through the
+/// text; the footnotes a block's footnotes cite in turn take theirs after the block's own,
+/// as the pages set them below it; and a note's footnotes cited nowhere take theirs at the
+/// note's end, where they are set.
+#[must_use]
+pub fn number_footnotes<'a>(notes: impl IntoIterator<Item = &'a Note>) -> BTreeMap<String, usize> {
+    let mut numbers = BTreeMap::new();
+    for note in notes {
+        let definitions: Vec<(&str, &[Inline])> = note
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.kind {
+                BlockKind::Footnote { label, content } => {
+                    Some((label.as_str(), content.as_slice()))
+                }
+                _ => None,
+            })
+            .collect();
+        let blocks = note
+            .each_block()
+            .into_iter()
+            .filter(|block| !matches!(block.kind, BlockKind::Footnote { .. }));
+        for block in blocks {
+            let mut cited: Vec<&Inline> = block_inlines(block);
+            while !cited.is_empty() {
+                let mut fresh = Vec::new();
+                for inline in cited {
+                    number_cited(inline, &mut numbers, &mut fresh);
+                }
+                cited = fresh
+                    .iter()
+                    .filter_map(|label| definitions.iter().find(|(defined, _)| defined == label))
+                    .flat_map(|(_, content)| content.iter())
+                    .collect();
+            }
+        }
+        for (label, _) in &definitions {
             let next = numbers.len() + 1;
-            numbers.entry(label.clone()).or_insert(next);
+            numbers.entry((*label).to_owned()).or_insert(next);
+        }
+    }
+
+    numbers
+}
+
+/// Numbers the footnotes `inline` cites that have no number yet, adding their labels to
+/// `fresh`.
+fn number_cited(inline: &Inline, numbers: &mut BTreeMap<String, usize>, fresh: &mut Vec<String>) {
+    match &inline.kind {
+        InlineKind::FootnoteReference(label) if !numbers.contains_key(label) => {
+            numbers.insert(label.clone(), numbers.len() + 1);
+            fresh.push(label.clone());
         }
         InlineKind::Emphasis(content)
         | InlineKind::Strong(content)
@@ -474,7 +512,7 @@ fn collect_footnotes(inline: &Inline, numbers: &mut BTreeMap<String, usize>) {
         | InlineKind::Link { content, .. }
         | InlineKind::WikiLink { content, .. } => {
             for child in content {
-                collect_footnotes(child, numbers);
+                number_cited(child, numbers, fresh);
             }
         }
         _ => {}
@@ -504,6 +542,20 @@ mod tests {
     }
 
     const EQUATION: &str = "$$\nx = 1\n$$\n";
+
+    #[test]
+    fn footnotes_are_numbered_through_the_text_then_those_they_cite_then_the_uncited() {
+        let one = read_note(
+            "One[^a] two[^b].\n\n[^a]: Alpha, see[^c].\n\n[^b]: Beta.\n\n[^c]: Gamma.\n\n[^d]: Delta.\n",
+        );
+        let two = read_note("Again[^a], and new[^e].\n\n[^e]: Epsilon.\n");
+        let numbers = number_footnotes([&one, &two]);
+        let order: Vec<(&str, usize)> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|label| (*label, numbers[*label]))
+            .collect();
+        assert_eq!(order, [("a", 1), ("b", 2), ("c", 3), ("d", 4), ("e", 5)]);
+    }
 
     #[test]
     fn works_are_cited_by_key_or_numbered_in_the_order_first_cited() {

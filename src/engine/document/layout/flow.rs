@@ -78,7 +78,9 @@ pub struct Flow<'a> {
     pending_space: f32,
     /// Footnotes no line carries to the foot of a page, set at the end.
     footnotes: Vec<(String, Vec<Inline>)>,
-    footnote_marks: Vec<String>,
+    /// Footnotes cited where the document's numbering does not look, which
+    /// follow every footnote it numbered.
+    unnumbered: Vec<String>,
     /// The works cited so far, in the order they were first cited, for
     /// the list of references.
     cited: Vec<String>,
@@ -128,7 +130,7 @@ impl<'a> Flow<'a> {
             slices: Vec::new(),
             pending_space: 0.0,
             footnotes: Vec::new(),
-            footnote_marks: Vec::new(),
+            unnumbered: Vec::new(),
             cited: Vec::new(),
             definitions: HashMap::new(),
             footnotes_set: HashSet::new(),
@@ -243,7 +245,7 @@ impl<'a> Flow<'a> {
         }
         y += std::mem::take(&mut self.pending_space);
         self.footnotes.clear();
-        self.footnote_marks.clear();
+        self.unnumbered.clear();
 
         (items, y)
     }
@@ -1238,16 +1240,36 @@ impl<'a> Flow<'a> {
         lines.first().map_or(0.0, |line| line.width)
     }
 
+    /// The number footnote `label` prints with, the document's.
     fn footnote_number(&mut self, label: &str) -> usize {
-        let position = self.footnote_marks.iter().position(|mark| mark == label);
+        let numbered = self.document.footnote_numbers.len();
+        let known = self.document.footnote_numbers.get(label).copied();
 
-        position.map_or_else(
-            || {
-                self.footnote_marks.push(label.to_owned());
-                self.footnote_marks.len()
-            },
-            |position| position + 1,
-        )
+        known.unwrap_or_else(|| {
+            let position = self.unnumbered.iter().position(|mark| mark == label);
+            let n = position.unwrap_or_else(|| {
+                self.unnumbered.push(label.to_owned());
+                self.unnumbered.len() - 1
+            });
+            numbered + n + 1
+        })
+    }
+
+    /// The label of the footnote numbered `number`.
+    fn footnote_label(&self, number: usize) -> Option<&String> {
+        let numbered = self.document.footnote_numbers.len();
+        let known = self
+            .document
+            .footnote_numbers
+            .iter()
+            .find(|(_, n)| **n == number)
+            .map(|(label, _)| label);
+
+        known.or_else(|| {
+            number
+                .checked_sub(numbered + 1)
+                .and_then(|n| self.unnumbered.get(n))
+        })
     }
 
     // ========================================================================
@@ -1411,8 +1433,7 @@ impl<'a> Flow<'a> {
         let mut footnotes = Vec::new();
         for &number in anchors {
             let content = self
-                .footnote_marks
-                .get(number - 1)
+                .footnote_label(number)
                 .and_then(|label| self.definitions.get(label))
                 .cloned();
             if let (Some(content), false) = (content, self.in_figure)
