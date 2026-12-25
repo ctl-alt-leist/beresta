@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use crate::issues::Issue;
 use crate::project::{Project, ProjectError};
+use crate::toml_edits::{self, Place, TomlError};
 
 /// Which of the two was edited last, and gives the title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,37 +62,20 @@ pub fn with_heading(text: &str, title: &str) -> String {
     with
 }
 
-/// The `+document.toml` text `text` with `title` as its document's title:
-/// the line giving the title replaced, or one put first in the
-/// `[document]` table, every other line left as it was.
-#[must_use]
-pub fn with_title(text: &str, title: &str) -> String {
-    let line = format!("title = {}", toml::Value::String(title.to_owned()));
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let table = lines.iter().position(|line| line.trim() == "[document]");
-    let end = table.map_or(lines.len(), |start| {
-        lines
-            .iter()
-            .skip(start + 1)
-            .position(|line| line.trim_start().starts_with('['))
-            .map_or(lines.len(), |n| start + 1 + n)
-    });
-    let start = table.map_or(0, |start| start + 1);
-    let titled = (start..end).find(|&n| {
-        let key = lines[n].split('=').next().unwrap_or_default().trim();
-        lines[n].contains('=') && key == "title"
-    });
-    match (titled, table) {
-        (Some(n), _) => lines[n] = line,
-        (None, Some(start)) => lines.insert(start + 1, line),
-        (None, None) => {
-            lines.insert(0, String::new());
-            lines.insert(0, line);
-            lines.insert(0, "[document]".to_owned());
-        }
+/// The `+document.toml` text `text` with `title` as its document's title: set where the
+/// title stands, or put first in the `[document]` table, made first when there is none,
+/// everything else kept as written. A `document` written inline is left as it is.
+///
+/// # Errors
+///
+/// The text is not TOML.
+pub fn with_title(text: &str, title: &str) -> Result<String, TomlError> {
+    let mut document = toml_edits::document(text)?;
+    if let Some(table) = toml_edits::table(&mut document, "document") {
+        toml_edits::set(table, "title", title, &[], Place::First);
     }
 
-    format!("{}\n", lines.join("\n"))
+    Ok(document.to_string())
 }
 
 /// The document `start` belongs to, when it is a document of one note
@@ -124,10 +108,7 @@ pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, Pro
         })
     };
     let write = |path: &Path, text: &str| {
-        crate::files::write_atomically(path, text.as_bytes()).map_err(|_| ProjectError::Read {
-            path: path.to_path_buf(),
-            source: std::io::Error::other("it could not be written"),
-        })
+        crate::files::write_atomically(path, text.as_bytes()).map_err(ProjectError::from)
     };
     let mut rewritten = None;
     if let Some((project, note, document_file)) = titled_twice(start)? {
@@ -152,7 +133,12 @@ pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, Pro
                     && (latest == Side::Note || title.is_none()) =>
             {
                 let text = read(&document_file)?;
-                write(&document_file, &with_title(&text, &heading))?;
+                let titled =
+                    with_title(&text, &heading).map_err(|source| ProjectError::Unchangeable {
+                        origin: document_file.display().to_string(),
+                        source: Box::new(source),
+                    })?;
+                write(&document_file, &titled)?;
                 rewritten = Some(document_file);
             }
             (heading, Some(title)) if heading.as_deref() != Some(title.as_str()) => {
@@ -222,13 +208,25 @@ mod tests {
     fn a_title_is_replaced_or_put_first_in_the_document_table() {
         let text = "[document]\nprofile = \"article\"\ntitle = \"Old\"\nsubtitle = \"S\"\n";
         assert_eq!(
-            with_title(text, "New \"One\""),
+            with_title(text, "New \"One\"").expect("TOML"),
             "[document]\nprofile = \"article\"\ntitle = 'New \"One\"'\nsubtitle = \"S\"\n"
         );
         assert_eq!(
-            with_title("[document]\nprofile = \"article\"\n", "New"),
+            with_title("[document]\nprofile = \"article\"\n", "New").expect("TOML"),
             "[document]\ntitle = \"New\"\nprofile = \"article\"\n"
         );
+        // The title keeps how it is written, and a header with a comment beside it is the
+        // same table, not a reason to make another.
+        let commented = "[document]  # the paper\ntitle=\"Old\"\n";
+        let titled = with_title(commented, "New").expect("TOML");
+        assert_eq!(titled, "[document]  # the paper\ntitle=\"New\"\n");
+        let untitled = "[document]  # the paper\nprofile = \"article\"\n";
+        let titled = with_title(untitled, "New").expect("TOML");
+        assert_eq!(
+            titled,
+            "[document]  # the paper\ntitle = \"New\"\nprofile = \"article\"\n"
+        );
+        assert!(toml::from_str::<toml::Table>(&titled).is_ok(), "{titled}");
     }
 
     /// A project holding a paper of one note, `Paper/Paper.md`, with

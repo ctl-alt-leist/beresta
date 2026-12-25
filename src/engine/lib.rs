@@ -24,6 +24,7 @@ pub mod problems;
 pub mod project;
 pub mod theme;
 pub mod timing;
+pub mod toml_edits;
 
 /// The engine's version, as the workspace declares it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

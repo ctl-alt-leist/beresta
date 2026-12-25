@@ -409,6 +409,30 @@ fn a_file_is_written_into_an_entry_that_had_none_after_its_handle() {
 }
 
 #[test]
+fn an_entry_written_tightly_is_found_copied_and_given_its_file_in_place_of_an_old_name() {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::create_dir_all(folder.path().join(".beresta")).expect("the anchor");
+    fs::write(folder.path().join(".beresta/library.toml"), "").expect("written");
+    let catalog = "# Books.\n[[papers]]\nhandle=\"tight-2000\"\nyear = 2000  # first printing\nfile_name = \"old.pdf\"\n";
+    fs::write(folder.path().join("+library.toml"), catalog).expect("written");
+    let mut library = Library::open(folder.path()).expect("opened");
+    let entry = library
+        .entry_text("tight-2000")
+        .expect("found however it is written");
+    assert_eq!(
+        entry,
+        "[[papers]]\nhandle=\"tight-2000\"\nyear = 2000  # first printing\nfile_name = \"old.pdf\"\n"
+    );
+    library.set_file("tight-2000", "Books/tight.pdf");
+    library.rename(&[]).expect("written");
+    let written = fs::read_to_string(folder.path().join("+library.toml")).expect("read");
+    assert_eq!(
+        written,
+        "# Books.\n[[papers]]\nhandle=\"tight-2000\"\nyear = 2000  # first printing\nfile = \"Books/tight.pdf\"\n"
+    );
+}
+
+#[test]
 fn the_pattern_is_kept_in_the_settings() {
     let (folder, mut library) = library();
     library.set_pattern("{handle}").expect("set");

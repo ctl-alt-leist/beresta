@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::issues::Issue;
+use crate::toml_edits::{self, Place};
 
 /// The endings of the files a library holds works in.
 pub const WORK_EXTENSIONS: [&str; 3] = ["pdf", "djvu", "epub"];
@@ -232,9 +233,9 @@ pub struct Library {
     pub loose: Vec<String>,
     /// What is wrong in it, short of stopping it from being read.
     pub issues: Vec<Issue>,
-    /// The catalog's text, which a change edits in place so that its
-    /// layout and comments are kept.
-    catalog: String,
+    /// The catalog as it is written, which a change edits in place so that
+    /// its layout and comments are kept.
+    catalog: toml_edit::DocumentMut,
 }
 
 #[derive(Deserialize, Default)]
@@ -319,10 +320,20 @@ fn parsed<T: for<'de> Deserialize<'de>>(path: &Path, text: &str) -> Result<T, Li
     })
 }
 
-fn write(path: &Path, text: &str) -> Result<(), LibraryError> {
-    fs::write(path, text).map_err(|source| LibraryError::Write {
+/// `text`, the file at `path`, as a document to change.
+fn editable(path: &Path, text: &str) -> Result<toml_edit::DocumentMut, LibraryError> {
+    toml_edits::document(text).map_err(|error| LibraryError::Toml {
         path: path.to_path_buf(),
-        source,
+        message: error.message().to_owned(),
+    })
+}
+
+/// Writes `text` as the file at `path`, whole or not at all: the library's files are
+/// synced, and edited by hand too, so a half-written one must never be read.
+fn write(path: &Path, text: &str) -> Result<(), LibraryError> {
+    crate::files::write_atomically(path, text.as_bytes()).map_err(|error| LibraryError::Write {
+        path: error.path,
+        source: error.source,
     })
 }
 
@@ -349,6 +360,7 @@ impl Library {
         let catalog_path = root.join(CATALOG_FILE);
         let catalog = read_optional(&catalog_path)?.unwrap_or_default();
         let works = parsed::<CatalogFile>(&catalog_path, &catalog)?.papers;
+        let catalog = editable(&catalog_path, &catalog)?;
         let vocabulary_path = root.join(VOCABULARY_FILE);
         let vocabulary = match read_optional(&vocabulary_path)? {
             Some(text) => parsed::<VocabularyFile>(&vocabulary_path, &text)?,
@@ -475,11 +487,8 @@ impl Library {
     /// line, for copying into a project's references.
     #[must_use]
     pub fn entry_text(&self, handle: &str) -> Option<String> {
-        entry_span(&self.catalog, handle).map(|(start, end)| {
-            let mut text = self.catalog[start..end].trim_end().to_owned();
-            text.push('\n');
-            text
-        })
+        toml_edits::entry(&self.catalog, "papers", "handle", handle)
+            .map(|entry| toml_edits::written_alone("papers", entry))
     }
 
     // ------------------------------------------------------------------
@@ -674,7 +683,7 @@ impl Library {
                 }
             }
         }
-        write(&self.root.join(CATALOG_FILE), &self.catalog)?;
+        write(&self.root.join(CATALOG_FILE), &self.catalog.to_string())?;
         self.loose = self.loose_files();
 
         failure.map_or(Ok(()), Err)
@@ -688,53 +697,22 @@ impl Library {
     pub fn set_pattern(&mut self, pattern: &str) -> Result<(), LibraryError> {
         let path = self.root.join(PROJECT_DIRECTORY).join(LIBRARY_FILE);
         let text = read_optional(&path)?.unwrap_or_default();
-        let line = format!("pattern = {}", toml::Value::String(pattern.to_owned()));
-        let lines: Vec<&str> = text.lines().collect();
-        let at = lines
-            .iter()
-            .position(|line| line.trim_start().starts_with("pattern"));
-        let table = lines.iter().position(|line| line.trim() == "[names]");
-        let mut lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
-        match (at, table) {
-            (Some(at), _) => lines[at] = line,
-            (None, Some(table)) => lines.insert(table + 1, line),
-            (None, None) => {
-                lines.push("[names]".to_owned());
-                lines.push(line);
-            }
+        let mut settings = editable(&path, &text)?;
+        if let Some(names) = toml_edits::table(&mut settings, "names") {
+            toml_edits::set(names, "pattern", pattern, &[], Place::First);
         }
-        let written = lines.join("\n") + "\n";
-        write(&path, written.trim_start())?;
+        write(&path, &settings.to_string())?;
         pattern.clone_into(&mut self.pattern);
 
         Ok(())
     }
 
-    /// Writes `file` as the path of `handle`'s file in the catalog's text,
-    /// in place of the path it had, or after its handle when it had none.
+    /// Writes `file` as the path of `handle`'s file in the catalog, in
+    /// place of the path it had, under its old name too, or after its
+    /// handle when it had none.
     fn set_file(&mut self, handle: &str, file: &str) {
-        if let Some((start, end)) = entry_span(&self.catalog, handle) {
-            let line = format!("file = {}", toml::Value::String(file.to_owned()));
-            let entry = &self.catalog[start..end];
-            let mut lines: Vec<String> = entry.lines().map(str::to_owned).collect();
-            let at = lines.iter().position(|line| {
-                let trimmed = line.trim_start();
-                trimmed.starts_with("file =") || trimmed.starts_with("file_name =")
-            });
-            if let Some(at) = at {
-                lines[at] = line;
-            } else {
-                let after = lines
-                    .iter()
-                    .position(|line| line.trim_start().starts_with("handle"))
-                    .map_or(lines.len(), |at| at + 1);
-                lines.insert(after, line);
-            }
-            let mut replaced = lines.join("\n");
-            if entry.ends_with('\n') {
-                replaced.push('\n');
-            }
-            self.catalog.replace_range(start..end, &replaced);
+        if let Some(entry) = toml_edits::entry_mut(&mut self.catalog, "papers", "handle", handle) {
+            toml_edits::set(entry, "file", file, &["file_name"], Place::After("handle"));
             if let Some(work) = self.works.iter_mut().find(|work| work.handle == handle) {
                 work.file = Some(file.to_owned());
             }
@@ -835,28 +813,6 @@ impl Library {
     }
 }
 
-/// Where the entry of `handle` lies in a catalog's text: from its
-/// `[[papers]]` line to the next one, or to the end.
-fn entry_span(catalog: &str, handle: &str) -> Option<(usize, usize)> {
-    let mut starts: Vec<usize> = catalog
-        .match_indices("[[papers]]")
-        .map(|(at, _)| at)
-        .filter(|at| *at == 0 || catalog[..*at].ends_with('\n'))
-        .collect();
-    starts.push(catalog.len());
-    let wanted = format!("handle = {}", toml::Value::String(handle.to_owned()));
-    let span = starts
-        .windows(2)
-        .map(|pair| (pair[0], pair[1]))
-        .find(|(start, end)| {
-            catalog[*start..*end]
-                .lines()
-                .any(|line| line.trim() == wanted)
-        });
-
-    span
-}
-
 /// Copies the entry `entry`, a catalog's text for one work, into the
 /// references file at `path`, made when there is none, unless a work of that
 /// handle is in it already. Whether it was copied.
@@ -925,16 +881,11 @@ impl Library {
             .map(|directory| directory.join(REFERENCES_FILE))
             .find(|file| file.is_file());
         if named.is_none() && nearest.is_none() {
-            let line = format!(
-                "references = {}",
-                toml::Value::String(REFERENCES_FILE.to_owned())
-            );
-            let written = if document.lines().any(|line| line.trim() == "[document]") {
-                document.replacen("[document]", &format!("[document]\n{line}"), 1)
-            } else {
-                format!("[document]\n{line}\n\n{document}")
-            };
-            write(&document_path, &(written.trim_end().to_owned() + "\n"))?;
+            let mut written = editable(&document_path, &document)?;
+            if let Some(table) = toml_edits::table(&mut written, "document") {
+                toml_edits::set(table, "references", REFERENCES_FILE, &[], Place::First);
+            }
+            write(&document_path, &written.to_string())?;
         }
         let references = named.as_deref().map_or_else(
             || nearest.unwrap_or_else(|| project.join(REFERENCES_FILE)),

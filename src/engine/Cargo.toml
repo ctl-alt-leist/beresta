@@ -27,6 +27,7 @@ similar = "3.3.0"
 spellbook = "0.4"
 thiserror = "2.0.21"
 toml = "1.2.3"
+toml_edit = "0.25"
 # Drawing to a screen, behind the `screen` feature so the command and the
 # Python package do not build the GPU stack.
 vello = { version = "0.12.1", optional = true }
