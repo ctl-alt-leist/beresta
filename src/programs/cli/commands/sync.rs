@@ -304,5 +304,5 @@ fn write_error(error: std::io::Error) -> HistoryError {
 }
 
 fn watch_error(error: &notify::Error) -> HistoryError {
-    HistoryError::Settings(format!("the folders cannot be watched: {error}"))
+    HistoryError::Watch(error.to_string())
 }

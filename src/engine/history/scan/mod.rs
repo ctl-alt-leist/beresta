@@ -276,7 +276,7 @@ type Walked = (Vec<(String, PathBuf)>, Vec<(String, Rule)>);
 
 /// The files shared, and what the sync rules leave out.
 fn walk(root: &Path) -> Result<Walked, HistoryError> {
-    let rules = SyncRules::read(root).map_err(|error| HistoryError::Settings(error.to_string()))?;
+    let rules = SyncRules::read(root)?;
     let mut files = Vec::new();
     let mut left = Vec::new();
     // Each folder to read, with the count of names from which its paths

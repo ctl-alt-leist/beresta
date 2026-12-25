@@ -180,7 +180,7 @@ pub fn set_background(is_on: bool, program: &Path) -> Result<String, HistoryErro
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|_| cfg!(target_os = "macos"))
-        .ok_or_else(|| HistoryError::Settings("background sync is for macOS".to_owned()))?;
+        .ok_or(HistoryError::NotOnMacos)?;
     let agent = agent_in(&home);
     let user = launchctl_domain();
     // One already running is stopped first, so it starts again as written.
@@ -219,10 +219,7 @@ pub fn set_background(is_on: bool, program: &Path) -> Result<String, HistoryErro
 
 /// The failure launchd reported, as an error.
 fn launchd_failure(said: &[u8]) -> HistoryError {
-    HistoryError::Settings(format!(
-        "launchd would not start the background sync: {}",
-        String::from_utf8_lossy(said).trim()
-    ))
+    HistoryError::Launchd(String::from_utf8_lossy(said).trim().to_owned())
 }
 
 /// The writer's launchd domain, `gui/<user id>`.

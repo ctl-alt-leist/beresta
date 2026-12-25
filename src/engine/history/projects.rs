@@ -22,7 +22,9 @@ use crate::history::identity::{
 use crate::history::merge::Conflict;
 use crate::history::storage::{FolderStorage, Storage};
 use crate::history::store::{Log, Revision, Snapshot};
-use crate::history::{Device, History, HistoryError, Settings, SyncReport, from_home, to_home};
+use crate::history::{
+    Device, Folder, History, HistoryError, Settings, SyncReport, from_home, to_home,
+};
 
 /// The projects this device syncs: each project's id, and the folder it
 /// was last seen in.
@@ -44,10 +46,10 @@ impl Synced {
             Some(path) if path.is_file() => {
                 let text =
                     fs::read_to_string(path).map_err(|source| HistoryError::io(path, source))?;
-                Some(
-                    toml::from_str(&text)
-                        .map_err(|error| HistoryError::Settings(error.to_string()))?,
-                )
+                Some(toml::from_str(&text).map_err(|source| HistoryError::Toml {
+                    path: path.clone(),
+                    source,
+                })?)
             }
             _ => None,
         };
@@ -71,7 +73,7 @@ impl Synced {
         let path = settings
             .record
             .as_ref()
-            .ok_or_else(|| HistoryError::Settings("no state folder".to_owned()))?;
+            .ok_or(HistoryError::NoFolder(Folder::State))?;
         let written = Self {
             projects: self
                 .projects
@@ -79,8 +81,7 @@ impl Synced {
                 .map(|(id, folder)| (id.clone(), to_home(folder)))
                 .collect(),
         };
-        let text =
-            toml::to_string(&written).map_err(|error| HistoryError::Settings(error.to_string()))?;
+        let text = toml::to_string(&written)?;
 
         write_atomically(path, text.as_bytes()).map_err(HistoryError::from)
     }
@@ -525,7 +526,7 @@ fn synced(settings: &Settings, device: &Device, root: &Path) -> Result<Done, His
     let mut history = History::open_as(root, device.clone(), settings.clone())?;
     let storage = settings
         .storage_of(history.project())
-        .ok_or_else(|| HistoryError::Settings("there is no folder to sync through".to_owned()))?;
+        .ok_or(HistoryError::NoFolder(Folder::Storage))?;
     let place = place_of(settings, history.root());
     let report = history.sync(&FolderStorage::new(&storage), place.as_deref())?;
     let left = history.conflicts()?;
@@ -727,6 +728,31 @@ fn latest_place(storage: &dyn Storage, logs: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_record_is_named_with_what_is_wrong_in_it_and_a_missing_folder_by_which() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(crate::files::RECORD_FILE);
+        fs::write(&path, "projects = [").expect("written");
+        let settings = Settings {
+            record: Some(path.clone()),
+            ..Settings::default()
+        };
+        let damaged = Synced::load(&settings).expect_err("it cannot be read");
+        assert!(
+            matches!(&damaged, HistoryError::Toml { path: named, .. } if *named == path),
+            "{damaged:?}"
+        );
+        let nowhere = Settings {
+            record: None,
+            ..Settings::default()
+        };
+        let missing = Synced::default()
+            .save(&nowhere)
+            .expect_err("nowhere to write");
+        assert!(matches!(missing, HistoryError::NoFolder(Folder::State)));
+        assert_eq!(missing.to_string(), "there is no state folder");
+    }
 
     #[test]
     fn the_search_for_projects_goes_breadth_first_within_its_bound_and_not_through_links() {
