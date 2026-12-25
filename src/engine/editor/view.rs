@@ -23,6 +23,8 @@ use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style, Syntax
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::units::Color;
 use crate::document::model::Document;
+use crate::document::model::document::number_footnotes;
+use crate::document::model::read_parsed_note;
 use crate::editor::Editor;
 use crate::editor::highlight::{Language, Token};
 use crate::editor::preview::{Look, Preview};
@@ -1762,30 +1764,17 @@ fn footnote_label(mark: &str) -> &str {
         .trim_end_matches(']')
 }
 
-/// The number each footnote prints with: those cited before the note, as
-/// `setting` gives them, and then the note's own in the order it first
-/// cites them.
+/// The number each footnote prints with: the document's, as `setting` gives it, or the
+/// note's own when it stands alone, numbered as the document numbers them.
 fn footnote_numbers(
     text: &str,
     tree: &SyntaxNode,
     setting: Option<&Setting>,
 ) -> BTreeMap<String, usize> {
-    fn cite(text: &str, node: &SyntaxNode, numbers: &mut BTreeMap<String, usize>) {
-        if node.kind == SyntaxKind::FootnoteReference {
-            let label = footnote_label(text::slice(text, node.span.start, node.span.end));
-            let next = numbers.len() + 1;
-            numbers.entry(label.to_owned()).or_insert(next);
-        }
-        for child in &node.children {
-            cite(text, child, numbers);
-        }
-    }
-    let mut numbers = setting.map_or_else(BTreeMap::new, |setting| {
-        setting.document.footnote_numbers_before(setting.index)
-    });
-    cite(text, tree, &mut numbers);
-
-    numbers
+    setting.map_or_else(
+        || number_footnotes([&read_parsed_note(text, tree)]),
+        |setting| setting.document.footnote_numbers.clone(),
+    )
 }
 
 impl Editor {
@@ -2035,6 +2024,52 @@ mod tests {
             "{} set lines for {source_lines} source lines",
             caption_lines.len()
         );
+    }
+
+    #[test]
+    fn a_block_shown_alone_numbers_its_footnotes_as_the_document_does() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir_all(root.path().join(".beresta")).expect("made");
+        std::fs::write(
+            root.path().join("+document.toml"),
+            "[document]\ntitle = \"Notes\"\n",
+        )
+        .expect("written");
+        std::fs::write(
+            root.path().join("1. One.md"),
+            "# One\n\nFirst[^y].\n\n[^y]: Why.\n",
+        )
+        .expect("written");
+        let two = "# Two\n\n::: figure a.png\n\nA caption[^x].\n\n:::\n\n[^x]: Ex.\n";
+        std::fs::write(root.path().join("2. Two.md"), two).expect("written");
+        let project = Project::open(root.path(), None).expect("the project opens");
+        let document = Document::read(&project).expect("it reads");
+        let style = Style::from_profile(&project.profile).0;
+        let start = two.find("::: figure").expect("the figure");
+        let shown = NoteView::printed(
+            &style,
+            &mut FontBook::new(),
+            &mut Kept::default(),
+            &project,
+            &document,
+            (1, start),
+            300.0,
+        )
+        .expect("the figure is shown");
+        let marks: Vec<&str> = shown
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. }
+                    if !run.text.trim().is_empty()
+                        && run.text.trim().chars().all(|c| c.is_ascii_digit()) =>
+                {
+                    Some(run.text.trim())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, ["2"], "the second footnote of the document");
     }
 
     #[test]
