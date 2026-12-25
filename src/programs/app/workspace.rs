@@ -345,10 +345,9 @@ pub struct Workspace {
     pub size: (f32, f32),
     /// Where the press now held began.
     pressed: Option<Region>,
-    /// The quick open panel, while it is open.
-    pub quick_open: Option<QuickOpen>,
-    /// The devices card, while it is open.
-    pub devices: Option<crate::devices::Devices>,
+    /// What stands over the workspace, taking its keys and presses first: the quick open
+    /// panel, the devices card, or a context menu, one at a time.
+    pub overlay: Option<Overlay>,
     /// What went wrong last, shown in the status bar until the next file
     /// opens.
     pub message: Option<String>,
@@ -381,9 +380,6 @@ pub struct Workspace {
     /// where, as the iPad keeps them in its own folder; else the settings
     /// say.
     pub projects: Option<PathBuf>,
-    /// The menu a right click opened, on a row of the file tree or on a
-    /// misspelled word.
-    pub context_menu: Option<ContextMenu>,
     /// The dictionary, and whether misspelled words are marked.
     pub spelling: Spelling,
     /// The notes edited and left, most recent last: each with its editor,
@@ -435,7 +431,94 @@ pub fn write_defaults() {
     }
 }
 
+/// What stands over the workspace and takes its keys and presses before anything beneath:
+/// one at a time, so opening one closes another.
+pub enum Overlay {
+    /// The quick open panel.
+    QuickOpen(QuickOpen),
+    /// The devices card.
+    Devices(crate::devices::Devices),
+    /// The menu a right click opened, on a row of the file tree, a misspelled word, or a work.
+    ContextMenu(ContextMenu),
+}
+
+impl Overlay {
+    /// What it draws, in a window `size` big.
+    fn items(&self, ui: &mut Ui, size: (f32, f32)) -> Vec<Item> {
+        match self {
+            Self::QuickOpen(panel) => panel.items(ui, size),
+            Self::Devices(card) => card.items(ui, size),
+            Self::ContextMenu(menu) => menu.items(ui),
+        }
+    }
+}
+
 impl Workspace {
+    /// The quick open panel, while it stands over the workspace.
+    #[must_use]
+    pub fn quick_open(&self) -> Option<&QuickOpen> {
+        match &self.overlay {
+            Some(Overlay::QuickOpen(panel)) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The quick open panel, to change, while it stands over the workspace.
+    pub fn quick_open_mut(&mut self) -> Option<&mut QuickOpen> {
+        match &mut self.overlay {
+            Some(Overlay::QuickOpen(panel)) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The devices card, while it stands over the workspace.
+    #[must_use]
+    pub fn devices(&self) -> Option<&crate::devices::Devices> {
+        match &self.overlay {
+            Some(Overlay::Devices(card)) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// The context menu, while it stands over the workspace.
+    #[must_use]
+    pub fn context_menu(&self) -> Option<&ContextMenu> {
+        match &self.overlay {
+            Some(Overlay::ContextMenu(menu)) => Some(menu),
+            _ => None,
+        }
+    }
+
+    /// The context menu, to change, while it stands over the workspace.
+    pub fn context_menu_mut(&mut self) -> Option<&mut ContextMenu> {
+        match &mut self.overlay {
+            Some(Overlay::ContextMenu(menu)) => Some(menu),
+            _ => None,
+        }
+    }
+
+    /// Takes the quick open panel down, if it stands over the workspace.
+    fn take_quick_open(&mut self) -> Option<QuickOpen> {
+        match self.overlay.take() {
+            Some(Overlay::QuickOpen(panel)) => Some(panel),
+            other => {
+                self.overlay = other;
+                None
+            }
+        }
+    }
+
+    /// Takes the context menu down, if it stands over the workspace.
+    fn take_context_menu(&mut self) -> Option<ContextMenu> {
+        match self.overlay.take() {
+            Some(Overlay::ContextMenu(menu)) => Some(menu),
+            other => {
+                self.overlay = other;
+                None
+            }
+        }
+    }
+
     /// What the workspace has asked of the shell since it was last asked, in the order asked,
     /// each given once.
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -459,8 +542,7 @@ impl Workspace {
             ui: Ui::new(),
             size,
             pressed: None,
-            quick_open: None,
-            devices: None,
+            overlay: None,
             message: None,
             log: if cfg!(test) {
                 None
@@ -478,7 +560,6 @@ impl Workspace {
             reading: None,
             library: None,
             projects: None,
-            context_menu: None,
             spelling: Spelling::new(None),
             composing: String::new(),
             kept: Vec::new(),
@@ -898,7 +979,7 @@ impl Workspace {
         let is_typing = self.focus == Focus::Note
             && self.paged.is_none()
             && self.reading.is_none()
-            && self.quick_open.is_none()
+            && self.quick_open().is_none()
             && self.sidebar.renaming.is_none();
         let (left, top) = self.column_origin();
         let zoom = self.zoom();
@@ -1339,7 +1420,9 @@ impl Workspace {
     /// Opens the devices card: every device that has written to the
     /// vault's projects, with its last edit.
     pub fn show_devices(&mut self) {
-        self.devices = Some(crate::devices::Devices::gather(&self.vault.root));
+        self.overlay = Some(Overlay::Devices(crate::devices::Devices::gather(
+            &self.vault.root,
+        )));
     }
 
     /// Opens the menu of the open note's profiles, as a click on the
@@ -1351,13 +1434,13 @@ impl Workspace {
 
     /// Opens the quick open panel over the vault's notes.
     pub fn show_quick_open(&mut self) {
-        self.quick_open = Some(QuickOpen::new(&self.vault));
+        self.overlay = Some(Overlay::QuickOpen(QuickOpen::new(&self.vault)));
     }
 
     /// Opens the note chosen in place `n` of the quick open panel, and
     /// closes it.
     pub fn choose_quick_open(&mut self, n: usize) {
-        let chosen = self.quick_open.take().and_then(|panel| panel.choice(n));
+        let chosen = self.take_quick_open().and_then(|panel| panel.choice(n));
         if let Some(path) = chosen {
             self.open(&path);
         }
@@ -1409,7 +1492,7 @@ impl Workspace {
         // An open context menu takes the press, doing what was chosen or
         // only closing; a name being written is kept by a press on its row
         // and taken by any other.
-        let menu = self.context_menu.take();
+        let menu = self.take_context_menu();
         let chosen = menu.as_ref().and_then(|menu| menu.offer_at(point).cloned());
         if let Some(offer) = chosen {
             self.take_offer(offer);
@@ -1425,21 +1508,15 @@ impl Workspace {
             self.commit_rename();
         }
         // The devices card takes every press: one beside it closes it.
-        let is_on_devices = self
-            .devices
-            .as_ref()
-            .map(|card| card.contains(point, self.size));
+        let is_on_devices = self.devices().map(|card| card.contains(point, self.size));
         if is_on_devices == Some(false) {
-            self.devices = None;
+            self.overlay = None;
         }
         let is_taken = menu.is_some() || is_on_renaming || is_on_devices.is_some();
-        let panel = self
-            .quick_open
-            .as_ref()
-            .map(|panel| panel.hit(point, self.size));
+        let panel = self.quick_open().map(|panel| panel.hit(point, self.size));
         match panel {
             Some(quick_open::Hit::Row(n)) => self.choose_quick_open(n),
-            Some(quick_open::Hit::Outside) => self.quick_open = None,
+            Some(quick_open::Hit::Outside) => self.overlay = None,
             Some(quick_open::Hit::Panel) | None => {}
         }
 
@@ -1460,9 +1537,9 @@ impl Workspace {
                 .into_iter()
                 .map(|(text, offer)| (text, offer.map(Offer::Library)))
                 .collect::<Vec<_>>();
-            self.context_menu =
-                (!entries.is_empty()).then(|| ContextMenu::new(entries, point, self.size));
-            self.context_menu.is_some()
+            self.overlay = (!entries.is_empty())
+                .then(|| Overlay::ContextMenu(ContextMenu::new(entries, point, self.size)));
+            self.context_menu().is_some()
         } else {
             self.press_secondary_beneath(point)
         };
@@ -1483,7 +1560,9 @@ impl Workspace {
         let misspelled = self.misspelled_at(point);
         match (path, misspelled) {
             (Some(path), _) => {
-                self.context_menu = Some(ContextMenu::of_file(&path, point, self.size));
+                self.overlay = Some(Overlay::ContextMenu(ContextMenu::of_file(
+                    &path, point, self.size,
+                )));
                 true
             }
             (None, Some(word)) => {
@@ -1492,14 +1571,14 @@ impl Workspace {
                 });
                 let sources = self.spelling_sources();
                 let suggestions = self.spelling.suggestions(&spelled, &sources);
-                self.context_menu = Some(ContextMenu::of_misspelling(
+                self.overlay = Some(Overlay::ContextMenu(ContextMenu::of_misspelling(
                     word,
                     &spelled,
                     suggestions,
                     &self.spelling.places(&sources),
                     point,
                     self.size,
-                ));
+                )));
                 true
             }
             (None, None) => self.show_aside(point, true),
@@ -1525,11 +1604,11 @@ impl Workspace {
     /// Opens the menu of the open note's project's profiles, upward from
     /// `point` in the status bar.
     fn offer_profiles(&mut self, point: (f32, f32)) {
-        self.context_menu = self.note.as_ref().map(|pane| {
+        self.overlay = self.note.as_ref().map(|pane| {
             let mut menu =
                 ContextMenu::of_profiles(&pane.profiles, &pane.profile, point, self.size);
             menu.origin.1 = (point.1 - STATUS - menu.size().1).max(0.0);
-            menu
+            Overlay::ContextMenu(menu)
         });
     }
 
@@ -2395,7 +2474,7 @@ impl Workspace {
             Ok(view) => {
                 self.library = Some(view);
                 self.focus = Focus::Library;
-                self.context_menu = None;
+                self.overlay = None;
             }
             Err(error) => self.say(format!("The library: {error}")),
         }
@@ -2668,7 +2747,7 @@ impl Workspace {
             changed
         });
         let aside_changed = !self.is_pressing_note && self.show_aside(point, false);
-        let menu_changed = self.context_menu.as_mut().is_some_and(|menu| {
+        let menu_changed = self.context_menu_mut().is_some_and(|menu| {
             let item = menu.index_at(point);
             let changed = item != menu.hovered;
             menu.hovered = item;
@@ -2985,14 +3064,8 @@ impl Workspace {
         items.extend(self.status_bar());
         items.extend(self.completion_items());
         items.extend(self.composing_items());
-        if let Some(panel) = self.quick_open.as_ref() {
-            items.extend(panel.items(&mut self.ui, self.size));
-        }
-        if let Some(card) = self.devices.as_ref() {
-            items.extend(card.items(&mut self.ui, self.size));
-        }
-        if let Some(menu) = self.context_menu.as_ref() {
-            items.extend(menu.items(&mut self.ui));
+        if let Some(overlay) = &self.overlay {
+            items.extend(overlay.items(&mut self.ui, self.size));
         }
         if let Some(card) = self.appearance_card {
             items.extend(card.items(&mut self.ui, &self.appearance).0);
@@ -3388,10 +3461,27 @@ mod tests {
         (40.0, workspace.sidebar.row_top(n) + 0.5 * ROW)
     }
 
+    #[test]
+    fn one_overlay_stands_at_a_time_and_opening_another_closes_it() {
+        let (_root, mut workspace) = workspace(&["Note.md"]);
+        assert!(workspace.press_secondary(row_named(&workspace, "Note")));
+        assert!(workspace.context_menu().is_some(), "the file menu");
+        let mut clipboard = crate::input::tests::Held::default();
+        assert!(workspace.key(&Press::of("p", crate::menus::COMMAND), &mut clipboard));
+        assert!(workspace.quick_open().is_some(), "quick open");
+        assert!(
+            workspace.context_menu().is_none(),
+            "the menu closed under it"
+        );
+        workspace.show_devices();
+        assert!(workspace.devices().is_some());
+        assert!(workspace.quick_open().is_none());
+    }
+
     /// Chooses `action` from the file menu of the row named `name`.
     fn choose_from_menu(workspace: &mut Workspace, name: &str, action: FileAction) {
         assert!(workspace.press_secondary(row_named(workspace, name)));
-        let menu = workspace.context_menu.as_ref().expect("the file menu");
+        let menu = workspace.context_menu().expect("the file menu");
         let (_, Some(Offer::File(_, path))) = &menu.entries[0] else {
             panic!("a file's menu");
         };
@@ -3399,7 +3489,10 @@ mod tests {
         let point = menu.point_of(&offer).expect("offered");
         assert_eq!(menu.offer_at(point), Some(&offer));
         workspace.press(point, false);
-        assert!(workspace.context_menu.is_none(), "a choice closes the menu");
+        assert!(
+            workspace.context_menu().is_none(),
+            "a choice closes the menu"
+        );
     }
 
     fn type_name(workspace: &mut Workspace, name: &str) {
@@ -3864,7 +3957,7 @@ mod tests {
         assert_eq!(view.found.len(), 1);
         let work = point_on_spot(&workspace, &Spot::Work(0));
         assert!(workspace.press_secondary(work));
-        let menu = workspace.context_menu.as_ref().expect("the work's menu");
+        let menu = workspace.context_menu().expect("the work's menu");
         let offer = Offer::Library(LibraryOffer::NewGroupWith("page-1993".to_owned()));
         let at = menu.point_of(&offer).expect("offered");
         workspace.press(at, false);
@@ -4035,7 +4128,7 @@ mod tests {
             workspace.note_path(),
             Some(root.path().join("Book/1. One.md"))
         );
-        assert!(workspace.context_menu.is_none());
+        assert!(workspace.context_menu().is_none());
     }
 
     #[test]
@@ -4085,7 +4178,7 @@ mod tests {
         let status = 800.0 - 0.5 * STATUS;
         assert_eq!(workspace.control_at((left, status)), Some(Control::Profile));
         workspace.press((left, status), false);
-        let menu = workspace.context_menu.as_ref().expect("the profiles");
+        let menu = workspace.context_menu().expect("the profiles");
         let texts: Vec<&str> = menu.entries.iter().map(|(text, _)| text.trim()).collect();
         assert_eq!(
             texts[..7],
@@ -4184,7 +4277,7 @@ mod tests {
 
         let choose = |workspace: &mut Workspace, word: &str, offer: &dyn Fn(&Offer) -> bool| {
             assert!(workspace.press_secondary(point_on(workspace, word)));
-            let menu = workspace.context_menu.as_ref().expect("the spelling menu");
+            let menu = workspace.context_menu().expect("the spelling menu");
             let chosen = menu
                 .entries
                 .iter()
@@ -4193,7 +4286,7 @@ mod tests {
                 .expect("offered");
             let point = menu.point_of(&chosen).expect("drawn");
             workspace.press(point, false);
-            assert!(workspace.context_menu.is_none());
+            assert!(workspace.context_menu().is_none());
         };
         choose(
             &mut workspace,
@@ -4208,8 +4301,7 @@ mod tests {
         let menu_of = |workspace: &mut Workspace, word: &str| -> Vec<String> {
             assert!(workspace.press_secondary(point_on(workspace, word)));
             let texts = workspace
-                .context_menu
-                .take()
+                .take_context_menu()
                 .expect("the spelling menu")
                 .entries
                 .into_iter()
@@ -4863,16 +4955,16 @@ mod tests {
         let (root, mut workspace) = workspace(&["Book/Fibers.md", "Book/Field.md"]);
         workspace.open(&root.path().join("Book/Fibers.md"));
         workspace.show_devices();
-        let card = workspace.devices.as_ref().expect("the card");
+        let card = workspace.devices().expect("the card");
         assert!(card.seen.is_empty(), "no project here keeps a history");
         let (left, top, width, _) = card.frame(workspace.size);
         assert!(workspace.press((left + 0.5 * width, top + 20.0), false));
-        assert!(workspace.devices.is_some());
+        assert!(workspace.devices().is_some());
         // A press on a note's row beside the card closes it, and does not
         // open the note.
         let beside = row_named(&workspace, "Field");
         assert!(workspace.press(beside, false));
-        assert!(workspace.devices.is_none());
+        assert!(workspace.devices().is_none());
         assert_eq!(
             workspace.note_path(),
             Some(root.path().join("Book/Fibers.md")),
@@ -4884,19 +4976,19 @@ mod tests {
     fn quick_open_opens_the_note_chosen_and_a_press_beside_it_closes_it() {
         let (root, mut workspace) = workspace(&["Book/Fibers.md", "Book/Field.md"]);
         workspace.show_quick_open();
-        let panel = workspace.quick_open.as_mut().expect("the panel");
+        let panel = workspace.quick_open_mut().expect("the panel");
         panel.type_text("fie");
         let (left, top, _) = QuickOpen::frame(workspace.size);
         let first_row = (left + 20.0, top + crate::quick_open::FIELD + 6.0 + 10.0);
         workspace.press(first_row, false);
-        assert!(workspace.quick_open.is_none());
+        assert!(workspace.quick_open().is_none());
         assert_eq!(
             workspace.note_path(),
             Some(root.path().join("Book/Field.md"))
         );
         workspace.show_quick_open();
         workspace.press((2.0, 2.0), false);
-        assert!(workspace.quick_open.is_none());
+        assert!(workspace.quick_open().is_none());
         assert_eq!(
             workspace.note_path(),
             Some(root.path().join("Book/Field.md"))

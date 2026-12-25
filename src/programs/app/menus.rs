@@ -651,11 +651,23 @@ mod tests {
             assert_eq!(Choice::of_press(&press), Some(choice), "{press:?}");
         }
         for (key, shift, choice) in ALSO_KEYS {
-            let modifiers = if shift { COMMAND | Modifiers::SHIFT } else { COMMAND };
+            let modifiers = if shift {
+                COMMAND | Modifiers::SHIFT
+            } else {
+                COMMAND
+            };
             assert_eq!(Choice::of_press(&Press::of(key, modifiers)), Some(choice));
         }
-        assert_eq!(Choice::of_press(&Press::of("b", COMMAND)), None, "the editor's");
-        assert_eq!(Choice::of_press(&Press::typed("p")), None, "typed, not chosen");
+        assert_eq!(
+            Choice::of_press(&Press::of("b", COMMAND)),
+            None,
+            "the editor's"
+        );
+        assert_eq!(
+            Choice::of_press(&Press::typed("p")),
+            None,
+            "typed, not chosen"
+        );
     }
 
     #[test]
