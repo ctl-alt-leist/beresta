@@ -15,6 +15,7 @@ use std::time::Instant;
 use crate::reading::Reading;
 use beresta::document::format::wrap::DEFAULT_LINE_LENGTH;
 use beresta::document::layout::fonts::FontBook;
+use beresta::document::layout::kept::Kept;
 use beresta::document::layout::pages::Item;
 use beresta::document::layout::style::Style;
 use beresta::document::layout::units::Color;
@@ -239,6 +240,8 @@ pub struct NotePane {
     pub citations: Option<CitationStyle>,
     /// Its fonts.
     pub book: FontBook,
+    /// What was set from the book before, to set again at once.
+    pub set: Kept,
     /// Its blocks as they were last laid out, and the works it cites, so a
     /// keystroke sets again only the block it changed.
     pub kept: (KeptBlocks, KeptBlocks),
@@ -387,6 +390,7 @@ impl NotePane {
             among,
             citations: None,
             book,
+            set: Kept::default(),
             kept: (KeptBlocks::default(), KeptBlocks::default()),
             view: NoteView::default(),
             width,
@@ -784,9 +788,13 @@ impl NotePane {
     pub fn relayout(&mut self) {
         match self.language {
             Some(language) => {
-                self.view =
-                    self.editor
-                        .lay_out_plain(&self.style, &mut self.book, self.width, language);
+                self.view = self.editor.lay_out_plain(
+                    &self.style,
+                    &mut self.book,
+                    &mut self.set,
+                    self.width,
+                    language,
+                );
             }
             None => self.relayout_note(),
         }
@@ -819,6 +827,7 @@ impl NotePane {
         self.view = self.editor.lay_out_kept(
             &self.style,
             &mut self.book,
+            &mut self.set,
             setting.as_ref(),
             self.width,
             &mut self.kept.0,
@@ -845,6 +854,7 @@ impl NotePane {
             Editor::new(&source).lay_out_references_kept(
                 &self.style,
                 &mut self.book,
+                &mut self.set,
                 self.width,
                 &mut self.kept.1,
             )
@@ -927,6 +937,7 @@ impl NotePane {
             NoteView::printed(
                 &self.style,
                 &mut self.book,
+                &mut self.set,
                 &among.project,
                 &among.document,
                 place,
@@ -937,9 +948,15 @@ impl NotePane {
             printed
         } else if aside.is_toml {
             let lines: Vec<_> = aside.source.lines().map(highlight::toml).collect();
-            NoteView::code(&lines, &self.style, &mut self.book, inner)
+            NoteView::code(&lines, &self.style, &mut self.book, &mut self.set, inner)
         } else {
-            Editor::new(&aside.source).lay_out_in(&self.style, &mut self.book, None, inner)
+            Editor::new(&aside.source).lay_out_in(
+                &self.style,
+                &mut self.book,
+                &mut self.set,
+                None,
+                inner,
+            )
         };
         let size = (width, view.height + 2.0 * ASIDE_PAD);
         let line = self
@@ -1078,6 +1095,7 @@ impl NotePane {
                     let view = Editor::new(&entry.source).lay_out_in(
                         &self.style,
                         &mut self.book,
+                        &mut self.set,
                         Some(&setting),
                         width,
                     );
@@ -1088,6 +1106,7 @@ impl NotePane {
             let view = Editor::new(self.editor.text()).lay_out_in(
                 &self.style,
                 &mut self.book,
+                &mut self.set,
                 None,
                 width,
             );

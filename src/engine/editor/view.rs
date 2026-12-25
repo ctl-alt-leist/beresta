@@ -17,6 +17,7 @@ use std::ops::Range;
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
 use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
 use crate::document::layout::fonts::{FontBook, Quick};
+use crate::document::layout::kept::Kept;
 use crate::document::layout::pages::Item;
 use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style, SyntaxColors};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
@@ -159,6 +160,7 @@ impl NoteView {
     pub fn printed(
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         project: &Project,
         document: &Document,
         (n, start): (usize, usize),
@@ -172,7 +174,7 @@ impl NoteView {
             .find(|block| block.span.start == start)?;
         let path = project.root.join(&entry.place.relative);
         let directory = path.parent().unwrap_or(&project.root);
-        let mut flow = Flow::new(style, book, project, document);
+        let mut flow = Flow::new(style, book, kept, project, document);
         let (items, height) = flow.block_alone(block, entry, directory, width);
 
         Some(NoteView {
@@ -191,6 +193,7 @@ impl NoteView {
         lines: &[Vec<(&str, Token)>],
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         width: f32,
     ) -> NoteView {
         let fonts = MathFonts::of(style, book);
@@ -201,6 +204,7 @@ impl NoteView {
             style,
             setter: Setter {
                 book,
+                kept,
                 hyphenates: false,
             },
             fonts,
@@ -1191,6 +1195,7 @@ impl Builder<'_> {
             let mut flow = Flow::new(
                 self.style,
                 self.setter.book,
+                self.setter.kept,
                 setting.project,
                 setting.document,
             );
@@ -1786,7 +1791,7 @@ fn footnote_numbers(
 impl Editor {
     /// The note laid out in `style` for editing, with fonts from `book`.
     pub fn lay_out(&self, style: &Style, book: &mut FontBook) -> NoteView {
-        self.lay_out_in(style, book, None, measure(style))
+        self.lay_out_in(style, book, &mut Kept::default(), None, measure(style))
     }
 
     /// The text laid out as plain text `width` wide, line by line in the
@@ -1797,6 +1802,7 @@ impl Editor {
         &self,
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         width: f32,
         language: Language,
     ) -> NoteView {
@@ -1807,6 +1813,7 @@ impl Editor {
             style,
             setter: Setter {
                 book,
+                kept,
                 hyphenates: false,
             },
             fonts,
@@ -1840,10 +1847,18 @@ impl Editor {
         &self,
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         setting: Option<&Setting>,
         width: f32,
     ) -> NoteView {
-        self.lay_out_kept(style, book, setting, width, &mut KeptBlocks::default())
+        self.lay_out_kept(
+            style,
+            book,
+            kept,
+            setting,
+            width,
+            &mut KeptBlocks::default(),
+        )
     }
 
     /// The note laid out as [`Editor::lay_out_in`] lays it out, each block
@@ -1853,11 +1868,12 @@ impl Editor {
         &self,
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         setting: Option<&Setting>,
         width: f32,
-        kept: &mut KeptBlocks,
+        blocks: &mut KeptBlocks,
     ) -> NoteView {
-        self.lay_out_with(style, book, setting, width, kept, false)
+        self.lay_out_with(style, (book, kept), setting, width, blocks, false)
     }
 
     /// A list of references laid out as [`Editor::lay_out_kept`] lays out
@@ -1869,16 +1885,17 @@ impl Editor {
         &self,
         style: &Style,
         book: &mut FontBook,
+        kept: &mut Kept,
         width: f32,
-        kept: &mut KeptBlocks,
+        blocks: &mut KeptBlocks,
     ) -> NoteView {
-        self.lay_out_with(style, book, None, width, kept, true)
+        self.lay_out_with(style, (book, kept), None, width, blocks, true)
     }
 
     fn lay_out_with(
         &self,
         style: &Style,
-        book: &mut FontBook,
+        (book, set): (&mut FontBook, &mut Kept),
         setting: Option<&Setting>,
         width: f32,
         kept: &mut KeptBlocks,
@@ -1901,6 +1918,7 @@ impl Editor {
             style,
             setter: Setter {
                 book,
+                kept: set,
                 // A word broken at a hyphen the source does not hold would
                 // leave the cursor nowhere to stand.
                 hyphenates: false,
@@ -2028,7 +2046,7 @@ mod tests {
             crate::editor::highlight::toml("year = 1993"),
             crate::editor::highlight::toml(&long),
         ];
-        let set = NoteView::code(&lines, &style, &mut book, 300.0);
+        let set = NoteView::code(&lines, &style, &mut book, &mut Kept::default(), 300.0);
         let color_of = |text: &str| {
             set.items.iter().find_map(|item| match item {
                 Item::Text { run, .. } if &*run.text == text => Some(run.color),
@@ -2256,12 +2274,14 @@ mod tests {
         drop(Editor::new(&alone).lay_out_references_kept(
             &indented,
             &mut FontBook::new(),
+            &mut Kept::default(),
             300.0,
             &mut kept,
         ));
         let view = Editor::new(&text).lay_out_references_kept(
             &indented,
             &mut FontBook::new(),
+            &mut Kept::default(),
             300.0,
             &mut kept,
         );
@@ -2303,7 +2323,13 @@ mod tests {
             label(0),
             label(1)
         );
-        let plain = Editor::new(&text).lay_out_in(&indented, &mut FontBook::new(), None, 300.0);
+        let plain = Editor::new(&text).lay_out_in(
+            &indented,
+            &mut FontBook::new(),
+            &mut Kept::default(),
+            None,
+            300.0,
+        );
         assert!(
             caret(&plain, "Second").x > caret(&plain, "First").x,
             "a note's paragraphs indent as before"
@@ -2460,6 +2486,7 @@ mod tests {
         editor.lay_out_in(
             &style(),
             &mut FontBook::new(),
+            &mut Kept::default(),
             Some(&setting),
             measure(&style()),
         )
@@ -2480,6 +2507,7 @@ mod tests {
         let width = measure(&style);
         let mut book = FontBook::new();
         let mut kept = KeptBlocks::default();
+        let mut set = Kept::default();
         let mut editor = Editor::new(&document.notes[index].source.clone());
         editor.set_has_cursor(true);
         let mut compare = |editor: &Editor, document: &Document, what: &str| {
@@ -2488,34 +2516,23 @@ mod tests {
                 document,
                 index,
             };
-            let fresh = editor.lay_out_in(&style, &mut book, Some(&setting), width);
-            let reused = editor.lay_out_kept(&style, &mut book, Some(&setting), width, &mut kept);
+            let fresh = editor.lay_out_in(
+                &style,
+                &mut book,
+                &mut Kept::default(),
+                Some(&setting),
+                width,
+            );
+            let reused = editor.lay_out_kept(
+                &style,
+                &mut book,
+                &mut set,
+                Some(&setting),
+                width,
+                &mut kept,
+            );
             if fresh != reused {
-                let first_item = fresh
-                    .items
-                    .iter()
-                    .zip(&reused.items)
-                    .position(|(a, b)| a != b);
-                let first_line = fresh
-                    .lines
-                    .iter()
-                    .zip(&reused.lines)
-                    .position(|(a, b)| a != b);
-                eprintln!(
-                    "items {} {} first {first_item:?}; lines {} {} first {first_line:?}; height {} {}",
-                    fresh.items.len(),
-                    reused.items.len(),
-                    fresh.lines.len(),
-                    reused.lines.len(),
-                    fresh.height,
-                    reused.height
-                );
-                if let Some(n) = first_line {
-                    eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.lines[n], reused.lines[n]);
-                }
-                if let Some(n) = first_item {
-                    eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.items[n], reused.items[n]);
-                }
+                tell_difference(&fresh, &reused);
             }
             assert!(fresh == reused, "{name}: {what}");
         };
@@ -2568,9 +2585,51 @@ mod tests {
             index,
         };
         let narrow = 0.5 * width;
-        let fresh = editor.lay_out_in(&style, &mut book, Some(&setting), narrow);
-        let reused = editor.lay_out_kept(&style, &mut book, Some(&setting), narrow, &mut kept);
+        let fresh = editor.lay_out_in(
+            &style,
+            &mut book,
+            &mut Kept::default(),
+            Some(&setting),
+            narrow,
+        );
+        let reused = editor.lay_out_kept(
+            &style,
+            &mut book,
+            &mut set,
+            Some(&setting),
+            narrow,
+            &mut kept,
+        );
         assert!(fresh == reused, "{name}: a narrower column");
+    }
+
+    /// Says where a fresh layout and a kept one first differ.
+    fn tell_difference(fresh: &NoteView, reused: &NoteView) {
+        let first_item = fresh
+            .items
+            .iter()
+            .zip(&reused.items)
+            .position(|(a, b)| a != b);
+        let first_line = fresh
+            .lines
+            .iter()
+            .zip(&reused.lines)
+            .position(|(a, b)| a != b);
+        eprintln!(
+            "items {} {} first {first_item:?}; lines {} {} first {first_line:?}; height {} {}",
+            fresh.items.len(),
+            reused.items.len(),
+            fresh.lines.len(),
+            reused.lines.len(),
+            fresh.height,
+            reused.height
+        );
+        if let Some(n) = first_line {
+            eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.lines[n], reused.lines[n]);
+        }
+        if let Some(n) = first_item {
+            eprintln!("FRESH {:?}\nKEPT  {:?}", fresh.items[n], reused.items[n]);
+        }
     }
 
     #[test]

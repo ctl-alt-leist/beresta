@@ -22,10 +22,7 @@ use crate::issues::Issue;
 use crate::project::paths::is_font;
 
 use crate::document::layout::pages::Glyph;
-use crate::document::layout::style::Align;
 use crate::document::layout::style::FontChoice;
-use crate::document::layout::text::{Piece, SetLine};
-use crate::document::math::layout::MathBox;
 
 /// A loaded face, by its place in the book.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -106,48 +103,18 @@ pub struct FontBook {
     // words of a document repeat, so each word is shaped once per font.
     coverage: HashMap<(FontId, char), bool, Quick>,
     shapes: HashMap<(FontId, String), Vec<Glyph>, Quick>,
-    // Typesetting math is the slowest part of laying a note out, and a
-    // keystroke changes one formula at most, so each is set once.
-    typeset: HashMap<MathKey, (MathBox, Vec<String>), Quick>,
-    // Breaking a paragraph into lines is the next slowest, and a keystroke
-    // changes one paragraph, so each is set once, found by a fingerprint of
-    // what it was set from and confirmed by comparing that whole.
-    paragraphs: HashMap<u64, Vec<SetParagraph>, Quick>,
-    kept_paragraphs: usize,
     features: Vec<rustybuzz::Feature>,
+    // Which shaping this is, unique among every book of the process, so
+    // what was set from another book, or from this one before its shaping
+    // changed, kept in a layout's `Kept`, is known to be stale.
+    edition: u64,
 }
 
-/// A paragraph as it was set: what it was set from, and its lines.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SetParagraph {
-    /// Its pieces.
-    pub pieces: Vec<Piece>,
-    /// The width, first-line indent, alignment, and whether words broke at
-    /// hyphenation points.
-    pub measure: (f32, f32, Align, bool),
-    /// Its lines.
-    pub lines: Vec<SetLine>,
-}
+/// A new edition of shaping, never one given before.
+fn next_edition() -> u64 {
+    static EDITIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The most paragraphs kept set at once, beyond which the store starts over.
-const PARAGRAPHS_KEPT: usize = 16384;
-
-/// What a formula is set from: its TeX, its size, whether it is displayed,
-/// and the fonts and color it is set in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct MathKey {
-    /// The TeX, as typeset.
-    pub tex: String,
-    /// The size, by its bits, so the key can be hashed.
-    pub size: u32,
-    /// Whether it is set in display style.
-    pub is_display: bool,
-    /// The math font, if one is installed.
-    pub math_font: Option<FontId>,
-    /// The text face `\text` borrows.
-    pub text_font: FontChoice,
-    /// The color, as red, green, and blue.
-    pub color: (u8, u8, u8),
+    EDITIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A fast hash for the font book's stores, whose keys are beresta's own words
@@ -213,9 +180,6 @@ impl std::hash::BuildHasher for Quick {
     }
 }
 
-/// The most formulas kept set at once, beyond which the store starts over.
-const TYPESET_KEPT: usize = 8192;
-
 impl Default for FontBook {
     fn default() -> Self {
         Self::new()
@@ -223,47 +187,6 @@ impl Default for FontBook {
 }
 
 impl FontBook {
-    /// The formula `key` describes, as it was set before, if it was.
-    pub(crate) fn typeset(&self, key: &MathKey) -> Option<&(MathBox, Vec<String>)> {
-        self.typeset.get(key)
-    }
-
-    /// The lines of a paragraph set before from `pieces` at `measure`, if
-    /// it was, found by its `fingerprint`.
-    pub(crate) fn set_paragraph(
-        &self,
-        fingerprint: u64,
-        pieces: &[Piece],
-        measure: (f32, f32, Align, bool),
-    ) -> Option<&Vec<SetLine>> {
-        self.paragraphs.get(&fingerprint).and_then(|kept| {
-            kept.iter()
-                .find(|paragraph| paragraph.measure == measure && paragraph.pieces == pieces)
-                .map(|paragraph| &paragraph.lines)
-        })
-    }
-
-    /// Keeps a paragraph as set, by its `fingerprint`, for the next time.
-    pub(crate) fn keep_paragraph(&mut self, fingerprint: u64, paragraph: SetParagraph) {
-        if self.kept_paragraphs >= PARAGRAPHS_KEPT {
-            self.paragraphs.clear();
-            self.kept_paragraphs = 0;
-        }
-        self.kept_paragraphs += 1;
-        self.paragraphs
-            .entry(fingerprint)
-            .or_default()
-            .push(paragraph);
-    }
-
-    /// Keeps the formula `key` describes, as set, for the next time.
-    pub(crate) fn keep_typeset(&mut self, key: MathKey, set: (MathBox, Vec<String>)) {
-        if self.typeset.len() >= TYPESET_KEPT {
-            self.typeset.clear();
-        }
-        self.typeset.insert(key, set);
-    }
-
     /// Whether `font` has a glyph for `character`.
     pub fn covers(&mut self, font: FontId, character: char) -> bool {
         let fonts = &self.fonts;
@@ -323,13 +246,19 @@ impl FontBook {
             fonts: Vec::new(),
             coverage: HashMap::default(),
             shapes: HashMap::default(),
-            typeset: HashMap::default(),
-            paragraphs: HashMap::default(),
-            kept_paragraphs: 0,
+            edition: next_edition(),
             by_face: HashMap::new(),
             by_choice: HashMap::new(),
             features: Vec::new(),
         }
+    }
+
+    /// Which shaping the book does, unique among every book of the process
+    /// and changed whenever its shaping does: what was set in another
+    /// edition is set again.
+    #[must_use]
+    pub fn edition(&self) -> u64 {
+        self.edition
     }
 
     /// Whether text is shaped with its fonts' standard ligatures, as fi
@@ -351,8 +280,7 @@ impl FontBook {
         };
         // Words shaped before were shaped with the other features.
         self.shapes.clear();
-        self.paragraphs.clear();
-        self.kept_paragraphs = 0;
+        self.edition = next_edition();
         self.features = features;
     }
 
@@ -671,54 +599,6 @@ mod tests {
             let id = book.resolve(&choice).expect(family);
             assert_eq!(book.origin(id), Some(FontOrigin::Beresta), "{family}");
         }
-    }
-
-    #[test]
-    fn a_kept_paragraph_is_found_only_for_its_own_pieces_and_measure() {
-        use crate::document::layout::style::Align;
-        use crate::document::layout::text::{Piece, SetLine};
-
-        let look = crate::document::layout::text::TextLook {
-            font: FontChoice {
-                families: vec!["serif".to_owned()],
-                weight: 400,
-                italic: false,
-            },
-            size: 11.0,
-            color: crate::document::layout::units::Color::BLACK,
-            rise: 0.0,
-            link: None,
-        };
-        let pieces = vec![Piece::Text("one".to_owned(), look.clone())];
-        let other = vec![Piece::Text("two".to_owned(), look)];
-        let measure = (100.0, 0.0, Align::Justify, false);
-        let lines = vec![SetLine::default(); 2];
-        let mut book = FontBook::among(None, None);
-        book.keep_paragraph(
-            7,
-            SetParagraph {
-                pieces: pieces.clone(),
-                measure,
-                lines: lines.clone(),
-            },
-        );
-        assert_eq!(book.set_paragraph(7, &pieces, measure), Some(&lines));
-        assert_eq!(
-            book.set_paragraph(7, &other, measure),
-            None,
-            "a shared fingerprint"
-        );
-        assert_eq!(
-            book.set_paragraph(7, &pieces, (90.0, 0.0, Align::Justify, false)),
-            None
-        );
-        assert_eq!(book.set_paragraph(8, &pieces, measure), None);
-        book.set_ligatures(false);
-        assert_eq!(
-            book.set_paragraph(7, &pieces, measure),
-            None,
-            "set with other features"
-        );
     }
 
     #[test]

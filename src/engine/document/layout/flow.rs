@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::document::layout::fonts::{FontBook, FontId, MathKey};
+use crate::document::layout::fonts::{FontBook, FontId};
+use crate::document::layout::kept::{Kept, MathKey};
 use crate::document::layout::pages::{Item, Leads, Page, Written};
 use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
 use crate::document::layout::style::{
@@ -102,11 +103,13 @@ pub struct Flow<'a> {
 }
 
 impl<'a> Flow<'a> {
-    /// A flow of `document` in `style`, with fonts from `book`.
+    /// A flow of `document` in `style`, with fonts from `book`, and what
+    /// was set from them before in `kept`.
     #[must_use]
     pub fn new(
         style: &'a Style,
         book: &'a mut FontBook,
+        kept: &'a mut Kept,
         project: &'a Project,
         document: &'a Document,
     ) -> Self {
@@ -117,6 +120,7 @@ impl<'a> Flow<'a> {
             style,
             setter: Setter {
                 book,
+                kept,
                 hyphenates: style.text.hyphenates,
             },
             project,
@@ -1718,10 +1722,10 @@ pub(crate) fn set_math(
             style.text.color.blue,
         ),
     };
-    let kept = setter.book.typeset(&key).cloned();
+    let kept = setter.kept.typeset(setter.book, &key).cloned();
     let result = kept.unwrap_or_else(|| {
         let set = typeset_math(setter, style, fonts, &tex, size, is_display);
-        setter.book.keep_typeset(key, set.clone());
+        setter.kept.keep_typeset(setter.book, key, set.clone());
         set
     });
 
@@ -1958,14 +1962,17 @@ mod tests {
             let fonts = MathFonts::of(&style, &mut book);
             let mut setter = Setter {
                 book: &mut book,
+                kept: &mut Kept::default(),
                 hyphenates: false,
             };
             set_math(&mut setter, &style, fonts, tex, size, is_display)
         };
         let mut book = FontBook::new();
+        let mut kept = Kept::default();
         let fonts = MathFonts::of(&style, &mut book);
         let mut setter = Setter {
             book: &mut book,
+            kept: &mut kept,
             hyphenates: false,
         };
         let tex = "\\sum_{a} x_a";

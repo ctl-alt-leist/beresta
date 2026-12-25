@@ -4,7 +4,8 @@
 //! greedily; justified lines share the slack among their spaces, and the
 //! last line of a paragraph keeps its natural spacing.
 
-use crate::document::layout::fonts::{FontBook, FontId, Quick, QuickHasher, SetParagraph};
+use crate::document::layout::fonts::{FontBook, FontId, Quick, QuickHasher};
+use crate::document::layout::kept::{Kept, SetParagraph};
 use std::sync::Arc;
 
 use crate::document::layout::pages::{GlyphRun, Leads};
@@ -160,11 +161,19 @@ const DOUBLE_HYPHEN_DEMERITS: f32 = 3000.0;
 pub struct Setter<'a> {
     /// The document's fonts.
     pub book: &'a mut FontBook,
+    /// What was set before from them, to set again at once.
+    pub kept: &'a mut Kept,
     /// Whether justified text breaks words at hyphenation points.
     pub hyphenates: bool,
 }
 
-impl Setter<'_> {
+/// Text shaped in a document's fonts, each character in the first face that has it.
+pub struct Shaper<'a> {
+    /// The document's fonts.
+    pub book: &'a mut FontBook,
+}
+
+impl Shaper<'_> {
     /// The face for `font`, or a fallback when no family of its stack is installed.
     fn font(&mut self, font: &FontChoice) -> Option<FontId> {
         self.book.resolve(font).or_else(|| {
@@ -223,6 +232,17 @@ impl Setter<'_> {
             glyphs: glyphs.into(),
         }
     }
+}
+
+impl Setter<'_> {
+    /// `text` shaped in `look`, split where the chosen face lacks a
+    /// character and a fallback face has it.
+    pub fn shape(&mut self, text: &str, look: &TextLook) -> Vec<GlyphRun> {
+        Shaper {
+            book: &mut *self.book,
+        }
+        .shape(text, look)
+    }
 
     /// The width of a space in `look`.
     pub fn space_width(&mut self, look: &TextLook) -> f32 {
@@ -235,12 +255,13 @@ impl Setter<'_> {
         let measure = (width, indent, align, self.hyphenates);
         let fingerprint = fingerprint(pieces, measure);
         let kept = self
-            .book
-            .set_paragraph(fingerprint, pieces, measure)
+            .kept
+            .set_paragraph(self.book, fingerprint, pieces, measure)
             .cloned();
         let lines = kept.unwrap_or_else(|| {
             let lines = self.set_afresh(pieces, width, indent, align);
-            self.book.keep_paragraph(
+            self.kept.keep_paragraph(
+                self.book,
                 fingerprint,
                 SetParagraph {
                     pieces: pieces.to_vec(),
