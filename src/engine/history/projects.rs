@@ -8,34 +8,24 @@
 //! in the sync folder, and this one has never had, arrives in the projects
 //! folder at the place that device keeps it.
 
+use crate::files::{HISTORY_LOCK_FILE, PROJECT_DIRECTORY, PROJECT_FILE, PROJECT_PATH};
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::write_atomically;
 use crate::history::identity::{
     project_id, project_syncs, says_syncs, set_project_id, set_project_syncs,
 };
 use crate::history::merge::Conflict;
 use crate::history::storage::{FolderStorage, Storage};
-use crate::history::store::{Log, Revision, Snapshot, write_atomically};
+use crate::history::store::{Log, Revision, Snapshot};
 use crate::history::{Device, History, HistoryError, Settings, SyncReport, from_home, to_home};
-use crate::project::paths::PROJECT_DIRECTORY;
-
-/// The project's own file, as a snapshot names its path.
-const PROJECT_PATH: &str = ".beresta/project.toml";
-
-/// The file in the state folder that records the projects this device
-/// syncs.
-pub const PROJECTS_FILE: &str = "projects.toml";
 
 /// The label of the background sync among the login agents.
 pub const AGENT_LABEL: &str = "org.beresta.sync";
-
-/// The file a sync holds locked, so the app and the background sync never
-/// sync one project at once.
-const LOCK_FILE: &str = "history/lock";
 
 /// The projects this device syncs: each project's id, and the folder it
 /// was last seen in.
@@ -95,7 +85,7 @@ impl Synced {
         let text =
             toml::to_string(&written).map_err(|error| HistoryError::Settings(error.to_string()))?;
 
-        write_atomically(path, text.as_bytes())
+        write_atomically(path, text.as_bytes()).map_err(HistoryError::from)
     }
 
     /// Reads the record, lets `work` change it, and saves it if it changed, all while holding
@@ -114,7 +104,7 @@ impl Synced {
             .record
             .as_ref()
             .map(|record| {
-                let path = record.with_extension("lock");
+                let path = record.with_file_name(crate::files::RECORD_LOCK_FILE);
                 let file = path
                     .parent()
                     .map_or(Ok(()), fs::create_dir_all)
@@ -507,7 +497,7 @@ fn locked<T>(
     root: &Path,
     work: impl FnOnce() -> Result<T, HistoryError>,
 ) -> Result<Option<T>, HistoryError> {
-    let lock_path = root.join(PROJECT_DIRECTORY).join(LOCK_FILE);
+    let lock_path = root.join(PROJECT_DIRECTORY).join(HISTORY_LOCK_FILE);
     let file = fs::create_dir_all(root.join(PROJECT_DIRECTORY).join("history"))
         .and_then(|()| File::create(&lock_path))
         .map_err(|error| HistoryError::io(&lock_path, error))?;
@@ -633,12 +623,7 @@ fn start_unstarted(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>,
         .projects_folder()
         .map_or_else(Vec::new, |home| projects(&home))
         .into_iter()
-        .filter(|root| {
-            !root
-                .join(PROJECT_DIRECTORY)
-                .join(crate::project::paths::PROJECT_FILE)
-                .exists()
-        })
+        .filter(|root| !root.join(PROJECT_DIRECTORY).join(PROJECT_FILE).exists())
         .collect();
     let mut started = Vec::new();
     for root in unstarted {

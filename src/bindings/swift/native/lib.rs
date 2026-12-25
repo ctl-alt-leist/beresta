@@ -1091,9 +1091,9 @@ pub fn make_project(
 /// Writes a new project's files at `root`; returns its note.
 fn write_project(root: &Path, name: &str) -> std::io::Result<PathBuf> {
     let title = toml::Value::String(name.to_owned());
-    std::fs::create_dir_all(root.join(".beresta"))?;
+    std::fs::create_dir_all(root.join(beresta::files::PROJECT_DIRECTORY))?;
     std::fs::write(
-        root.join("+document.toml"),
+        root.join(beresta::files::DOCUMENT_FILE),
         format!("[document]\ntitle = {title}\n"),
     )?;
     let note = root.join(format!("{name}.md"));
@@ -1400,8 +1400,12 @@ mod tests {
         let note = make_project(&projects, " Field Notes ", None).expect("made");
         let root = folder.path().join("Field Notes");
         assert_eq!(PathBuf::from(&note), root.join("Field Notes.md"));
-        assert!(root.join(".beresta").is_dir(), "a project");
-        let information = std::fs::read_to_string(root.join("+document.toml")).expect("read");
+        assert!(
+            root.join(beresta::files::PROJECT_DIRECTORY).is_dir(),
+            "a project"
+        );
+        let information =
+            std::fs::read_to_string(root.join(beresta::files::DOCUMENT_FILE)).expect("read");
         assert!(
             information.contains("title = \"Field Notes\""),
             "{information}"

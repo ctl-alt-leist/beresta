@@ -38,7 +38,7 @@ impl Remembered {
     /// that can be read.
     #[must_use]
     pub fn load(folder: &Path) -> Self {
-        std::fs::read_to_string(folder.join("state.toml"))
+        std::fs::read_to_string(folder.join(beresta::files::STATE_FILE))
             .ok()
             .and_then(|text| toml::from_str(&text).ok())
             .unwrap_or_default()
@@ -51,8 +51,8 @@ impl Remembered {
             .ok()
             .and_then(|()| toml::to_string(self).ok())
             .map(|text| {
-                beresta::history::store::write_atomically(
-                    &folder.join("state.toml"),
+                beresta::files::write_atomically(
+                    &folder.join(beresta::files::STATE_FILE),
                     text.as_bytes(),
                 )
             });

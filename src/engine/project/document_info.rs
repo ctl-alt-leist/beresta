@@ -3,6 +3,7 @@
 //! it is set through, the file of its references, and, in `[style]`, any way
 //! this one document departs from its profile.
 
+use crate::files::DOCUMENT_FILE;
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer};
@@ -10,7 +11,6 @@ use toml::Table;
 
 use crate::issues::Issue;
 use crate::project::error::ProjectError;
-use crate::project::paths::DOCUMENT_FILE;
 
 /// The document's information, from the `[document]` table of `+document.toml`.
 #[derive(Clone, Debug, Default, Deserialize)]

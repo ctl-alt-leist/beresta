@@ -9,11 +9,12 @@ use crate::document::format::{lint, wrap};
 use crate::document::layout::fonts::{self, FontBook};
 use crate::document::layout::style::Style;
 use crate::document::model::{BlockKind, Document};
+use crate::files::SYNC_RULES_FILE;
 use crate::history::identity::project_syncs;
 use crate::history::scan;
 use crate::issues::Issue;
 use crate::project::Project;
-use crate::project::unsynced::{SYNC_FILE, megabytes};
+use crate::project::unsynced::megabytes;
 
 /// Every problem of `document` and of `project`, the one holding it.
 #[must_use]
@@ -131,7 +132,7 @@ fn large_files(project: &Project) -> Vec<Issue> {
                 project.root.join(&path).display().to_string(),
                 format!(
                     "{} is over the {} a file may be to sync unasked, so it waits; \
-                     keep or leave {path} in .beresta/{SYNC_FILE}",
+                     keep or leave {path} in .beresta/{SYNC_RULES_FILE}",
                     megabytes(size),
                     megabytes(limit)
                 ),

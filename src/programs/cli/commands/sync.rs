@@ -1,6 +1,7 @@
 //! `beresta sync`: syncing with other devices, once, or as files change, and
 //! from login on in the background; and the conflicts a sync left.
 
+use beresta::files::{DEVICE_SYNC_FILE, RECORD_FILE};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -10,8 +11,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use beresta::history::merge::{Conflict, ConflictKind};
-use beresta::history::projects::{self, AGENT_LABEL, Outcome, PROJECTS_FILE, Sync};
-use beresta::history::{Device, History, HistoryError, SETTINGS_FILE, Settings};
+use beresta::history::projects::{self, AGENT_LABEL, Outcome, Sync};
+use beresta::history::{Device, History, HistoryError, Settings};
 use beresta::project::find_root;
 use beresta::project::paths::Membership;
 use beresta::project::unsynced::SyncRules;
@@ -165,8 +166,8 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
             // found moved, mean other folders to watch.
             is_new = changed.iter().any(|path| {
                 let named = |name: &str| path.file_name().is_some_and(|file| file == name);
-                (named(SETTINGS_FILE) && path.parent() == config.as_deref())
-                    || (named(PROJECTS_FILE) && path.parent() == state.as_deref())
+                (named(DEVICE_SYNC_FILE) && path.parent() == config.as_deref())
+                    || (named(RECORD_FILE) && path.parent() == state.as_deref())
             });
             let synced = if changed.is_empty() {
                 projects::sync_all(&settings, &device)
@@ -432,7 +433,7 @@ pub fn background(is_on: bool, output: &mut impl Write) -> Result<ExitCode, Hist
         let logs = home.join("Library/Logs/beresta");
         fs::create_dir_all(&logs).map_err(|source| HistoryError::io(&logs, source))?;
         let text = agent_plist(&program, &logs.join("sync.log"));
-        beresta::history::store::write_atomically(&agent, text.as_bytes())?;
+        beresta::files::write_atomically(&agent, text.as_bytes())?;
         let started = std::process::Command::new("launchctl")
             .args(["bootstrap", &user, &agent.to_string_lossy()])
             .output()

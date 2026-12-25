@@ -3,6 +3,7 @@
 //! named by the machine it is, so a copied folder or a migrated disk never
 //! makes two machines one.
 
+use crate::files::{PROJECT_DIRECTORY, PROJECT_FILE};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::write_atomically;
 use crate::history::HistoryError;
-use crate::history::store::write_atomically;
-use crate::project::paths::{PROJECT_DIRECTORY, PROJECT_FILE};
 
 /// The variable naming this device, for a test or a second setup on one
 /// machine: its id is made from the name, and it is shown by it.
@@ -144,7 +144,7 @@ fn kept_machine_id() -> String {
     struct Kept {
         machine: String,
     }
-    let path = crate::config::state_folder().map(|folder| folder.join("machine.toml"));
+    let path = crate::config::state_folder().map(|folder| folder.join(crate::files::MACHINE_FILE));
     let kept = path
         .as_ref()
         .and_then(|path| fs::read_to_string(path).ok())
@@ -233,7 +233,7 @@ fn read_project_file(root: &Path) -> Result<Option<ProjectFile>, HistoryError> {
 fn write_project_file(root: &Path, file: &ProjectFile) -> Result<(), HistoryError> {
     let text = toml::to_string(file).map_err(|error| HistoryError::Settings(error.to_string()))?;
 
-    write_atomically(&project_file(root), text.as_bytes())
+    write_atomically(&project_file(root), text.as_bytes()).map_err(HistoryError::from)
 }
 
 fn project_file(root: &Path) -> PathBuf {

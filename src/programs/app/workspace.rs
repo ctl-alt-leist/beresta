@@ -4,6 +4,7 @@
 //! note on the desk, and a status bar along the bottom. Everything here is in points from the window's top-left
 //! corner, so it is tested without a window.
 
+use beresta::files::{DOCUMENT_FILE, LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,7 +38,6 @@ use beresta::document::render::svg;
 use beresta::editor::Editor;
 use beresta::editor::follow::Destination;
 use beresta::editor::outline::{self, Heading};
-use beresta::project::paths::{LEXICON_DIRECTORY, PROFILES_DIRECTORY, PROJECT_DIRECTORY};
 use beresta::project::titles;
 
 /// The title bar's height.
@@ -3302,17 +3302,13 @@ fn line_start(text: &str, line: usize) -> usize {
 /// to the same, when `path` changed is its `+document.toml`, or a note
 /// beside one.
 fn settled_title(path: &Path) -> Option<PathBuf> {
-    let is_document = path
-        .file_name()
-        .is_some_and(|name| name == beresta::project::paths::DOCUMENT_FILE);
+    let is_document = path.file_name().is_some_and(|name| name == DOCUMENT_FILE);
     let is_titled_note = path
         .extension()
         .is_some_and(|extension| extension == beresta::project::paths::NOTE_EXTENSION)
-        && path.parent().is_some_and(|folder| {
-            folder
-                .join(beresta::project::paths::DOCUMENT_FILE)
-                .is_file()
-        });
+        && path
+            .parent()
+            .is_some_and(|folder| folder.join(DOCUMENT_FILE).is_file());
     let side = if is_document {
         Some(titles::Side::Document)
     } else if is_titled_note {
@@ -3351,7 +3347,7 @@ fn is_profile(path: &Path) -> bool {
     });
     let is_document = path
         .file_name()
-        .is_some_and(|name| name == "+document.toml");
+        .is_some_and(|name| name == beresta::files::DOCUMENT_FILE);
 
     (is_toml && in_anchor) || is_document
 }

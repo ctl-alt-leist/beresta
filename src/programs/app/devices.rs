@@ -3,6 +3,7 @@
 //! from File ▸ Sync ▸ Devices as a card over the window, closed by
 //! Escape or a press beside it.
 
+use beresta::files::PROJECT_DIRECTORY;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,7 +11,6 @@ use beresta::document::layout::pages::Item;
 use beresta::document::render::screen::PAPER;
 use beresta::history::projects::projects;
 use beresta::history::{Activity, Change, History};
-use beresta::project::paths::PROJECT_DIRECTORY;
 
 use crate::note::CARET;
 use crate::ui::{self, BORDER, FAINT, LabelLook, MUTED, Ui};

@@ -16,6 +16,10 @@
 
 pub mod names;
 
+use crate::files::{
+    CATALOG_FILE, DOCUMENT_FILE, GROUPS_FILE, LIBRARY_FILE, PROJECT_DIRECTORY, REFERENCES_FILE,
+    VOCABULARY_FILE,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,16 +27,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::issues::Issue;
-use crate::project::paths::{LIBRARY_FILE, PROJECT_DIRECTORY};
-
-/// The catalog's file, at the library's root.
-pub const CATALOG_FILE: &str = "+library.toml";
-
-/// The vocabulary's file, at the library's root.
-pub const VOCABULARY_FILE: &str = "+vocabulary.toml";
-
-/// The groups' file, at the library's root.
-pub const GROUPS_FILE: &str = "+groups.toml";
 
 /// The endings of the files a library holds works in.
 pub const WORK_EXTENSIONS: [&str; 3] = ["pdf", "djvu", "epub"];
@@ -889,9 +883,6 @@ pub fn add_reference(path: &Path, handle: &str, entry: &str) -> Result<bool, Lib
     Ok(!present)
 }
 
-/// The references file a project new to citing is given.
-pub use crate::project::paths::REFERENCES_FILE;
-
 /// The library this device's projects cite from: the first library in the
 /// folder projects arrive in, `~/Beresta` unless the settings say otherwise.
 #[must_use]
@@ -918,7 +909,7 @@ impl Library {
         let entry = self
             .entry_text(handle)
             .ok_or_else(|| LibraryError::NoWork(handle.to_owned()))?;
-        let document_path = project.join(crate::project::paths::DOCUMENT_FILE);
+        let document_path = project.join(DOCUMENT_FILE);
         let document = read_optional(&document_path)?.unwrap_or_default();
         let named = parsed::<toml::Table>(&document_path, &document)?
             .get("document")

@@ -11,6 +11,7 @@
 //! copied anywhere: the references file is the source, so a name added to it
 //! or taken out counts at once.
 
+use beresta::files::LEARNED_FILE;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,6 @@ use beresta::editor::Editor;
 use beresta::editor::spelling::Speller;
 use beresta::editor::vocabulary::{self, Vocabulary};
 use beresta::project::bibliography::Bibliography;
-use beresta::project::paths::LEARNED_FILE;
 
 /// Where a word learned is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

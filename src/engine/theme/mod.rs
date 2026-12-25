@@ -16,6 +16,7 @@
 pub mod color;
 pub mod tone;
 
+use crate::files::THEMES_FOLDER;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -27,9 +28,6 @@ pub use crate::theme::tone::{Scheme, Table};
 
 /// beresta's own theme, as written in `assets/themes/`.
 pub const BERESTA: &str = include_str!("../../../assets/themes/beresta.toml");
-
-/// The folder of the configuration folder that holds the writer's themes.
-pub const THEMES_FOLDER: &str = "themes";
 
 /// Chroma below which a color has no hue worth keeping.
 const GRAY: f64 = 0.004;

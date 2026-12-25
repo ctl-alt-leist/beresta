@@ -3,14 +3,12 @@
 //! appended with the time to `log.txt` in the state folder, where it can be
 //! read on a Mac and copied from an iPad.
 
+use crate::files::LOG_FILE;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config;
-
-/// The log's name in the state folder.
-pub const FILE: &str = "log.txt";
 
 /// The most the log grows to before its older half is let go.
 const LIMIT: u64 = 256 * 1024;
@@ -18,7 +16,7 @@ const LIMIT: u64 = 256 * 1024;
 /// The log in this device's state folder.
 #[must_use]
 pub fn file() -> Option<PathBuf> {
-    config::state_folder().map(|folder| folder.join(FILE))
+    config::state_folder().map(|folder| folder.join(LOG_FILE))
 }
 
 /// Writes `line` to this device's log. A log that cannot be written is let
@@ -108,7 +106,7 @@ mod tests {
     #[test]
     fn lines_are_appended_with_the_time_and_a_full_log_keeps_its_newer_half() {
         let folder = tempfile::tempdir().expect("a folder");
-        let path = folder.path().join("state").join(FILE);
+        let path = folder.path().join("state").join(LOG_FILE);
         append(&path, "first", 0).expect("written");
         append(&path, "second", 1).expect("written");
         assert_eq!(

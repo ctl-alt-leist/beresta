@@ -2,50 +2,14 @@
 //! its names. This is the one definition that compiling, the history, and the
 //! sync all ask, so the three cannot disagree about a path.
 
+use crate::files::{
+    FONTS_DIRECTORY, LEXICON_DIRECTORY, LIBRARY_FILE, PROFILES_DIRECTORY, PROJECT_DIRECTORY,
+    PROJECT_FILE, SYNC_RULES_FILE,
+};
 use std::path::{Component, Path, PathBuf};
-
-use crate::project::unsynced::SYNC_FILE;
-
-/// The directory that marks a project's root and holds its profiles.
-pub const PROJECT_DIRECTORY: &str = ".beresta";
-
-/// The directory of profiles, `<name>.toml` each, in folders of their own
-/// if the writer likes: in `.beresta/` for the project's, and in the
-/// configuration folder for every project's.
-pub const PROFILES_DIRECTORY: &str = "profiles";
-
-/// The directory of the lexicon, words taken as spelled rightly, every
-/// `.txt` file in it counting: in `.beresta/` for the project's, shared with
-/// it and never compiled, and in the configuration folder for every
-/// project's.
-pub const LEXICON_DIRECTORY: &str = "lexicon";
-
-/// The directory of fonts, every font file in it found before the fonts
-/// further out: in `.beresta/` for the project's, shared with it so that it
-/// is set the same way wherever it is opened, and in the configuration
-/// folder for every project's on this device.
-pub const FONTS_DIRECTORY: &str = "fonts";
-
-/// The file in `.beresta/` that names the project, the same on every device it
-/// syncs to, so it is known however its folder is named or moved.
-pub const PROJECT_FILE: &str = "project.toml";
-
-/// The file in `.beresta/` that makes a folder a library, a catalog of works
-/// to read and cite, rather than a project, and holds its settings.
-pub const LIBRARY_FILE: &str = "library.toml";
 
 /// The endings of a font file, matched without regard to case.
 pub const FONT_EXTENSIONS: [&str; 4] = ["otf", "ttf", "otc", "ttc"];
-
-/// The file of the lexicon a word learned from a right click goes into.
-pub const LEARNED_FILE: &str = "learned.txt";
-
-/// The file, at the project root, that says what the document is.
-pub const DOCUMENT_FILE: &str = "+document.toml";
-
-/// A document's references, kept with it, when its `+document.toml` names
-/// no other file.
-pub const REFERENCES_FILE: &str = "+references.toml";
 
 /// The extension of a note.
 pub const NOTE_EXTENSION: &str = "md";
@@ -184,7 +148,7 @@ fn own_membership(name: &str, below: &[String]) -> Membership {
         _ => false,
     };
     let membership = if name == PROJECT_DIRECTORY {
-        if below == [PROJECT_FILE] || below == [LIBRARY_FILE] || below == [SYNC_FILE] {
+        if below == [PROJECT_FILE] || below == [LIBRARY_FILE] || below == [SYNC_RULES_FILE] {
             Membership::Auxiliary
         } else if is_profile {
             Membership::Profile

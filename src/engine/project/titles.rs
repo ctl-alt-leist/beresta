@@ -3,12 +3,12 @@
 //! are kept the same, the one edited last giving the title to the other,
 //! and a note that opens without the heading is given it.
 
+use crate::files::DOCUMENT_FILE;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::issues::Issue;
-use crate::project::paths::DOCUMENT_FILE;
 use crate::project::{Project, ProjectError};
 
 /// Which of the two was edited last, and gives the title.
@@ -124,11 +124,9 @@ pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, Pro
         })
     };
     let write = |path: &Path, text: &str| {
-        crate::history::store::write_atomically(path, text.as_bytes()).map_err(|_| {
-            ProjectError::Read {
-                path: path.to_path_buf(),
-                source: std::io::Error::other("it could not be written"),
-            }
+        crate::files::write_atomically(path, text.as_bytes()).map_err(|_| ProjectError::Read {
+            path: path.to_path_buf(),
+            source: std::io::Error::other("it could not be written"),
         })
     };
     let mut rewritten = None;

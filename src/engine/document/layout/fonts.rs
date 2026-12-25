@@ -8,6 +8,7 @@
 //! face only a further folder has, a bold where the project holds only the
 //! regular, still comes from there.
 
+use crate::files::{DEFAULTS_FOLDER, FONTS_DIRECTORY, PROJECT_DIRECTORY};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -15,10 +16,10 @@ use std::sync::Arc;
 
 use fontdb::{Database, Family, Query, Source, Stretch, Style as Slant, Weight};
 
-use crate::defaults::{DEFAULTS_FOLDER, FONTS};
+use crate::defaults::FONTS;
 use crate::document::layout::style::Style;
 use crate::issues::Issue;
-use crate::project::paths::{FONTS_DIRECTORY, PROJECT_DIRECTORY, is_font};
+use crate::project::paths::is_font;
 
 use crate::document::layout::pages::Glyph;
 use crate::document::layout::style::Align;
