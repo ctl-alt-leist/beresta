@@ -167,3 +167,23 @@ fn a_project_without_the_file_has_the_built_in_rules_alone() {
         ["x"]
     );
 }
+
+#[test]
+fn a_file_over_the_limit_waits_until_the_writer_keeps_it() {
+    let unset = SyncRules::default();
+    let limit = LARGE_MEGABYTES * MEGABYTE;
+    assert_eq!(unset.held("+code/run.mp4", limit), None, "at the limit");
+    assert_eq!(
+        says(unset.held("+code/run.mp4", 3 * limit)),
+        Some("large: 150 MB, over the 50 MB a file may be to sync unasked".to_owned())
+    );
+
+    let set = rules("[large]\nmegabytes = 1\n\n[keep]\npaths = [\"+code/kept.mp4\"]\n");
+    assert_eq!(set.large, MEGABYTE);
+    assert!(set.held("+code/run.mp4", 2 * MEGABYTE).is_some());
+    assert_eq!(set.held("+code/kept.mp4", 2 * MEGABYTE), None, "kept");
+    assert!(
+        SyncRules::parse("[large]\nsize = 3\n").is_err(),
+        "an unknown key"
+    );
+}

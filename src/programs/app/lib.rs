@@ -24,6 +24,7 @@ pub mod menus;
 pub mod note;
 pub mod outline;
 pub mod pdf;
+pub mod problems;
 pub mod quick_open;
 pub mod reading;
 pub mod search;

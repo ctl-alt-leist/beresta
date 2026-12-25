@@ -1,7 +1,8 @@
 //! What a project never syncs, beyond what the path rule keeps out: the
 //! files tools make and can make again, data, and what a package's toolchain
 //! builds, all named in the table below; and what the writer leaves out, or
-//! keeps, in `.beresta/sync.toml`.
+//! keeps, in `.beresta/sync.toml`; and a file larger than the limit the
+//! writer sets there, held back until they keep it or leave it out.
 //!
 //! Every built-in rule is in [`BUILT_IN`], and every manifest that makes a
 //! folder a package in [`PACKAGE_MANIFESTS`]; nothing elsewhere adds to them.
@@ -21,6 +22,14 @@ use crate::project::paths::PROJECT_DIRECTORY;
 /// The file in `.beresta/` in which the writer leaves out, or keeps, paths
 /// and names of the project.
 pub const SYNC_FILE: &str = "sync.toml";
+
+/// The size above which a file waits to sync until the writer keeps it or
+/// leaves it out, in megabytes, when `sync.toml` sets none: above anything
+/// a writer's notes, figures, or papers reach, so that only what was never
+/// meant to travel, an archive or a video or a dump of data, waits.
+pub const LARGE_MEGABYTES: u64 = 50;
+
+const MEGABYTE: u64 = 1024 * 1024;
 
 /// Why a built-in rule leaves a path out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +176,29 @@ struct SyncFile {
     leave: Lists,
     #[serde(default)]
     keep: Lists,
+    #[serde(default)]
+    large: Large,
+}
+
+/// The `[large]` table of `sync.toml`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Large {
+    /// The size above which a file waits, in megabytes.
+    #[serde(default = "large_megabytes")]
+    megabytes: u64,
+}
+
+impl Default for Large {
+    fn default() -> Self {
+        Self {
+            megabytes: LARGE_MEGABYTES,
+        }
+    }
+}
+
+const fn large_megabytes() -> u64 {
+    LARGE_MEGABYTES
 }
 
 /// The rule that leaves a path out, as a listing names it.
@@ -184,6 +216,14 @@ pub enum Rule {
     Hidden,
     /// A folder that is a project of its own, which keeps its own history.
     OwnProject,
+    /// A file larger than the limit, which waits until the writer keeps it
+    /// or leaves it out: its size, and the limit, in bytes.
+    Large {
+        /// The file's size.
+        size: u64,
+        /// The size above which a file waits.
+        limit: u64,
+    },
 }
 
 impl std::fmt::Display for Rule {
@@ -197,17 +237,49 @@ impl std::fmt::Display for Rule {
             Self::Scratch => write!(formatter, "the path rule: scratch"),
             Self::Hidden => write!(formatter, "the path rule: hidden"),
             Self::OwnProject => write!(formatter, "a project of its own"),
+            Self::Large { size, limit } => write!(
+                formatter,
+                "large: {}, over the {} a file may be to sync unasked",
+                megabytes(*size),
+                megabytes(*limit)
+            ),
         }
     }
 }
 
+/// A size in bytes as the writer reads it, in megabytes.
+#[must_use]
+pub fn megabytes(bytes: u64) -> String {
+    // Sizes a writer meets are far inside f64's whole numbers.
+    #[allow(clippy::cast_precision_loss)]
+    let amount = bytes as f64 / MEGABYTE as f64;
+
+    if amount < 10.0 {
+        format!("{amount:.1} MB")
+    } else {
+        format!("{amount:.0} MB")
+    }
+}
+
 /// What a project leaves out of its sync, and keeps despite that.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncRules {
     /// What the writer leaves out.
     pub leave: Lists,
     /// What the writer keeps, whatever leaves it out.
     pub keep: Lists,
+    /// The size above which a file waits, in bytes.
+    pub large: u64,
+}
+
+impl Default for SyncRules {
+    fn default() -> Self {
+        Self {
+            leave: Lists::default(),
+            keep: Lists::default(),
+            large: LARGE_MEGABYTES * MEGABYTE,
+        }
+    }
 }
 
 impl SyncRules {
@@ -252,6 +324,7 @@ impl SyncRules {
             (None, None) => Ok(Self {
                 leave: tidied(file.leave),
                 keep: tidied(file.keep),
+                large: file.large.megabytes.saturating_mul(MEGABYTE),
             }),
         };
 
@@ -264,10 +337,7 @@ impl SyncRules {
     #[must_use]
     pub fn left_out(&self, path: &str, package_from: Option<usize>) -> Option<Rule> {
         let names: Vec<&str> = path.split('/').collect();
-        let is_kept = self.keep.paths.iter().any(|kept| is_within(path, kept))
-            || names
-                .iter()
-                .any(|name| self.keep.names.iter().any(|kept| matches(kept, name)));
+        let is_kept = self.is_kept(path);
         let left_path = || {
             self.leave
                 .paths
@@ -301,6 +371,26 @@ impl SyncRules {
         } else {
             left_path().or_else(left_name).or_else(built_in)
         }
+    }
+
+    /// Whether the writer keeps `path`, by a path of `keep.paths` it lies
+    /// within or a name of `keep.names` one of its names matches.
+    #[must_use]
+    pub fn is_kept(&self, path: &str) -> bool {
+        self.keep.paths.iter().any(|kept| is_within(path, kept))
+            || path
+                .split('/')
+                .any(|name| self.keep.names.iter().any(|kept| matches(kept, name)))
+    }
+
+    /// The rule that holds back the file at `path`, `size` bytes long, that
+    /// no other rule leaves out: larger than the limit, and not kept.
+    #[must_use]
+    pub fn held(&self, path: &str, size: u64) -> Option<Rule> {
+        (size > self.large && !self.is_kept(path)).then_some(Rule::Large {
+            size,
+            limit: self.large,
+        })
     }
 
     /// Whether a path kept lies inside `folder`, which is left out: the

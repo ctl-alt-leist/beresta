@@ -20,6 +20,7 @@ use crate::library::{LibraryOffer, LibraryView, Spot};
 use crate::note::{GUTTER, NotePane, Opened};
 use crate::outline::Outline;
 use crate::pdf::PdfPages;
+use crate::problems::ProblemsPanel;
 use crate::quick_open::{self, QuickOpen};
 use crate::reading::Reading;
 use crate::search::Hit;
@@ -105,6 +106,10 @@ enum Target {
     OutlineRow(usize),
     /// The outline's empty space.
     OutlineSpace,
+    /// A problem's row in the problems list, by its place among them.
+    ProblemRow(usize),
+    /// The problems list's empty space.
+    ProblemSpace,
     /// The file tree.
     Tree,
     /// The library, shown in place of the note: what of it is there, if
@@ -197,6 +202,8 @@ pub enum Panel {
     Outline,
     /// The vault search.
     Search,
+    /// The problems of the open note's document.
+    Problems,
 }
 
 /// A way of showing the workspace that a menu item chooses outright,
@@ -269,6 +276,9 @@ pub enum Control {
     /// The sync light, which tells what the last sync did while the
     /// pointer is on it.
     Sync,
+    /// The problems dot, which tells how many there are while the pointer
+    /// is on it, and opens their list.
+    Problems,
     /// The title bar's button, which closes what the desk shows.
     Close,
     /// The title bar's button, which opens the appearance card.
@@ -349,6 +359,11 @@ pub struct Workspace {
     pub search: Option<SearchPanel>,
     /// The outline, while it is open in the sidebar.
     pub outline: Option<Outline>,
+    /// The problems list, while it is open in the sidebar.
+    pub problems_panel: Option<ProblemsPanel>,
+    /// The problems of the open note's document and its project, as the
+    /// files on disk last said, and the project's root.
+    pub problems: (Vec<beresta::issues::Issue>, PathBuf),
     /// The reader, while the project is read in place of the note.
     pub reading: Option<Reading>,
     /// The library, once it is opened, whether or not it is shown.
@@ -443,6 +458,8 @@ impl Workspace {
             find: None,
             search: None,
             outline: None,
+            problems_panel: None,
+            problems: (Vec::new(), PathBuf::new()),
             reading: None,
             library: None,
             projects: None,
@@ -674,6 +691,7 @@ impl Workspace {
                 self.message = None;
                 self.sidebar.set_active(&self.vault.root, Some(path));
                 self.vault.read_opened(&self.sidebar.expanded);
+                self.refresh_problems();
             }
             Err(error) => {
                 self.say(format!("{}: {error}", path.display()));
@@ -712,6 +730,7 @@ impl Workspace {
             && pane.is_dirty()
         {
             pane.save();
+            self.refresh_problems();
         }
     }
 
@@ -992,9 +1011,14 @@ impl Workspace {
         let on_profile =
             in_status && has_profiles && x >= profile_left && x < profile_left + PROFILE_SLOT;
         let (desk_left, _, desk_width, _) = self.desk();
-        let on_light = y >= self.size.1 - STATUS
-            && x >= desk_left + desk_width - LIGHT_SLOT
-            && self.light.shown(Instant::now()).is_some();
+        let is_lit = self.light.shown(Instant::now()).is_some();
+        let on_light =
+            y >= self.size.1 - STATUS && x >= desk_left + desk_width - LIGHT_SLOT && is_lit;
+        let dot_right = desk_left + desk_width - if is_lit { LIGHT_SLOT } else { 0.0 };
+        let on_problems = y >= self.size.1 - STATUS
+            && !self.problems.0.is_empty()
+            && x >= dot_right - LIGHT_SLOT
+            && x < dot_right;
         let on_close = self.is_showing() && self.close_button().contains((x, y));
         let on_appearance = self.appearance_button().contains((x, y));
         if on_vault {
@@ -1013,6 +1037,8 @@ impl Workspace {
             Some(Control::Profile)
         } else if on_light {
             Some(Control::Sync)
+        } else if on_problems {
+            Some(Control::Problems)
         } else {
             None
         }
@@ -1106,6 +1132,8 @@ impl Workspace {
             Panel::Search
         } else if self.outline.is_some() {
             Panel::Outline
+        } else if self.problems_panel.is_some() {
+            Panel::Problems
         } else {
             Panel::Files
         }
@@ -1178,16 +1206,25 @@ impl Workspace {
         match panel {
             Panel::Files => {
                 self.outline = None;
+                self.problems_panel = None;
                 self.close_search();
             }
             Panel::Outline => {
                 self.close_search();
+                self.problems_panel = None;
                 self.outline.get_or_insert_with(Outline::default);
             }
             Panel::Search => {
                 self.outline = None;
+                self.problems_panel = None;
                 self.search.get_or_insert_with(SearchPanel::default);
                 self.focus = Focus::Search;
+            }
+            Panel::Problems => {
+                self.outline = None;
+                self.close_search();
+                self.problems_panel
+                    .get_or_insert_with(ProblemsPanel::default);
             }
         }
         if self.sidebar.is_hidden {
@@ -1426,6 +1463,7 @@ impl Workspace {
             Control::Citations => self.toggle_citations(),
             Control::Profile => self.offer_profiles(point),
             Control::Sync => {}
+            Control::Problems => self.toggle_problems(),
             Control::Close => self.close(),
             Control::Appearance => self.toggle_appearance_card(),
         }
@@ -1577,6 +1615,7 @@ impl Workspace {
     fn start_rename(&mut self, path: &Path) {
         self.close_search();
         self.outline = None;
+        self.problems_panel = None;
         self.reading = None;
         self.sidebar.is_hidden = false;
         let folders = path.ancestors().skip(1).take_while(|folder| {
@@ -1862,6 +1901,10 @@ impl Workspace {
             .outline
             .as_ref()
             .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
+        let problems = self
+            .problems_panel
+            .as_ref()
+            .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
 
         let in_library = self.is_library_shown()
             && (region == Region::Desk || (region == Region::Sidebar && point.1 >= HEADER));
@@ -1877,6 +1920,9 @@ impl Workspace {
             _ if outline.is_some() => outline
                 .and_then(|panel| panel.row_at(point.1, self.headings().len()))
                 .map_or(Target::OutlineSpace, Target::OutlineRow),
+            _ if problems.is_some() => problems
+                .and_then(|panel| panel.row_at(point.1, self.problems.0.len()))
+                .map_or(Target::ProblemSpace, Target::ProblemRow),
             _ if in_field => Target::SearchField,
             _ if in_results => search
                 .and_then(|panel| panel.hit_at(point.1))
@@ -1930,7 +1976,11 @@ impl Workspace {
                 }
                 true
             }
-            Target::OutlineSpace => true,
+            Target::OutlineSpace | Target::ProblemSpace => true,
+            Target::ProblemRow(n) => {
+                self.go_to_problem(n);
+                true
+            }
             Target::Library(spot) => {
                 self.press_library(spot);
                 true
@@ -2186,6 +2236,48 @@ impl Workspace {
         let scroll = self.reading.as_ref().map_or(0.0, |reading| reading.scroll);
 
         (left, top + (margin - scroll as f32) * self.zoom())
+    }
+
+    /// Shows the problems list in the sidebar, the sidebar shown with it,
+    /// or the file tree again.
+    pub fn toggle_problems(&mut self) {
+        let panel = if self.panel_shows() == Panel::Problems && !self.sidebar.is_hidden {
+            Panel::Files
+        } else {
+            Panel::Problems
+        };
+        self.show_panel(panel);
+    }
+
+    /// Reads again the problems of the open note's document and its
+    /// project from what is on disk; none for no note, or one in no project.
+    pub fn refresh_problems(&mut self) {
+        let found = self.note.as_ref().and_then(|pane| {
+            let project = beresta::project::Project::open(&pane.path, None).ok()?;
+            let document = beresta::document::model::Document::read(&project).ok()?;
+            let problems = beresta::problems::of(&project, &document);
+            Some((problems, project.root))
+        });
+        self.problems = found.unwrap_or_default();
+    }
+
+    /// Opens the file of the `n`th problem, at its line when it has one.
+    fn go_to_problem(&mut self, n: usize) {
+        let problem = self.problems.0.get(n).cloned();
+        if let Some(problem) = problem {
+            let path = PathBuf::from(&problem.origin);
+            if self.note_path().as_deref() != Some(path.as_path()) {
+                self.open(&path);
+            }
+            let height = self.visible_height();
+            let is_open = self.note_path().as_deref() == Some(path.as_path());
+            let pane = self.note.as_mut().filter(|_| is_open);
+            if let (Some(line), Some(pane)) = (problem.line, pane) {
+                let offset = line_start(pane.editor.text(), line);
+                pane.place_at(offset, height);
+                self.focus = Focus::Note;
+            }
+        }
     }
 
     /// Shows the outline in the sidebar, the sidebar shown with it, or the
@@ -2504,6 +2596,15 @@ impl Workspace {
             panel.hovered = row;
             changed
         });
+        let problem_count = self.problems.0.len();
+        let problem_changed = self.problems_panel.as_mut().is_some_and(|panel| {
+            let row = panel
+                .row_at(point.1, problem_count)
+                .filter(|_| over_sidebar);
+            let changed = row != panel.hovered;
+            panel.hovered = row;
+            changed
+        });
         let spot = match self.target_at(point) {
             Target::Library(spot) => spot,
             _ => None,
@@ -2526,6 +2627,7 @@ impl Workspace {
             || row_changed
             || result_changed
             || heading_changed
+            || problem_changed
             || aside_changed
             || menu_changed
     }
@@ -2578,10 +2680,20 @@ impl Workspace {
         match region {
             Region::Sidebar => {
                 let count = self.headings().len();
-                match (self.search.as_mut(), self.outline.as_mut()) {
-                    (Some(panel), _) => panel.scroll_by(amount, self.size.1),
-                    (None, Some(panel)) => panel.scroll_by(amount, count, self.size.1),
-                    (None, None) => self.sidebar.scroll_by(&self.vault, amount, self.size.1),
+                let problem_count = self.problems.0.len();
+                match (
+                    self.search.as_mut(),
+                    self.outline.as_mut(),
+                    self.problems_panel.as_mut(),
+                ) {
+                    (Some(panel), _, _) => panel.scroll_by(amount, self.size.1),
+                    (None, Some(panel), _) => panel.scroll_by(amount, count, self.size.1),
+                    (None, None, Some(panel)) => {
+                        panel.scroll_by(amount, problem_count, self.size.1);
+                    }
+                    (None, None, None) => {
+                        self.sidebar.scroll_by(&self.vault, amount, self.size.1);
+                    }
                 }
             }
             Region::Desk | Region::Title if self.reading.is_some() => {
@@ -2736,6 +2848,8 @@ impl Workspace {
             self.show_library_at(&root);
         }
 
+        let problems_changed = self.take_in_problems(paths);
+
         tree_changed
             || note_changed
             || pages_changed
@@ -2743,6 +2857,21 @@ impl Workspace {
             || reading_changed
             || library_changed
             || library_arrived
+            || problems_changed
+    }
+
+    /// Reads the problems again when any of `paths` is in their project: a
+    /// note, its configuration, or a file grown too large; true when it did.
+    fn take_in_problems(&mut self, paths: &[PathBuf]) -> bool {
+        let root = &self.problems.1;
+        let is_changed = self.note.is_some()
+            && !root.as_os_str().is_empty()
+            && paths.iter().any(|path| path.starts_with(root));
+        if is_changed {
+            self.refresh_problems();
+        }
+
+        is_changed
     }
 
     /// The chrome: the sidebar, the title bar, the status bar, a word on
@@ -2784,6 +2913,14 @@ impl Workspace {
                 .as_ref()
                 .and_then(|pane| outline::current(&headings, pane.editor.selection().main().head));
             items.extend(panel.items(&mut self.ui, &headings, current, self.size.1));
+        }
+        if let Some(panel) = self
+            .problems_panel
+            .as_ref()
+            .filter(|_| !self.sidebar.is_hidden)
+        {
+            let (problems, root) = &self.problems;
+            items.extend(panel.items(&mut self.ui, problems, root, self.size.1));
         }
         let library = self
             .library
@@ -2934,20 +3071,16 @@ impl Workspace {
             ]
         });
         let lit = self.light.shown(Instant::now());
-        let (light, mut x) = self.light_items(lit, left + width - 12.0, baseline);
+        let (light, x) = self.light_items(lit, left + width - 12.0, baseline);
         items.extend(light);
-        // On the light, what the last sync did takes the place of the
-        // note's counts.
-        let is_on_light = lit.is_some() && self.hovered == Some(Control::Sync);
-        let told = is_on_light
-            .then(|| self.light.summary().map(str::to_owned))
-            .flatten();
-        let word = lit.and_then(|(lamp, _)| lamp.word());
-        let right: Vec<String> = if is_on_light {
-            told.into_iter().collect()
-        } else {
-            right.into_iter().chain(word).collect()
-        };
+        let count = self.problems.0.len();
+        // The dot stands in a slot of its own, beside the light's, so that
+        // the pointer finds it where it is drawn.
+        let slot_right = left + width - if lit.is_some() { LIGHT_SLOT } else { 0.0 };
+        let (dot, dot_x) = self.problems_dot(count, slot_right, baseline);
+        items.extend(dot);
+        let mut x = if count > 0 { dot_x } else { x };
+        let right = self.told_on_right(lit, count, right);
         for text in right.iter().rev() {
             let text_width = self.ui.width(text, look);
             x -= text_width;
@@ -3037,10 +3170,67 @@ impl Workspace {
         (items, x)
     }
 
+    /// What the right of the status bar says: the note's `counts` and the
+    /// light's word, as `lit` is; or, on the light, what the last sync did,
+    /// and on the dot, how many of the `count` problems there are.
+    fn told_on_right(
+        &self,
+        lit: Option<(crate::light::Lamp, f32)>,
+        count: usize,
+        counts: Vec<String>,
+    ) -> Vec<String> {
+        let is_on_light = lit.is_some() && self.hovered == Some(Control::Sync);
+        let is_on_dot = count > 0 && self.hovered == Some(Control::Problems);
+        let word = lit.and_then(|(lamp, _)| lamp.word());
+        let told = if is_on_light {
+            self.light
+                .summary()
+                .map(str::to_owned)
+                .into_iter()
+                .collect()
+        } else if is_on_dot && count == 1 {
+            vec!["1 problem".to_owned()]
+        } else if is_on_dot {
+            vec![format!("{count} problems")]
+        } else {
+            counts.into_iter().chain(word).collect()
+        };
+
+        told
+    }
+
+    /// The problems dot, when there are any of `count`, centered in the
+    /// slot that ends at `right`, on the status bar's `baseline`; and where
+    /// what is left of it may end.
+    fn problems_dot(&mut self, count: usize, right: f32, baseline: f32) -> (Vec<Item>, f32) {
+        let look = LabelLook {
+            size: LIGHT_SIZE,
+            ..LabelLook::PLAIN.in_color(if self.hovered == Some(Control::Problems) {
+                ui::TEXT
+            } else {
+                MUTED
+            })
+        };
+        let width = self.ui.width(LIGHT, look);
+        let x = right - f32::midpoint(LIGHT_SLOT, width);
+        let items = if count > 0 {
+            self.ui.label(LIGHT, look, (x, baseline), width + 1.0)
+        } else {
+            Vec::new()
+        };
+
+        (items, right - LIGHT_SLOT)
+    }
+
     /// Saves when the writer has paused long enough by `now`; true when
     /// it did.
     pub fn save_if_due(&mut self, now: Instant) -> bool {
-        self.note.as_mut().is_some_and(|pane| pane.save_if_due(now))
+        let saved = self.note.as_mut().is_some_and(|pane| pane.save_if_due(now));
+        if saved {
+            self.refresh_problems();
+        }
+
+        saved
     }
 
     /// The open note's path.
@@ -3048,6 +3238,17 @@ impl Workspace {
     pub fn note_path(&self) -> Option<PathBuf> {
         self.note.as_ref().map(|pane| pane.path.clone())
     }
+}
+
+/// Where line `line` of `text` begins, counted from 1; the end of the text
+/// for a line past its last.
+fn line_start(text: &str, line: usize) -> usize {
+    let start = text
+        .match_indices('\n')
+        .nth(line.saturating_sub(2))
+        .map_or(text.len(), |(at, _)| at + 1);
+
+    if line <= 1 { 0 } else { start }
 }
 
 /// The file rewritten to keep the titles of the document `path` belongs
@@ -4104,6 +4305,60 @@ mod tests {
         workspace.toggle_outline();
         workspace.toggle_outline();
         assert!(workspace.outline.is_none());
+    }
+
+    #[test]
+    fn the_problems_gather_behind_a_dot_and_a_click_goes_to_each() {
+        let (root, mut workspace) = workspace(&["One.md", ".beresta/"]);
+        let text = "# One\n\nWords.\n\nSee [@eq:missing] here.\n";
+        std::fs::write(root.path().join("One.md"), text).expect("the note is written");
+        workspace.open(&root.path().join("One.md"));
+        let missing = workspace
+            .problems
+            .0
+            .iter()
+            .position(|problem| problem.message.contains("eq:missing"))
+            .expect("the reference that names nothing is a problem");
+        assert_eq!(workspace.problems.0[missing].line, Some(5));
+
+        // The dot ends the status bar, and opens the list.
+        let (left, _, width, _) = workspace.desk();
+        let dot = (left + width - 10.0, workspace.size.1 - 10.0);
+        assert_eq!(workspace.control_at(dot), Some(Control::Problems));
+        workspace.press(dot, false);
+        assert_eq!(workspace.panel_shows(), Panel::Problems);
+
+        // A row leads to its line.
+        let row = (
+            40.0,
+            ProblemsPanel::rows_top()
+                + 6.0
+                + (f32::from(u16::try_from(missing).expect("few problems")) + 0.5)
+                    * crate::problems::ROW,
+        );
+        workspace.press(row, false);
+        let head = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main()
+            .head;
+        assert_eq!(head, text.find("See").expect("the line"));
+
+        // Mended on disk, the problem goes.
+        std::fs::write(root.path().join("One.md"), "# One\n\nWords.\n").expect("mended");
+        workspace.take_in(&[root.path().join("One.md")]);
+        assert!(
+            workspace
+                .problems
+                .0
+                .iter()
+                .all(|problem| !problem.message.contains("eq:missing")),
+            "{:?}",
+            workspace.problems.0
+        );
     }
 
     /// A long note, with headings far apart, open in a workspace showing
