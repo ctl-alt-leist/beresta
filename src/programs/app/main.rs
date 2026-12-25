@@ -49,6 +49,11 @@ const SNAPSHOT_SCALE: f64 = 2.0;
 /// Renders the window's first screen into a PNG at `path`, without a
 /// window: for reviewing what the app draws.
 fn snapshot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
+    // A snapshot shows what the work it asked for came to, the devices card
+    // gathered and the problems checked, as the window would a moment later.
+    if let Mode::Workspace(workspace) = &mut app.mode {
+        workspace.wait_for_work();
+    }
     app.compose(SNAPSHOT_SCALE);
     #[allow(
         clippy::cast_possible_truncation,
