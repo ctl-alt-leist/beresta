@@ -10,18 +10,18 @@
 //! feeds it keys; [`preview`] says what is drawn rendered and what as source.
 
 pub mod asides;
-pub mod change;
+pub(crate) mod change;
 mod commands;
 pub mod completion;
 pub mod follow;
 mod formatting;
 pub mod highlight;
-pub mod history;
+pub(crate) mod history;
 mod input;
 pub mod jumps;
 pub mod outline;
-pub mod preview;
-pub mod selection;
+pub(crate) mod preview;
+pub(crate) mod selection;
 pub mod spelling;
 pub mod text;
 pub mod view;

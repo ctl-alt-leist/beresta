@@ -4,9 +4,9 @@
 //! resolution numbers sections, equations, and figures through the project
 //! and resolves references and citations.
 
-pub mod document;
-pub mod lower;
-pub mod numbering;
+pub(crate) mod document;
+pub(crate) mod lower;
+pub(crate) mod numbering;
 
 use crate::document::format::directives::Fence;
 use crate::document::format::settings::Settings;

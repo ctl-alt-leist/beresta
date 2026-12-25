@@ -5,6 +5,6 @@
 //! `passes` rewrites a display's LaTeX before it is read, `commands` names
 //! what LaTeX's commands mean, and `parse` builds the tree.
 
-pub mod commands;
+pub(crate) mod commands;
 pub mod parse;
 pub mod passes;
