@@ -40,6 +40,8 @@ pub enum Wake {
     Chose(Choice),
     /// An export finished, with what to say of it.
     Exported(Result<String, String>),
+    /// Work the workspace started beside the UI thread is done.
+    Worked,
     /// A sync of the vault's projects finished: the vault, and what came
     /// of it.
     Synced(PathBuf, sync::Outcome),
@@ -170,6 +172,19 @@ impl App {
     pub fn set_proxy(&mut self, proxy: EventLoopProxy<Wake>) {
         self.proxy = Some(proxy);
         self.watch();
+        self.wake_on_work();
+    }
+
+    /// Has the workspace's work, done beside the UI thread, wake the loop
+    /// to be taken in.
+    fn wake_on_work(&mut self) {
+        if let (Mode::Workspace(workspace), Some(proxy)) = (&mut self.mode, &self.proxy) {
+            let proxy = proxy.clone();
+            workspace.set_waker(std::sync::Arc::new(move || {
+                // The loop is gone only when the app is closing.
+                drop(proxy.send_event(Wake::Worked));
+            }));
+        }
     }
 
     /// Watches the open vault, in place of any watched before. A vault
@@ -262,6 +277,7 @@ impl App {
         self.remember();
         self.update_title();
         self.watch();
+        self.wake_on_work();
     }
 
     /// Asks for a folder and opens it as the vault.
@@ -963,6 +979,13 @@ impl ApplicationHandler<Wake> for App {
                     && workspace.vault.root == vault
                 {
                     workspace.light.end(Instant::now(), &outcome);
+                    self.request_redraw();
+                }
+            }
+            Wake::Worked => {
+                if let Mode::Workspace(workspace) = &mut self.mode
+                    && workspace.take_in_work()
+                {
                     self.request_redraw();
                 }
             }

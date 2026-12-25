@@ -89,6 +89,13 @@ final class ShellView: UIView, UIKeyInput {
                     pasteboard: SystemPasteboard()
                 )
                 shell = made
+                made.setWaker(waker: Waking { [weak self] in
+                    DispatchQueue.main.async {
+                        if self?.shell?.takeInWork() == true {
+                            self?.redraw()
+                        }
+                    }
+                })
                 if let opening {
                     made.open(path: opening.path)
                 }
@@ -480,6 +487,19 @@ final class Momentum {
         } else {
             scroll(point, distance)
         }
+    }
+}
+
+/// What work done beside the main thread calls, from the work's thread.
+final class Waking: Waker {
+    private let woken: @Sendable () -> Void
+
+    init(_ woken: @escaping @Sendable () -> Void) {
+        self.woken = woken
+    }
+
+    func wake() {
+        woken()
     }
 }
 

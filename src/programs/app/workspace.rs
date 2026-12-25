@@ -394,6 +394,11 @@ pub struct Workspace {
     /// The problems of the open note's document and its project, as the
     /// files on disk last said, and the project's root.
     pub problems: (Vec<beresta::issues::Issue>, PathBuf),
+    /// How many times the problems have been asked for: the latest asking alone is taken in,
+    /// so an answer overtaken by another edit is not shown.
+    problems_asked: u64,
+    /// The work running beside the UI thread.
+    work: crate::work::Work,
     /// The reader, while the project is read in place of the note.
     pub reading: Option<Reading>,
     /// The library, once it is opened, whether or not it is shown.
@@ -628,6 +633,8 @@ impl Workspace {
             find: None,
             side: Side::Files,
             problems: (Vec::new(), PathBuf::new()),
+            problems_asked: 0,
+            work: crate::work::Work::default(),
             reading: None,
             library: None,
             projects: None,
@@ -1520,11 +1527,63 @@ impl Workspace {
     }
 
     /// Opens the devices card: every device that has written to the
-    /// vault's projects, with its last edit.
+    /// vault's projects, with its last edit. They are gathered beside the
+    /// UI thread, and the card opens when they are in.
     pub fn show_devices(&mut self) {
-        self.overlay = Some(Overlay::Devices(crate::devices::Devices::gather(
-            &self.vault.root,
-        )));
+        // What stands open closes at once; the card then opens unless
+        // something else is opened while the devices are gathered.
+        self.overlay = None;
+        let vault = self.vault.root.clone();
+        self.work.start(move || {
+            let card = crate::devices::Devices::gather(&vault);
+            crate::work::Done::Devices { vault, card }
+        });
+    }
+
+    /// Has `waker` called, from another thread, each time work started
+    /// beside the UI thread is done; the shell then takes it in.
+    pub fn set_waker(&mut self, waker: crate::work::Waker) {
+        self.work.set_waker(waker);
+    }
+
+    /// Takes in the work done beside the UI thread; true when what is drawn
+    /// changed.
+    pub fn take_in_work(&mut self) -> bool {
+        let done = self.work.finished();
+
+        self.take_in_done(done)
+    }
+
+    /// Waits for the work running beside the UI thread, and takes it in;
+    /// true when what is drawn changed.
+    pub fn wait_for_work(&mut self) -> bool {
+        let done = self.work.wait();
+
+        self.take_in_done(done)
+    }
+
+    /// Takes in what work came to that is still wanted: the problems the
+    /// latest asking found, and a devices card for the vault still open
+    /// with nothing else standing over it.
+    fn take_in_done(&mut self, done: Vec<crate::work::Done>) -> bool {
+        let mut is_changed = false;
+        for piece in done {
+            match piece {
+                crate::work::Done::Problems { asked, found } if asked == self.problems_asked => {
+                    self.problems = found;
+                    is_changed = true;
+                }
+                crate::work::Done::Devices { vault, card }
+                    if vault == self.vault.root && self.overlay.is_none() =>
+                {
+                    self.overlay = Some(Overlay::Devices(card));
+                    is_changed = true;
+                }
+                crate::work::Done::Problems { .. } | crate::work::Done::Devices { .. } => {}
+            }
+        }
+
+        is_changed
     }
 
     /// Opens the menu of the open note's profiles, as a click on the
@@ -2468,16 +2527,25 @@ impl Workspace {
         (left, top + (margin - scroll as f32) * self.zoom())
     }
 
-    /// Reads again the problems of the open note's document and its
-    /// project from what is on disk; none for no note, or one in no project.
+    /// Reads again, beside the UI thread, the problems of the open note's
+    /// document and its project from what is on disk; none for no note, or
+    /// one in no project.
     pub fn refresh_problems(&mut self) {
-        let found = self.note.as_ref().and_then(|pane| {
-            let project = beresta::project::Project::open(&pane.path, None).ok()?;
-            let document = beresta::document::model::Document::read(&project).ok()?;
-            let problems = beresta::problems::of(&project, &document);
-            Some((problems, project.root))
+        self.problems_asked += 1;
+        let asked = self.problems_asked;
+        let note = self.note.as_ref().map(|pane| pane.path.clone());
+        self.work.start(move || {
+            let found = note.and_then(|path| {
+                let project = beresta::project::Project::open(&path, None).ok()?;
+                let document = beresta::document::model::Document::read(&project).ok()?;
+                let problems = beresta::problems::of(&project, &document);
+                Some((problems, project.root))
+            });
+            crate::work::Done::Problems {
+                asked,
+                found: found.unwrap_or_default(),
+            }
         });
-        self.problems = found.unwrap_or_default();
     }
 
     /// Opens the file of the `n`th problem, at its line when it has one.
@@ -3527,8 +3595,16 @@ mod tests {
             "the menu closed under it"
         );
         workspace.show_devices();
-        assert!(workspace.devices().is_some());
-        assert!(workspace.quick_open().is_none());
+        assert!(workspace.quick_open().is_none(), "it closes at once");
+        assert!(workspace.wait_for_work());
+        assert!(
+            workspace.devices().is_some(),
+            "the card opens when gathered"
+        );
+        workspace.show_devices();
+        workspace.show_quick_open();
+        assert!(!workspace.wait_for_work(), "what opened meanwhile stays");
+        assert!(workspace.quick_open().is_some() && workspace.devices().is_none());
     }
 
     /// Chooses `action` from the file menu of the row named `name`.
@@ -4517,11 +4593,36 @@ mod tests {
     }
 
     #[test]
+    fn work_overtaken_or_no_longer_wanted_is_not_taken_in() {
+        use crate::work::Done;
+        let (_root, mut workspace) = workspace(&["One.md"]);
+        workspace.refresh_problems();
+        workspace.refresh_problems();
+        workspace.wait_for_work();
+        let overtaken = Done::Problems {
+            asked: 1,
+            found: (
+                vec![beresta::issues::Issue::new("/x.md", "overtaken")],
+                PathBuf::from("/"),
+            ),
+        };
+        assert!(!workspace.take_in_done(vec![overtaken]));
+        assert!(workspace.problems.0.is_empty(), "the latest asking stands");
+        let elsewhere = Done::Devices {
+            vault: PathBuf::from("/elsewhere"),
+            card: crate::devices::Devices::of(&[], 0),
+        };
+        assert!(!workspace.take_in_done(vec![elsewhere]));
+        assert!(workspace.devices().is_none(), "a vault since left");
+    }
+
+    #[test]
     fn the_problems_gather_behind_a_dot_and_a_click_goes_to_each() {
         let (root, mut workspace) = workspace(&["One.md", ".beresta/"]);
         let text = "# One\n\nWords.\n\nSee [@eq:missing] here.\n";
         std::fs::write(root.path().join("One.md"), text).expect("the note is written");
         workspace.open(&root.path().join("One.md"));
+        assert!(workspace.wait_for_work(), "the problems come in");
         let missing = workspace
             .problems
             .0
@@ -4559,6 +4660,7 @@ mod tests {
         // Mended on disk, the problem goes.
         std::fs::write(root.path().join("One.md"), "# One\n\nWords.\n").expect("mended");
         workspace.take_in(&[root.path().join("One.md")]);
+        workspace.wait_for_work();
         assert!(
             workspace
                 .problems
@@ -5008,6 +5110,7 @@ mod tests {
         let (root, mut workspace) = workspace(&["Book/Fibers.md", "Book/Field.md"]);
         workspace.open(&root.path().join("Book/Fibers.md"));
         workspace.show_devices();
+        workspace.wait_for_work();
         let card = workspace.devices().expect("the card");
         assert!(card.seen.is_empty(), "no project here keeps a history");
         let (left, top, width, _) = card.frame(workspace.size);
