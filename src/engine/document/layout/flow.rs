@@ -30,8 +30,8 @@ use crate::project::roles::{Role, title_of};
 use crate::project::{Author, Entry, EntryKind, Project};
 
 /// The gap between a reference's label and its text, in ems: LaTeX's
-/// `\labelsep`.
-const LABEL_GAP: f32 = 0.5;
+/// `\labelsep`. The editor's list of references keeps the same gap.
+pub(crate) const LABEL_GAP: f32 = 0.5;
 
 /// The math font beresta carries, which sets the math when none a profile
 /// names is on the device.

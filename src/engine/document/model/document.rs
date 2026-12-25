@@ -2,6 +2,7 @@
 //! numbered on from the note before it, and every reference and citation
 //! checked against what the document and its bibliography name.
 
+use crate::document::format::syntax::line_of;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -403,7 +404,7 @@ impl Document {
                         .is_some_and(|bibliography| bibliography.references.contains_key(&key))
                 };
                 if !is_found {
-                    let line = document_note.source[..span.start].matches('\n').count() + 1;
+                    let line = line_of(&document_note.source, span.start);
                     let what = if is_document_reference {
                         "nothing in the document is named"
                     } else {

@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use crate::document::format::syntax::{Span, SyntaxKind, SyntaxNode};
-use crate::document::layout::flow::{Flow, MathFonts, line_box, line_items, set_math};
+use crate::document::layout::flow::{Flow, LABEL_GAP, MathFonts, line_box, line_items, set_math};
 use crate::document::layout::fonts::{FontBook, Quick};
 use crate::document::layout::kept::Kept;
 use crate::document::layout::pages::Item;
@@ -136,10 +136,6 @@ fn token_color(token: Token, plain: Color, syntax: &SyntaxColors) -> Color {
 /// How tall a cursor is where no text sizes it, in ems of the body text:
 /// about a serif's ascent and descent together.
 const CARET_EMS: f32 = 1.1;
-
-/// The gap between a reference's label and its text, in ems: LaTeX's
-/// `\labelsep`.
-const LABEL_GAP: f32 = 0.5;
 
 /// The laid-out note.
 #[derive(Clone, Debug, Default, PartialEq)]

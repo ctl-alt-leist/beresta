@@ -4,6 +4,15 @@
 
 use std::ops::Range;
 
+/// The line of `source` that `offset` falls on, counted from 1: how every reader of a note,
+/// the editor, its problems, and the checks, numbers its lines.
+#[must_use]
+pub fn line_of(source: &str, offset: usize) -> usize {
+    let before = source.get(..offset.min(source.len())).unwrap_or(source);
+
+    1 + before.matches('\n').count()
+}
+
 /// A range of bytes in a note's source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
@@ -219,5 +228,20 @@ impl SyntaxNode {
     /// The children of `kind`.
     pub fn children_of(&self, kind: SyntaxKind) -> impl Iterator<Item = &SyntaxNode> {
         self.children.iter().filter(move |child| child.kind == kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_counted_from_one_and_an_offset_past_the_end_falls_on_the_last() {
+        let source = "one\ntwo\n\nfour";
+        assert_eq!(line_of(source, 0), 1);
+        assert_eq!(line_of(source, 3), 1, "the line break ends its line");
+        assert_eq!(line_of(source, 4), 2);
+        assert_eq!(line_of(source, source.find("four").expect("there")), 4);
+        assert_eq!(line_of(source, 1000), 4);
     }
 }

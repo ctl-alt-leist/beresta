@@ -10,6 +10,7 @@
 //! What has a layout of its own (displays, tables, code, headings,
 //! directive lines, footnotes, HTML) is left alone.
 
+use crate::document::format::syntax::line_of;
 use std::ops::Range;
 
 use crate::document::format::parse;
@@ -89,7 +90,7 @@ pub fn long_lines(source: &str, width: usize) -> Vec<usize> {
     for paragraph in paragraphs {
         if !fill(source, &paragraph, width).is_empty() {
             let start = line_start(source, paragraph.span.start);
-            let first = source[..start].matches('\n').count() + 1;
+            let first = line_of(source, start);
             let paragraph_lines = source[start..paragraph.span.end].split('\n');
             for (number, line) in (first..).zip(paragraph_lines) {
                 if line.chars().count() > width {

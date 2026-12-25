@@ -93,7 +93,7 @@ pub struct Finding {
 #[must_use]
 pub fn findings(source: &str, rules: &Rules) -> Vec<Finding> {
     let tree = parse(source);
-    let line_of = |offset: usize| source[..offset].matches('\n').count() + 1;
+    let line_of = |offset: usize| crate::document::format::syntax::line_of(source, offset);
     let mut found = Vec::new();
 
     for block in blocks(&tree) {
