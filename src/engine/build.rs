@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::document::layout::flow::Flow;
 use crate::document::layout::fonts::FontBook;
+use crate::document::layout::kept::Kept;
 use crate::document::layout::pages::Page;
 use crate::document::layout::style::Style;
 use crate::document::model::Document;
@@ -174,12 +175,19 @@ pub fn lay_out_as(
     issues.extend(document.issues.iter().cloned());
     let mut book = FontBook::for_project(&project.root);
     book.set_ligatures(style.text.has_ligatures);
+    let mut kept = Kept::default();
     let first_page = if is_whole {
         1
     } else {
-        first_page_of(&style, &mut book, &project, &document, &relative)
+        first_page_of(
+            &style,
+            (&mut book, &mut kept),
+            &project,
+            &document,
+            &relative,
+        )
     };
-    let (pages, flow_issues) = Flow::new(&style, &mut book, &project, &document)
+    let (pages, flow_issues) = Flow::new(&style, &mut book, &mut kept, &project, &document)
         .starting_at(first_page)
         .pages(&scope, is_whole);
     issues.extend(flow_issues);
@@ -252,12 +260,12 @@ pub fn build_as(
 /// with anything written in it.
 fn first_page_of(
     style: &Style,
-    book: &mut FontBook,
+    (book, kept): (&mut FontBook, &mut Kept),
     project: &Project,
     document: &Document,
     relative: &Path,
 ) -> usize {
-    let (pages, _) = Flow::new(style, book, project, document).pages(&project.contents, true);
+    let (pages, _) = Flow::new(style, book, kept, project, document).pages(&project.contents, true);
     let found = pages.iter().position(|page| {
         page.marks
             .iter()

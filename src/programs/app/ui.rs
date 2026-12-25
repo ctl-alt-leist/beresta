@@ -4,7 +4,7 @@
 use beresta::document::layout::fonts::FontBook;
 use beresta::document::layout::pages::Item;
 use beresta::document::layout::style::FontChoice;
-use beresta::document::layout::text::{Setter, TextLook};
+use beresta::document::layout::text::{Shaper, TextLook};
 use beresta::document::layout::units::Color;
 
 /// A color from its red, green, and blue.
@@ -122,9 +122,8 @@ impl Ui {
         text: &str,
         look: LabelLook,
     ) -> Vec<beresta::document::layout::pages::GlyphRun> {
-        let mut setter = Setter {
+        let mut setter = Shaper {
             book: &mut self.book,
-            hyphenates: false,
         };
         let text_look = TextLook {
             font: font(look.weight, look.italic),

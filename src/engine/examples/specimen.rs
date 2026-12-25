@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 
 use beresta::document::layout::fonts::{FontBook, FontId};
+use beresta::document::layout::kept::Kept;
 use beresta::document::layout::pages::{Item, Page};
 use beresta::document::layout::style::{Align, FontChoice, RuleStyle};
 use beresta::document::layout::text::{Piece, Setter, TextLook};
@@ -151,6 +152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut setter = Setter {
             book: &mut book,
+            kept: &mut Kept::default(),
             hyphenates: false,
         };
         page.items

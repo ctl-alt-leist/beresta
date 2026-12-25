@@ -9,7 +9,7 @@ use rustybuzz::ttf_parser::{Face, GlyphId, OutlineBuilder, math};
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::pages::{Glyph, GlyphRun, Item};
 use crate::document::layout::style::{FontChoice, RuleStyle};
-use crate::document::layout::text::{Setter, TextLook};
+use crate::document::layout::text::{Shaper, TextLook};
 use crate::document::layout::units::{Color, Length};
 use crate::document::math::symbols::{Class, takes_limits};
 use crate::document::math::tree::{Node, StyleChoice, TableKind};
@@ -671,9 +671,8 @@ impl Setting<'_, '_, '_> {
             rise: 0.0,
             link: None,
         };
-        let runs = Setter {
+        let runs = Shaper {
             book: &mut *self.typesetter.book,
-            hyphenates: false,
         }
         .shape(text, &look);
         let mut set = MathBox::default();
