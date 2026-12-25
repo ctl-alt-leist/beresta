@@ -205,6 +205,32 @@ pub enum Panel {
     Problems,
 }
 
+/// What the sidebar shows, with the state of its panel: the file tree, or one panel, which
+/// holds where it is scrolled and what it has found.
+pub enum Side {
+    /// The vault's file tree.
+    Files,
+    /// The open note's headings.
+    Outline(Outline),
+    /// The vault search.
+    Search(SearchPanel),
+    /// The problems of the open note's document.
+    Problems(ProblemsPanel),
+}
+
+impl Side {
+    /// Which panel it is.
+    #[must_use]
+    pub fn panel(&self) -> Panel {
+        match self {
+            Self::Files => Panel::Files,
+            Self::Outline(_) => Panel::Outline,
+            Self::Search(_) => Panel::Search,
+            Self::Problems(_) => Panel::Problems,
+        }
+    }
+}
+
 /// A way of showing the workspace that a menu item chooses outright,
 /// where its key would switch it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,12 +389,8 @@ pub struct Workspace {
     effects: Vec<Effect>,
     /// The find bar, while it is open.
     pub find: Option<FindBar>,
-    /// The vault search, while it is open in the sidebar.
-    pub search: Option<SearchPanel>,
-    /// The outline, while it is open in the sidebar.
-    pub outline: Option<Outline>,
-    /// The problems list, while it is open in the sidebar.
-    pub problems_panel: Option<ProblemsPanel>,
+    /// What the sidebar shows, and the state of the panel showing.
+    pub side: Side,
     /// The problems of the open note's document and its project, as the
     /// files on disk last said, and the project's root.
     pub problems: (Vec<beresta::issues::Issue>, PathBuf),
@@ -454,6 +476,57 @@ impl Overlay {
 }
 
 impl Workspace {
+    /// The vault search, while the sidebar shows it.
+    #[must_use]
+    pub fn search(&self) -> Option<&SearchPanel> {
+        match &self.side {
+            Side::Search(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The vault search, to change, while the sidebar shows it.
+    pub fn search_mut(&mut self) -> Option<&mut SearchPanel> {
+        match &mut self.side {
+            Side::Search(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The outline, while the sidebar shows it.
+    #[must_use]
+    pub fn outline(&self) -> Option<&Outline> {
+        match &self.side {
+            Side::Outline(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The outline, to change, while the sidebar shows it.
+    pub fn outline_mut(&mut self) -> Option<&mut Outline> {
+        match &mut self.side {
+            Side::Outline(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The problems list, while the sidebar shows it.
+    #[must_use]
+    pub fn problems_panel(&self) -> Option<&ProblemsPanel> {
+        match &self.side {
+            Side::Problems(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    /// The problems list, to change, while the sidebar shows it.
+    pub fn problems_panel_mut(&mut self) -> Option<&mut ProblemsPanel> {
+        match &mut self.side {
+            Side::Problems(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
     /// The quick open panel, while it stands over the workspace.
     #[must_use]
     pub fn quick_open(&self) -> Option<&QuickOpen> {
@@ -553,9 +626,7 @@ impl Workspace {
             hovered: None,
             effects: Vec::new(),
             find: None,
-            search: None,
-            outline: None,
-            problems_panel: None,
+            side: Side::Files,
             problems: (Vec::new(), PathBuf::new()),
             reading: None,
             library: None,
@@ -1259,15 +1330,7 @@ impl Workspace {
     /// What the sidebar shows, whether or not it is hidden.
     #[must_use]
     pub fn panel_shows(&self) -> Panel {
-        if self.search.is_some() {
-            Panel::Search
-        } else if self.outline.is_some() {
-            Panel::Outline
-        } else if self.problems_panel.is_some() {
-            Panel::Problems
-        } else {
-            Panel::Files
-        }
+        self.side.panel()
     }
 
     /// Shows the workspace as `view` says, whatever it showed before.
@@ -1332,35 +1395,74 @@ impl Workspace {
         }
     }
 
-    /// Shows `panel` in the sidebar, showing the sidebar if it was hidden.
+    /// Shows `panel` in the sidebar, showing the sidebar if it was hidden; a panel already
+    /// showing keeps its state, and the search takes the keyboard.
     pub fn show_panel(&mut self, panel: Panel) {
-        match panel {
-            Panel::Files => {
-                self.outline = None;
-                self.problems_panel = None;
-                self.close_search();
-            }
-            Panel::Outline => {
-                self.close_search();
-                self.problems_panel = None;
-                self.outline.get_or_insert_with(Outline::default);
-            }
-            Panel::Search => {
-                self.outline = None;
-                self.problems_panel = None;
-                self.search.get_or_insert_with(SearchPanel::default);
-                self.focus = Focus::Search;
-            }
-            Panel::Problems => {
-                self.outline = None;
-                self.close_search();
-                self.problems_panel
-                    .get_or_insert_with(ProblemsPanel::default);
-            }
+        if self.side.panel() != panel {
+            self.leave_panel();
+            self.side = match panel {
+                Panel::Files => Side::Files,
+                Panel::Outline => Side::Outline(Outline::default()),
+                Panel::Search => Side::Search(SearchPanel::default()),
+                Panel::Problems => Side::Problems(ProblemsPanel::default()),
+            };
+        }
+        if panel == Panel::Search {
+            self.focus = Focus::Search;
         }
         if self.sidebar.is_hidden {
             self.toggle_sidebar();
         }
+    }
+
+    /// Shows `panel` in the sidebar, or the file tree when it shows already.
+    pub fn toggle_panel(&mut self, panel: Panel) {
+        let shown = if self.side.panel() == panel && !self.sidebar.is_hidden {
+            Panel::Files
+        } else {
+            panel
+        };
+        self.show_panel(shown);
+    }
+
+    /// What the panel showing draws over the sidebar; nothing for the file tree, which the
+    /// sidebar draws itself.
+    fn panel_items(&mut self) -> Vec<Item> {
+        let headings = match self.side {
+            Side::Outline(_) => self.headings(),
+            _ => Vec::new(),
+        };
+        let current = self
+            .note
+            .as_ref()
+            .and_then(|pane| outline::current(&headings, pane.editor.selection().main().head));
+        let mut items = Vec::new();
+        match &self.side {
+            Side::Search(panel) => {
+                let below = (WIDTH - 1.0, self.size.1 - HEADER);
+                items.push(ui::fill((0.0, HEADER), below, ui::CHROME));
+                let is_focused = self.focus == Focus::Search;
+                items.extend(panel.items(&mut self.ui, &self.vault.root, self.size.1, is_focused));
+            }
+            Side::Outline(panel) => {
+                items.extend(panel.items(&mut self.ui, &headings, current, self.size.1));
+            }
+            Side::Problems(panel) => {
+                let (problems, root) = &self.problems;
+                items.extend(panel.items(&mut self.ui, problems, root, self.size.1));
+            }
+            Side::Files => {}
+        }
+
+        items
+    }
+
+    /// Lets the panel showing go, the file tree in its place, the keyboard leaving the search.
+    fn leave_panel(&mut self) {
+        if self.focus == Focus::Search {
+            self.focus = Focus::Note;
+        }
+        self.side = Side::Files;
     }
 
     /// Lays out the open note's document as it prints, saving the note
@@ -1595,7 +1697,7 @@ impl Workspace {
             Control::Citations => self.toggle_citations(),
             Control::Profile => self.offer_profiles(point),
             Control::Sync => {}
-            Control::Problems => self.toggle_problems(),
+            Control::Problems => self.toggle_panel(Panel::Problems),
             Control::Close => self.close(),
             Control::Appearance => self.toggle_appearance_card(),
         }
@@ -1745,9 +1847,7 @@ impl Workspace {
     /// Starts writing a new name for `path` in its row, the file tree shown
     /// and the folders down to it opened.
     fn start_rename(&mut self, path: &Path) {
-        self.close_search();
-        self.outline = None;
-        self.problems_panel = None;
+        self.leave_panel();
         self.reading = None;
         self.sidebar.is_hidden = false;
         let folders = path.ancestors().skip(1).take_while(|folder| {
@@ -2026,16 +2126,14 @@ impl Workspace {
         let on_find_bar = self.find.is_some()
             && self.note.is_some()
             && FindBar::contains(FindBar::origin(left + width, top), point);
-        let search = self.search.as_ref().filter(|_| region == Region::Sidebar);
+        let search = self.search().filter(|_| region == Region::Sidebar);
         let in_results = search.is_some() && point.1 >= SearchPanel::results_top();
         let in_field = search.is_some() && point.1 >= HEADER && !in_results;
         let outline = self
-            .outline
-            .as_ref()
+            .outline()
             .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
         let problems = self
-            .problems_panel
-            .as_ref()
+            .problems_panel()
             .filter(|_| region == Region::Sidebar && point.1 >= HEADER);
 
         let in_library = self.is_library_shown()
@@ -2370,17 +2468,6 @@ impl Workspace {
         (left, top + (margin - scroll as f32) * self.zoom())
     }
 
-    /// Shows the problems list in the sidebar, the sidebar shown with it,
-    /// or the file tree again.
-    pub fn toggle_problems(&mut self) {
-        let panel = if self.panel_shows() == Panel::Problems && !self.sidebar.is_hidden {
-            Panel::Files
-        } else {
-            Panel::Problems
-        };
-        self.show_panel(panel);
-    }
-
     /// Reads again the problems of the open note's document and its
     /// project from what is on disk; none for no note, or one in no project.
     pub fn refresh_problems(&mut self) {
@@ -2410,17 +2497,6 @@ impl Workspace {
                 self.focus = Focus::Note;
             }
         }
-    }
-
-    /// Shows the outline in the sidebar, the sidebar shown with it, or the
-    /// file tree again.
-    pub fn toggle_outline(&mut self) {
-        let panel = if self.panel_shows() == Panel::Outline && !self.sidebar.is_hidden {
-            Panel::Files
-        } else {
-            Panel::Outline
-        };
-        self.show_panel(panel);
     }
 
     /// Opens the vault search in the sidebar, or gives it the keyboard.
@@ -2650,15 +2726,14 @@ impl Workspace {
 
     /// Closes the vault search, the file tree shown again.
     pub fn close_search(&mut self) {
-        self.search = None;
-        if self.focus == Focus::Search {
-            self.focus = Focus::Note;
+        if self.side.panel() == Panel::Search {
+            self.leave_panel();
         }
     }
 
     /// Changes the vault search's query by `change`, and searches again.
     pub fn edit_search(&mut self, change: &FieldChange) {
-        if let Some(panel) = self.search.as_mut() {
+        if let Side::Search(panel) = &mut self.side {
             change.apply(&mut panel.query);
             panel.run(&self.vault);
         }
@@ -2715,21 +2790,21 @@ impl Workspace {
         let row_changed = self
             .sidebar
             .hover(&self.vault, over_sidebar.then_some(point.1));
-        let result_changed = self.search.as_mut().is_some_and(|panel| {
+        let result_changed = self.search_mut().is_some_and(|panel| {
             let row = panel.row_at(point.1).filter(|_| over_sidebar);
             let changed = row != panel.hovered;
             panel.hovered = row;
             changed
         });
         let count = self.headings().len();
-        let heading_changed = self.outline.as_mut().is_some_and(|panel| {
+        let heading_changed = self.outline_mut().is_some_and(|panel| {
             let row = panel.row_at(point.1, count).filter(|_| over_sidebar);
             let changed = row != panel.hovered;
             panel.hovered = row;
             changed
         });
         let problem_count = self.problems.0.len();
-        let problem_changed = self.problems_panel.as_mut().is_some_and(|panel| {
+        let problem_changed = self.problems_panel_mut().is_some_and(|panel| {
             let row = panel
                 .row_at(point.1, problem_count)
                 .filter(|_| over_sidebar);
@@ -2813,17 +2888,13 @@ impl Workspace {
             Region::Sidebar => {
                 let count = self.headings().len();
                 let problem_count = self.problems.0.len();
-                match (
-                    self.search.as_mut(),
-                    self.outline.as_mut(),
-                    self.problems_panel.as_mut(),
-                ) {
-                    (Some(panel), _, _) => panel.scroll_by(amount, self.size.1),
-                    (None, Some(panel), _) => panel.scroll_by(amount, count, self.size.1),
-                    (None, None, Some(panel)) => {
+                match &mut self.side {
+                    Side::Search(panel) => panel.scroll_by(amount, self.size.1),
+                    Side::Outline(panel) => panel.scroll_by(amount, count, self.size.1),
+                    Side::Problems(panel) => {
                         panel.scroll_by(amount, problem_count, self.size.1);
                     }
-                    (None, None, None) => {
+                    Side::Files => {
                         self.sidebar.scroll_by(&self.vault, amount, self.size.1);
                     }
                 }
@@ -3024,27 +3095,8 @@ impl Workspace {
                     .items(&mut self.ui, &self.vault, self.size.1, is_hovered),
             );
         }
-        if let Some(panel) = self.search.as_ref().filter(|_| !self.sidebar.is_hidden) {
-            let below = (WIDTH - 1.0, self.size.1 - HEADER);
-            items.push(ui::fill((0.0, HEADER), below, ui::CHROME));
-            let is_focused = self.focus == Focus::Search;
-            items.extend(panel.items(&mut self.ui, &self.vault.root, self.size.1, is_focused));
-        }
-        if let Some(panel) = self.outline.as_ref().filter(|_| !self.sidebar.is_hidden) {
-            let headings = self.headings();
-            let current = self
-                .note
-                .as_ref()
-                .and_then(|pane| outline::current(&headings, pane.editor.selection().main().head));
-            items.extend(panel.items(&mut self.ui, &headings, current, self.size.1));
-        }
-        if let Some(panel) = self
-            .problems_panel
-            .as_ref()
-            .filter(|_| !self.sidebar.is_hidden)
-        {
-            let (problems, root) = &self.problems;
-            items.extend(panel.items(&mut self.ui, problems, root, self.size.1));
+        if !self.sidebar.is_hidden {
+            items.extend(self.panel_items());
         }
         let library = self
             .library
@@ -4435,8 +4487,8 @@ mod tests {
         workspace.open(&root.path().join("One.md"));
         workspace.show_search();
         workspace.sidebar.is_hidden = true;
-        workspace.toggle_outline();
-        assert!(workspace.outline.is_some() && workspace.search.is_none());
+        workspace.toggle_panel(Panel::Outline);
+        assert!(workspace.outline().is_some() && workspace.search().is_none());
         assert!(
             !workspace.sidebar.is_hidden,
             "the outline shows the sidebar"
@@ -4455,12 +4507,12 @@ mod tests {
         assert_eq!(head, text.find("## Three").expect("the heading"));
         workspace.show_search();
         assert!(
-            workspace.outline.is_none(),
+            workspace.outline().is_none(),
             "the search takes the sidebar back"
         );
-        workspace.toggle_outline();
-        workspace.toggle_outline();
-        assert!(workspace.outline.is_none());
+        workspace.toggle_panel(Panel::Outline);
+        workspace.toggle_panel(Panel::Outline);
+        assert!(workspace.outline().is_none());
     }
 
     #[test]
@@ -4527,7 +4579,7 @@ mod tests {
         );
         std::fs::write(root.path().join("One.md"), &text).expect("the note is written");
         workspace.open(&root.path().join("One.md"));
-        workspace.toggle_outline();
+        workspace.toggle_panel(Panel::Outline);
 
         (root, workspace, text)
     }
@@ -5415,7 +5467,7 @@ mod tests {
         workspace.press((20.0, HEADER + 10.0), false);
         assert_eq!(workspace.focus, Focus::Search);
         workspace.close_search();
-        assert!(workspace.search.is_none());
+        assert!(workspace.search().is_none());
     }
 
     #[test]
@@ -5482,14 +5534,14 @@ mod tests {
             "chosen again, it stays"
         );
         workspace.toggle_sidebar();
-        workspace.toggle_outline();
+        workspace.toggle_panel(Panel::Outline);
         let shown = workspace.shown();
         assert_eq!(
             (shown.is_sidebar_shown, shown.panel),
             (true, Panel::Outline),
             "the key shows a hidden outline rather than closing it"
         );
-        workspace.toggle_outline();
+        workspace.toggle_panel(Panel::Outline);
         assert_eq!(workspace.shown().panel, Panel::Files);
         workspace.show(View::Panel(Panel::Search));
         assert_eq!(workspace.focus, Focus::Search);

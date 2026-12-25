@@ -225,7 +225,7 @@ fn main() -> ExitCode {
         }
         if let Mode::Workspace(workspace) = &mut app.mode {
             if request.has_outline {
-                workspace.toggle_outline();
+                workspace.toggle_panel(beresta_app::workspace::Panel::Outline);
             }
             if request.is_reading {
                 workspace.toggle_reading();
