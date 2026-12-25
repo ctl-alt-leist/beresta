@@ -27,6 +27,19 @@ pub enum ProjectError {
         source: Box<toml::de::Error>,
     },
 
+    /// A configuration file being changed is not valid TOML.
+    #[error("{origin}: {source}")]
+    Unchangeable {
+        /// The file, as the writer knows it.
+        origin: String,
+        /// What is wrong with it.
+        source: Box<crate::toml_edits::TomlError>,
+    },
+
+    /// A file could not be written.
+    #[error(transparent)]
+    Write(#[from] crate::files::FileError),
+
     /// A profile named by `--as`, by `+document.toml`, or by a profile's
     /// `extends` is in none of the places profiles are found.
     #[error("no profile named {name}: looked in {looked_in}")]
