@@ -172,8 +172,8 @@ impl Workspace {
                 self.show_devices();
                 Chosen::Done(true)
             }
-            Deed::Appearance(stop) => {
-                self.appearance.set_place(stop.place());
+            Deed::Appearance(n) => {
+                self.appearance.rest_on(n);
                 Chosen::Done(true)
             }
             Deed::ShowAppearance => {

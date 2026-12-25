@@ -9,7 +9,6 @@
 use beresta::document::model::CitationStyle;
 use beresta::editor::Command;
 use beresta::editor::jumps::Landmark;
-use beresta::theme::Stop;
 
 use crate::export::Scope;
 use crate::files::FileAction;
@@ -100,8 +99,8 @@ pub enum Deed {
     Sync(When),
     /// Shows the devices that have written to the vault.
     ViewDevices,
-    /// Rests the appearance slider on a stop.
-    Appearance(Stop),
+    /// Rests the appearance slider on a stop, by its place among the theme's stops.
+    Appearance(usize),
     /// Opens the appearance card, or closes it.
     ShowAppearance,
     /// Saves and quits.
@@ -223,8 +222,8 @@ pub enum Choice {
     Size(Fit),
     /// Jumps to the next landmark of a kind, or the one before.
     Jump(Landmark, bool),
-    /// Rests the appearance slider on a stop.
-    Appearance(Stop),
+    /// Rests the appearance slider on a stop, by its place among the theme's stops.
+    Appearance(usize),
     /// Moves the appearance slider a step toward light.
     Lighter,
     /// Moves the appearance slider a step toward dark.
@@ -352,6 +351,9 @@ pub enum Entry {
     /// The open note's project's profiles, the one in force marked, filled
     /// in as the note's project has them.
     Profiles,
+    /// The stops of the theme in force, the one the slider rests on marked,
+    /// filled in as the theme has them.
+    Stops,
     /// A line between groups of items.
     Separator,
 }
@@ -516,9 +518,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Menu(
                     "Appearance",
                     vec![
-                        Mark("Dark", Choice::Appearance(Stop::Dark)),
-                        Mark("Soft", Choice::Appearance(Stop::Soft)),
-                        Mark("Light", Choice::Appearance(Stop::Light)),
+                        Entry::Stops,
                         Separator,
                         Item("Lighter", Choice::Lighter),
                         Item("Darker", Choice::Darker),
@@ -645,7 +645,7 @@ mod tests {
                 Entry::Item(text, choice) => vec![(*text, *choice, false)],
                 Entry::Mark(text, choice) => vec![(*text, *choice, true)],
                 Entry::Menu(_, entries) => items(entries),
-                Entry::Separator | Entry::Profiles => Vec::new(),
+                Entry::Separator | Entry::Profiles | Entry::Stops => Vec::new(),
             })
             .collect()
     }
@@ -669,14 +669,16 @@ mod tests {
                 is_vault_synced: true,
                 is_in_background: false,
             },
-            appearance: Some(Stop::Soft),
+            appearance: Some(1),
         };
         let marks: Vec<&str> = marked
             .iter()
             .filter(|(_, choice, _)| choice.is_marked(shown) == Some(true))
             .map(|(text, _, _)| *text)
             .collect();
-        assert_eq!(marks, ["Outline", "Reader", "By Number", "Soft"]);
+        assert_eq!(marks, ["Outline", "Reader", "By Number"]);
+        assert_eq!(Choice::Appearance(1).is_marked(shown), Some(true));
+        assert_eq!(Choice::Appearance(2).is_marked(shown), Some(false));
         assert_eq!(Choice::Sync(When::WhileOpen).is_marked(shown), Some(true));
         assert_eq!(Choice::Sync(When::Off).is_marked(shown), Some(false));
         assert_eq!(

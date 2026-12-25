@@ -214,6 +214,17 @@ final class ShellView: UIView, UIKeyInput {
         shell?.profiles() ?? []
     }
 
+    /// The theme's stops, for the Appearance menu.
+    func stops() -> [StopLine] {
+        shell?.stops() ?? []
+    }
+
+    /// Rests the appearance on the stop in place `n` of the Appearance menu.
+    func chooseStop(_ n: Int) {
+        shell?.chooseStop(n: UInt32(n))
+        redraw()
+    }
+
     /// Sets the notes through the profile in place `n` of their menu.
     func chooseProfile(_ n: Int) {
         shell?.chooseProfile(n: UInt32(n))

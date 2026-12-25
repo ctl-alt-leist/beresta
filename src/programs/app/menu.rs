@@ -30,6 +30,9 @@ mod bar {
         profile_headings: Vec<MenuItem>,
         profile_rules: Vec<PredefinedMenuItem>,
         profile_names: Option<Vec<Listed>>,
+        stops: Option<(Submenu, usize)>,
+        stop_items: Vec<CheckMenuItem>,
+        stop_names: Option<Vec<String>>,
         marked: Option<Shown>,
     }
 
@@ -40,6 +43,7 @@ mod bar {
         choices: Vec<(MenuId, Choice)>,
         marks: Vec<(CheckMenuItem, Choice)>,
         profiles: Option<Submenu>,
+        stops: Option<(Submenu, usize)>,
     }
 
     impl Menus {
@@ -127,6 +131,9 @@ mod bar {
                 profile_headings: Vec::new(),
                 profile_rules: Vec::new(),
                 profile_names: None,
+                stops: built.stops,
+                stop_items: Vec::new(),
+                stop_names: None,
                 marked: None,
             }
         }
@@ -185,6 +192,32 @@ mod bar {
             }
         }
 
+        /// Fills the theme's place in the Appearance menu with its stops,
+        /// `names` from dark to light, when they differ from those it holds.
+        pub fn show_stops(&mut self, names: &[String]) {
+            let is_new = self.stop_names.as_deref() != Some(names);
+            if let (true, Some((submenu, at))) = (is_new, &self.stops) {
+                for item in self.stop_items.drain(..) {
+                    drop(submenu.remove(&item));
+                }
+                let mut choices = self.choices.lock().ok();
+                if let Some(choices) = choices.as_mut() {
+                    choices.retain(|(_, choice)| !matches!(choice, Choice::Appearance(_)));
+                }
+                for (n, name) in names.iter().enumerate() {
+                    let item = CheckMenuItem::new(name, true, false, None);
+                    if let Some(choices) = choices.as_mut() {
+                        choices.push((item.id().clone(), Choice::Appearance(n)));
+                    }
+                    drop(submenu.insert(&item, at + n));
+                    self.stop_items.push(item);
+                }
+                self.stop_names = Some(names.to_vec());
+                // The new items are marked afresh.
+                self.marked = None;
+            }
+        }
+
         /// Marks the items that choose what `shown` shows, and only those.
         pub fn show(&mut self, shown: Shown) {
             if self.marked != Some(shown) {
@@ -193,6 +226,9 @@ mod bar {
                 }
                 for (item, n) in &self.profile_items {
                     item.set_checked(Choice::Profile(*n).is_marked(shown).unwrap_or(false));
+                }
+                for (n, item) in self.stop_items.iter().enumerate() {
+                    item.set_checked(Choice::Appearance(n).is_marked(shown).unwrap_or(false));
                 }
                 self.marked = Some(shown);
             }
@@ -222,6 +258,7 @@ mod bar {
             }
             Entry::Separator => append(submenu, &PredefinedMenuItem::separator()),
             Entry::Profiles => built.profiles = Some(submenu.clone()),
+            Entry::Stops => built.stops = Some((submenu.clone(), submenu.items().len())),
         }
     }
 
@@ -331,7 +368,7 @@ mod tests {
             .flat_map(|entry| match entry {
                 Entry::Item(text, choice) | Entry::Mark(text, choice) => vec![(*text, *choice)],
                 Entry::Menu(_, entries) => items(entries),
-                Entry::Separator | Entry::Profiles => Vec::new(),
+                Entry::Separator | Entry::Profiles | Entry::Stops => Vec::new(),
             })
             .collect()
     }

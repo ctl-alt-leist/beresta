@@ -236,8 +236,9 @@ pub struct Shown {
     pub profile: Option<usize>,
     /// How the vault and this device sync.
     pub syncs: crate::sync::Syncs,
-    /// The stop the appearance rests on, if it rests on one.
-    pub appearance: Option<beresta::theme::Stop>,
+    /// The stop the appearance rests on, by its place among the theme's stops, if it rests
+    /// on one.
+    pub appearance: Option<usize>,
 }
 
 /// What the pages on the desk are.
@@ -959,7 +960,8 @@ impl Workspace {
                 button.origin.0 + Button::SIZE.0,
                 button.origin.1 + Button::SIZE.1,
             );
-            Some(crate::appearance::Card::under(corner, self.size))
+            let stops = self.appearance.theme().stops.len();
+            Some(crate::appearance::Card::under(corner, self.size, stops))
         };
     }
 
@@ -1327,8 +1329,8 @@ impl Workspace {
         // and goes on to what is beneath, unless it is on the card's button.
         let card_hit = self.appearance_card.map(|card| card.hit(point));
         let is_on_card = match card_hit {
-            Some(crate::appearance::Hit::Stop(stop)) => {
-                self.appearance.set_place(stop.place());
+            Some(crate::appearance::Hit::Stop(n)) => {
+                self.appearance.rest_on(n);
                 true
             }
             Some(crate::appearance::Hit::Slide(place)) => {
@@ -1338,6 +1340,9 @@ impl Workspace {
             }
             Some(crate::appearance::Hit::Theme) => {
                 self.appearance.next_theme();
+                if let Some(card) = self.appearance_card.as_mut() {
+                    card.stops = self.appearance.theme().stops.len();
+                }
                 true
             }
             Some(crate::appearance::Hit::Card) => true,
@@ -4930,9 +4935,12 @@ mod tests {
     #[test]
     fn the_appearance_is_set_from_its_card_its_keys_and_its_menu() {
         use crate::appearance::Hit;
-        use beresta::theme::Stop;
         let (_root, mut workspace) = workspace(&["One.md"]);
-        assert_eq!(workspace.appearance.stop(), Some(Stop::Light));
+        assert_eq!(
+            workspace.appearance.stop(),
+            Some(3),
+            "light, the last of four"
+        );
         assert!(workspace.scheme().is_print(), "light shows print as it is");
         let button = workspace.appearance_button().origin;
         workspace.press((button.0 + 2.0, button.1 + 2.0), false);
@@ -4943,14 +4951,14 @@ mod tests {
         let mut dark = None;
         for y in (0..20u16).map(|n| top + height * f32::from(n) / 20.0) {
             for x in (0..20u16).map(|n| left + width * f32::from(n) / 20.0) {
-                if card.hit((x, y)) == Hit::Stop(Stop::Dark) {
+                if card.hit((x, y)) == Hit::Stop(0) {
                     dark = dark.or(Some((x, y)));
                 }
             }
         }
         workspace.press(dark.expect("a dark swatch"), false);
         workspace.release();
-        assert_eq!(workspace.appearance.stop(), Some(Stop::Dark));
+        assert_eq!(workspace.appearance.stop(), Some(0));
         assert!(workspace.scheme().is_dark());
         assert!(
             workspace.as_is_items().len() > 100,
@@ -4979,22 +4987,23 @@ mod tests {
         workspace.press((left - 40.0, top + 200.0), false);
         assert!(workspace.appearance_card.is_none());
         // The keys step it, and the menu rests it on a stop.
-        workspace.appearance.set_place(0.5);
+        workspace.appearance.set_place(1.0 / 3.0);
         workspace.key(
             &Press::of("]", crate::menus::COMMAND),
             &mut crate::input::tests::Held::default(),
         );
-        assert!((workspace.appearance.place - 0.5625).abs() < 1e-9);
+        assert!((workspace.appearance.place - 5.0 / 12.0).abs() < 1e-9);
         workspace.choose(
             crate::menus::Choice::Darker,
             &mut crate::input::tests::Held::default(),
         );
-        assert_eq!(workspace.appearance.stop(), Some(Stop::Soft));
+        assert_eq!(workspace.appearance.stop(), Some(1));
         workspace.choose(
-            crate::menus::Choice::Appearance(Stop::Light),
+            crate::menus::Choice::Appearance(2),
             &mut crate::input::tests::Held::default(),
         );
-        assert_eq!(workspace.shown().appearance, Some(Stop::Light));
+        assert_eq!(workspace.shown().appearance, Some(2));
+        assert!(!workspace.scheme().is_dark(), "dawn is light paper");
     }
 
     #[test]

@@ -184,6 +184,8 @@ pub enum MenuKind {
     /// The place of the open note's project's profiles, which
     /// [`Shell::profiles`] lists.
     Profiles,
+    /// The place of the theme's stops, which [`Shell::stops`] lists.
+    Stops,
 }
 
 /// One line of the menus, which the shell gathers into menus by their
@@ -210,6 +212,15 @@ pub struct ProfileLine {
     /// Where it is kept, the heading it is listed under.
     pub heading: String,
     /// Whether it is the profile in force.
+    pub is_marked: bool,
+}
+
+/// One of the theme's stops, as the Appearance menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StopLine {
+    /// What it is called.
+    pub title: String,
+    /// Whether the slider rests on it.
     pub is_marked: bool,
 }
 
@@ -459,6 +470,36 @@ impl Shell {
                 })
                 .collect()
         })
+    }
+
+    /// The theme's stops, as the Appearance menu lists them.
+    #[must_use]
+    pub fn stops(&self) -> Vec<StopLine> {
+        let inner = self.lock();
+        let resting = inner.workspace.appearance.stop();
+
+        inner
+            .workspace
+            .appearance
+            .theme()
+            .stops
+            .iter()
+            .enumerate()
+            .map(|(n, stop)| StopLine {
+                title: stop.name.clone(),
+                is_marked: resting == Some(n),
+            })
+            .collect()
+    }
+
+    /// Rests the appearance slider on the stop in place `n` of
+    /// [`Shell::stops`].
+    pub fn choose_stop(&self, n: u32) {
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        let _ = self
+            .lock()
+            .workspace
+            .choose(Choice::Appearance(n), &mut Board(self.pasteboard.as_ref()));
     }
 
     /// Sets the notes through the profile in place `n` of
@@ -970,6 +1011,7 @@ fn lines_of(path: &[String], entries: &[Entry], choices: &[Choice], lines: &mut 
                 }
             }
             Entry::Profiles => lines.push(line("", MenuKind::Profiles, 0, None)),
+            Entry::Stops => lines.push(line("", MenuKind::Stops, 0, None)),
         }
     }
     if lines

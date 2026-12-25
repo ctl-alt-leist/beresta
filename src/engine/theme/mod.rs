@@ -1,8 +1,9 @@
-//! Themes: how the window is dressed at each place along the appearance slider, from dark
-//! through soft to light.
+//! Themes: how the window is dressed at each place along the appearance slider, from its
+//! darkest stop to its lightest.
 //!
-//! A theme names a [`Scheme`] of paper and ink at three stops, dark at 0, soft at ½, and light
-//! at 1, and the slider may rest anywhere between. Between two stops of the same polarity the
+//! A theme lists its stops in order, each a named [`Scheme`] of paper and ink, placed evenly
+//! along the slider from 0 to 1, and the slider may rest anywhere between. Between two stops of
+//! the same polarity the
 //! path is smooth: a monotone cubic carries the place through the stops, and paper and ink move
 //! between neighbors in OKLCH, the paper bowing into warm tones on the way so it never passes
 //! through dull gray. Between two stops of opposite polarity the path cannot be smooth, since a
@@ -33,48 +34,15 @@ pub const THEMES_FOLDER: &str = "themes";
 /// Chroma below which a color has no hue worth keeping.
 const GRAY: f64 = 0.004;
 
-/// One of the slider's three named places.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// Night: light ink on dark paper.
-    Dark,
-    /// Low light: warmer than dark and gentler than light.
-    Soft,
-    /// Day: the page as it prints.
-    Light,
-}
-
-impl Stop {
-    /// The three, from dark to light.
-    pub const ALL: [Self; 3] = [Self::Dark, Self::Soft, Self::Light];
-
-    /// Its place on the slider.
-    #[must_use]
-    pub const fn place(self) -> f64 {
-        match self {
-            Self::Dark => 0.0,
-            Self::Soft => 0.5,
-            Self::Light => 1.0,
-        }
-    }
-
-    /// Its name, as the menus give it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Dark => "Dark",
-            Self::Soft => "Soft",
-            Self::Light => "Light",
-        }
-    }
-
-    /// The stop at `place`, if it is one.
-    #[must_use]
-    pub fn at(place: f64) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|stop| (stop.place() - place).abs() < 1e-3)
-    }
+/// One of a theme's named places on the slider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stop {
+    /// Its name, as the menus and the card give it.
+    pub name: String,
+    /// Its place on the slider, from 0 to 1.
+    pub place: f64,
+    /// Its paper and ink.
+    pub scheme: Scheme,
 }
 
 /// Why a theme could not be read.
@@ -89,12 +57,16 @@ pub enum ThemeError {
     /// A color is not a color.
     #[error("{0}: {1} is not a color")]
     Color(String, String),
+    /// The file lists no stop.
+    #[error("{0}: a theme lists at least one stop, under [[stops]]")]
+    NoStops(String),
 }
 
 /// A stop as a theme file writes it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StopFile {
+    name: String,
     paper: String,
     ink: String,
     #[serde(default = "one")]
@@ -110,9 +82,8 @@ struct ThemeFile {
     warmth: f64,
     #[serde(default = "floor")]
     floor: f64,
-    dark: Option<StopFile>,
-    soft: Option<StopFile>,
-    light: Option<StopFile>,
+    #[serde(default)]
+    stops: Vec<StopFile>,
 }
 
 const fn one() -> f64 {
@@ -134,7 +105,7 @@ struct Keyframe {
     scheme: Scheme,
 }
 
-/// A theme: its name, its three stops, and the path drawn through them.
+/// A theme: its name, its stops, and the path drawn through them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Its name, as the menus give it.
@@ -143,8 +114,8 @@ pub struct Theme {
     pub warmth: f64,
     /// The least APCA contrast body text keeps anywhere along the path.
     pub floor: f64,
-    /// The schemes at dark, soft, and light.
-    pub stops: [Scheme; 3],
+    /// Its stops, from dark to light.
+    pub stops: Vec<Stop>,
     /// The path's keyframes, in runs of one polarity: the stops, and the two sides of each
     /// seam.
     runs: Vec<Vec<Keyframe>>,
@@ -158,52 +129,44 @@ impl Theme {
         Self::parse(BERESTA, "beresta").unwrap_or_else(|_| {
             Self::from_stops(
                 "Beresta",
-                [
-                    dark_from(&Scheme::PRINT),
-                    soft_from(&Scheme::PRINT),
-                    Scheme::PRINT,
-                ],
+                vec![("Light".to_owned(), Scheme::PRINT)],
                 warmth(),
                 floor(),
             )
         })
     }
 
-    /// The theme written in `text`, read from `origin`. A stop left out is made from light,
-    /// and light, left out, is print.
+    /// The theme written in `text`, read from `origin`.
     ///
     /// # Errors
     ///
-    /// The text is not a theme, or a color in it is not a color.
+    /// The text is not a theme, a color in it is not a color, or it lists no stop.
     pub fn parse(text: &str, origin: &str) -> Result<Self, ThemeError> {
         let file: ThemeFile =
             toml::from_str(text).map_err(|error| ThemeError::Parse(origin.to_owned(), error))?;
-        let read = |stop: &Option<StopFile>| -> Result<Option<Scheme>, ThemeError> {
-            stop.as_ref()
-                .map(|stop| {
-                    let color = |text: &str| {
-                        Color::parse(text)
-                            .map(Lab::from_color)
-                            .ok_or_else(|| ThemeError::Color(origin.to_owned(), text.to_owned()))
-                    };
-                    Ok(Scheme {
-                        paper: color(&stop.paper)?,
-                        ink: color(&stop.ink)?,
-                        chroma: stop.chroma,
-                    })
-                })
-                .transpose()
+        let color = |text: &str| {
+            Color::parse(text)
+                .map(Lab::from_color)
+                .ok_or_else(|| ThemeError::Color(origin.to_owned(), text.to_owned()))
         };
-        let light = read(&file.light)?.unwrap_or(Scheme::PRINT);
-        let dark = read(&file.dark)?.unwrap_or_else(|| dark_from(&light));
-        let soft = read(&file.soft)?.unwrap_or_else(|| soft_from(&light));
+        let stops = file
+            .stops
+            .iter()
+            .map(|stop| {
+                let scheme = Scheme {
+                    paper: color(&stop.paper)?,
+                    ink: color(&stop.ink)?,
+                    chroma: stop.chroma,
+                };
+                Ok((stop.name.clone(), scheme))
+            })
+            .collect::<Result<Vec<_>, ThemeError>>()?;
 
-        Ok(Self::from_stops(
-            &file.name,
-            [dark, soft, light],
-            file.warmth,
-            file.floor,
-        ))
+        if stops.is_empty() {
+            Err(ThemeError::NoStops(origin.to_owned()))
+        } else {
+            Ok(Self::from_stops(&file.name, stops, file.warmth, file.floor))
+        }
     }
 
     /// The theme in the file at `path`.
@@ -219,9 +182,25 @@ impl Theme {
         Self::parse(&text, &origin)
     }
 
-    /// The theme with these stops, its path drawn.
+    /// The theme with these stops, named and in order from dark to light, placed evenly along
+    /// the slider, its path drawn.
     #[must_use]
-    pub fn from_stops(name: &str, stops: [Scheme; 3], warmth: f64, floor: f64) -> Self {
+    pub fn from_stops(name: &str, stops: Vec<(String, Scheme)>, warmth: f64, floor: f64) -> Self {
+        let last = stops.len().saturating_sub(1).max(1);
+        let stops = stops
+            .into_iter()
+            .enumerate()
+            .map(|(n, (name, scheme))| {
+                // A theme has a handful of stops.
+                #[allow(clippy::cast_precision_loss)]
+                let place = n as f64 / last as f64;
+                Stop {
+                    name,
+                    place,
+                    scheme,
+                }
+            })
+            .collect();
         let mut theme = Self {
             name: name.to_owned(),
             warmth,
@@ -234,18 +213,41 @@ impl Theme {
         theme
     }
 
+    /// The stop at `place`, by its place among the stops, if the place is one.
+    #[must_use]
+    pub fn stop_at(&self, place: f64) -> Option<usize> {
+        self.stops
+            .iter()
+            .position(|stop| (stop.place - place).abs() < 1e-3)
+    }
+
+    /// How far one step of the keys moves the slider: a quarter of the way between two stops,
+    /// so that steps land on every stop; none for a theme of one stop.
+    #[must_use]
+    pub fn step(&self) -> f64 {
+        // A theme has a handful of stops.
+        #[allow(clippy::cast_precision_loss)]
+        let gaps = self.stops.len().saturating_sub(1) as f64;
+
+        if gaps > 0.0 { 0.25 / gaps } else { 0.0 }
+    }
+
     /// The stops grouped into runs of one polarity, a run ending, where the next stop is of
     /// the other polarity, at its edge, the seam between the two stops.
     fn keyframes(&self) -> Vec<Vec<Keyframe>> {
-        let stops: Vec<Keyframe> = Stop::ALL
+        let stops: Vec<Keyframe> = self
+            .stops
             .iter()
-            .zip(self.stops)
-            .map(|(stop, scheme)| Keyframe {
-                place: stop.place(),
-                scheme,
+            .map(|stop| Keyframe {
+                place: stop.place,
+                scheme: stop.scheme,
             })
             .collect();
-        let mut runs = vec![vec![stops[0]]];
+        let mut runs: Vec<Vec<Keyframe>> = stops
+            .first()
+            .map(|first| vec![*first])
+            .into_iter()
+            .collect();
         for pair in stops.windows(2) {
             let (before, after) = (pair[0], pair[1]);
             if before.scheme.is_dark() == after.scheme.is_dark() {
@@ -379,57 +381,6 @@ pub fn bowed(first: Lab, second: Lab, share: f64, warmth: f64) -> Lab {
     .rectangular()
 }
 
-/// The dark stop a theme that names only light is given: its paper's hue at night's
-/// lightness, and a paper-white ink.
-fn dark_from(light: &Scheme) -> Scheme {
-    let hue = light.paper.polar().h;
-    let paper = Lch {
-        l: 0.215,
-        c: 0.004,
-        h: if light.paper.polar().c > GRAY {
-            hue
-        } else {
-            70.0
-        },
-    };
-
-    Scheme {
-        paper: paper.rectangular(),
-        ink: Lch {
-            l: 0.92,
-            c: 0.008,
-            h: paper.h,
-        }
-        .rectangular(),
-        chroma: 0.9,
-    }
-}
-
-/// The soft stop a theme that leaves it out is given: bark's warm brown and a cream ink.
-fn soft_from(light: &Scheme) -> Scheme {
-    let hue = if light.paper.polar().c > GRAY {
-        light.paper.polar().h
-    } else {
-        65.0
-    };
-
-    Scheme {
-        paper: Lch {
-            l: 0.32,
-            c: 0.018,
-            h: hue,
-        }
-        .rectangular(),
-        ink: Lch {
-            l: 0.91,
-            c: 0.028,
-            h: hue + 10.0,
-        }
-        .rectangular(),
-        chroma: 0.8,
-    }
-}
-
 /// Fritsch and Carlson's monotone cubic through the points `(x, y)`, at `at`: it never
 /// overshoots, so a value that rises from point to point never dips between them.
 fn hermite(x: &[f64], y: &[f64], at: f64) -> f64 {
@@ -491,14 +442,54 @@ mod tests {
     fn berestas_theme_reads_and_its_stops_are_its_files() {
         let theme = Theme::parse(BERESTA, "beresta").expect("it reads");
         assert_eq!(theme.name, "Beresta");
-        assert!(theme.stops[0].is_dark() && theme.stops[1].is_dark());
-        assert!(!theme.stops[2].is_dark());
+        let names: Vec<&str> = theme.stops.iter().map(|stop| stop.name.as_str()).collect();
+        assert_eq!(names, ["Dark", "Dusk", "Dawn", "Light"]);
+        let darks: Vec<bool> = theme
+            .stops
+            .iter()
+            .map(|stop| stop.scheme.is_dark())
+            .collect();
+        assert_eq!(darks, [true, true, false, false]);
         assert!(theme.scheme_at(1.0).is_print());
-        for (place, stop) in [(0.0, theme.stops[0]), (0.5, theme.stops[1])] {
-            let found = theme.scheme_at(place);
-            assert_eq!(found.paper_color(), stop.paper_color(), "at {place}");
-            assert_eq!(found.ink_color(), stop.ink_color(), "at {place}");
+        for stop in &theme.stops {
+            let found = theme.scheme_at(stop.place);
+            assert_eq!(
+                found.paper_color(),
+                stop.scheme.paper_color(),
+                "{}",
+                stop.name
+            );
+            assert_eq!(found.ink_color(), stop.scheme.ink_color(), "{}", stop.name);
+            assert_eq!(
+                theme.stop_at(stop.place).map(|n| &theme.stops[n]),
+                Some(stop)
+            );
         }
+        assert_eq!(theme.stop_at(0.5), None);
+    }
+
+    #[test]
+    fn the_stops_stand_evenly_and_the_steps_land_on_each() {
+        let theme = Theme::beresta();
+        let places: Vec<f64> = theme.stops.iter().map(|stop| stop.place).collect();
+        for (place, expected) in places.iter().zip([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]) {
+            assert!((place - expected).abs() < 1e-9, "{places:?}");
+        }
+        let step = theme.step();
+        for stop in &theme.stops {
+            let steps = stop.place / step;
+            assert!(
+                (steps - steps.round()).abs() < 1e-9,
+                "{} is on the grid",
+                stop.name
+            );
+        }
+        let alone = Theme::from_stops("One", vec![("Only".to_owned(), Scheme::PRINT)], 0.0, 75.0);
+        assert!(
+            alone.step().abs() < f64::EPSILON,
+            "one stop has nowhere to step"
+        );
+        assert!(alone.scheme_at(0.3).is_print());
     }
 
     #[test]
@@ -513,23 +504,28 @@ mod tests {
     }
 
     #[test]
-    fn the_path_has_one_seam_between_soft_and_light_and_is_smooth_elsewhere() {
+    fn the_path_has_one_seam_between_dusk_and_dawn_and_is_smooth_elsewhere() {
         let theme = Theme::beresta();
         let seams = theme.seams();
         assert_eq!(seams.len(), 1);
         let (place, before, after) = seams[0];
+        let (dusk, dawn) = (theme.stops[1].place, theme.stops[2].place);
         assert!(
-            place > 0.5 && place < 1.0,
-            "between soft and light: {place}"
+            place > dusk && place < dawn,
+            "between dusk and dawn: {place}"
         );
         assert!(before.is_dark() && !after.is_dark());
+        assert!(
+            1.0 - place > 0.4,
+            "the light side has room on the slider: {place}"
+        );
         // The slider keeps one pace across the seam: the paper moves as far per step
         // on either side.
         let speed = |from: f64, to: f64| {
             distance(theme.scheme_at(from).paper, theme.scheme_at(to).paper) / (to - from)
         };
-        let before_pace = speed(0.5, place - 1e-9);
-        let after_pace = speed(place + 1e-9, 1.0);
+        let before_pace = speed(dusk, place - 1e-9);
+        let after_pace = speed(place + 1e-9, dawn);
         assert!(
             (before_pace - after_pace).abs() < 0.05 * after_pace,
             "{before_pace} against {after_pace}"
@@ -543,10 +539,7 @@ mod tests {
             }
             let one = theme.scheme_at(place).paper;
             let two = theme.scheme_at(place + step).paper;
-            let moved =
-                ((two.l - one.l).powi(2) + (two.a - one.a).powi(2) + (two.b - one.b).powi(2))
-                    .sqrt();
-            assert!(moved < 0.02, "at {place}: {moved}");
+            assert!(distance(one, two) < 0.02, "at {place}");
         }
     }
 
@@ -563,21 +556,35 @@ mod tests {
             (30.0..100.0).contains(&paper.h),
             "and its hue is warm: {paper:?}"
         );
+        // Between two papers the path bows above the straight chord into warmer tones.
+        let (dawn, light) = (theme.stops[2].scheme.paper, theme.stops[3].scheme.paper);
+        for n in 1..10 {
+            let share = f64::from(n) / 10.0;
+            let bowed_chroma = bowed(dawn, light, share, theme.warmth).polar().c;
+            let straight_chroma = bowed(dawn, light, share, 0.0).polar().c;
+            assert!(bowed_chroma > straight_chroma, "at {share}");
+        }
     }
 
     #[test]
-    fn a_theme_of_light_alone_is_given_dark_and_soft() {
+    fn a_theme_lists_its_stops_and_one_with_none_is_refused() {
         let theme = Theme::parse(
-            "name = \"Plain\"\n[light]\npaper = \"#fbf8f2\"\nink = \"#111111\"\n",
+            "name = \"Plain\"\n[[stops]]\nname = \"Night\"\npaper = \"#101010\"\nink = \"#eeeeee\"\n\n\
+             [[stops]]\nname = \"Day\"\npaper = \"#fbf8f2\"\nink = \"#111111\"\n",
             "plain",
         )
         .expect("it reads");
-        assert!(theme.stops[0].is_dark() && theme.stops[1].is_dark());
-        assert_eq!(Stop::at(0.5), Some(Stop::Soft));
+        let names: Vec<&str> = theme.stops.iter().map(|stop| stop.name.as_str()).collect();
+        assert_eq!(names, ["Night", "Day"]);
+        assert_eq!(theme.seams().len(), 1);
+        assert!(matches!(
+            Theme::parse("name = \"Empty\"\n", "empty"),
+            Err(ThemeError::NoStops(_))
+        ));
         assert!(Theme::parse("name = 1", "bad").is_err());
         assert!(
             Theme::parse(
-                "name = \"x\"\n[dark]\npaper = \"red\"\nink = \"#fff\"\n",
+                "name = \"x\"\n[[stops]]\nname = \"A\"\npaper = \"red\"\nink = \"#fff\"\n",
                 "bad"
             )
             .is_err()
@@ -589,7 +596,11 @@ mod tests {
         let folder = tempfile::tempdir().expect("a temporary directory");
         let themes = folder.path().join(THEMES_FOLDER);
         std::fs::create_dir_all(&themes).expect("made");
-        std::fs::write(themes.join("sea.toml"), "name = \"Sea\"\n").expect("written");
+        std::fs::write(
+            themes.join("sea.toml"),
+            "name = \"Sea\"\n[[stops]]\nname = \"Sea\"\npaper = \"#e8f0f4\"\nink = \"#0b1a24\"\n",
+        )
+        .expect("written");
         std::fs::write(themes.join("broken.toml"), "name = ").expect("written");
         let names: Vec<String> = available(Some(folder.path()))
             .into_iter()
