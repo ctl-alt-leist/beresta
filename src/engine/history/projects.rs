@@ -24,9 +24,6 @@ use crate::history::storage::{FolderStorage, Storage};
 use crate::history::store::{Log, Revision, Snapshot};
 use crate::history::{Device, History, HistoryError, Settings, SyncReport, from_home, to_home};
 
-/// The label of the background sync among the login agents.
-pub const AGENT_LABEL: &str = "org.beresta.sync";
-
 /// The projects this device syncs: each project's id, and the folder it
 /// was last seen in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,13 +414,28 @@ fn is_stopped_in_storage(settings: &Settings, id: &str) -> bool {
     says == Some(true)
 }
 
+/// What one pass over every project came to: the projects brought in, and each project's sync.
+#[derive(Debug)]
+pub struct Pass {
+    /// The roots of the projects brought in from other devices, or why none could be; a
+    /// failure leaves them for the next pass, like any other.
+    pub joined: Result<Vec<PathBuf>, HistoryError>,
+    /// What came of each project's sync.
+    pub synced: Vec<Sync>,
+}
+
 /// Syncs every project this device syncs, as `device`: first bringing in
 /// the projects other devices have left that this one has never had, then
 /// each project in turn, one that fails set aside while the rest sync.
 #[must_use]
 pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
-    // A failure to bring one in leaves it for the next sync, like any other.
-    drop(join(settings, device));
+    pass(settings, device).synced
+}
+
+/// Syncs every project, as [`sync_all`] does, and says which projects were brought in.
+#[must_use]
+pub fn pass(settings: &Settings, device: &Device) -> Pass {
+    let joined = join(settings, device);
     // A project made by hand in the projects folder, never told whether to
     // sync, syncs: after joining, so one standing at the place of a project
     // from another device is taken as that one rather than started anew.
@@ -447,7 +459,7 @@ pub fn sync_all(settings: &Settings, device: &Device) -> Vec<Sync> {
         }],
     };
 
-    synced
+    Pass { joined, synced }
 }
 
 /// Syncs the project at `root`, as `device`, through its folder within the

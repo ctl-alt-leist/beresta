@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use beresta::document::render::screen::Painter;
 use beresta::history::identity::Device;
-use beresta::history::{HistoryError, Settings, projects};
+use beresta::history::{Settings, projects};
 use beresta_app::export::{self, Scope};
 use beresta_app::files::FileAction;
 use beresta_app::frame::{Offscreen, draw_workspace};
@@ -682,7 +682,7 @@ impl Shell {
             reason: error.to_string(),
         })?;
 
-        self.sync_with(folder, is_asked, settings)
+        Ok(self.sync_with(folder, is_asked, settings))
     }
 
     /// How many seconds until the sync light changes, so the view is drawn
@@ -842,49 +842,35 @@ impl Shell {
 
     /// Syncs as [`Shell::sync`] does, with `settings` for all but the sync
     /// folder and the projects folder, which are `folder` and the vault.
-    fn sync_with(
-        &self,
-        folder: &str,
-        is_asked: bool,
-        settings: Settings,
-    ) -> Result<Synced, ShellError> {
+    fn sync_with(&self, folder: &str, is_asked: bool, settings: Settings) -> Synced {
         let mut inner = self.lock();
         let vault = self.projects.clone();
         inner.workspace.save();
         inner.workspace.light.begin(Instant::now(), is_asked);
         drop(inner);
-        let failed = |error: HistoryError| ShellError::Sync {
-            reason: error.to_string(),
-        };
         let settings = Settings {
             folder: Some(PathBuf::from(folder)),
             projects: Some(vault.clone()),
             ..settings
         };
         let device = Device::this();
-        let joined = projects::join(&settings, &device).map_err(failed)?;
-        let synced = projects::sync_all(&settings, &device);
-        // What keeps another device's changes from arriving is written to
-        // the log, as the iPad shows no other trace of a sync's waiting.
+        let projects::Pass { joined, synced } = projects::pass(&settings, &device);
+        let joined = joined.unwrap_or_else(|error| {
+            beresta::log::write(&format!("sync: cannot bring projects in: {error}"));
+            Vec::new()
+        });
+        // What keeps another device's changes from arriving, or a project
+        // from syncing, is written to the log, as the iPad shows no other
+        // trace of a sync's waiting.
         for one in &synced {
-            match &one.outcome {
-                projects::Outcome::Synced(report, _) if !report.unfound.is_empty() => {
-                    beresta::log::write(&format!(
-                        "sync: {} waits for what storage does not yet have: {}",
-                        one.root.display(),
-                        report.unfound.join(", ")
-                    ));
-                }
-                projects::Outcome::Failed(why) => {
-                    beresta::log::write(&format!("sync: {}: {why}", one.root.display()));
-                }
-                projects::Outcome::Missing => {
-                    beresta::log::write(&format!(
-                        "sync: {} is not where it was last seen, nor anywhere in the projects folder",
-                        one.root.display()
-                    ));
-                }
-                _ => {}
+            let is_trouble = match &one.outcome {
+                projects::Outcome::Synced(report, _) => !report.unfound.is_empty(),
+                projects::Outcome::Failed(_) | projects::Outcome::Missing => true,
+                projects::Outcome::Busy | projects::Outcome::Off => false,
+            };
+            if is_trouble {
+                let told = beresta::ops::sync::tell(one, &settings);
+                beresta::log::write(&format!("sync: {}", told.line));
             }
         }
         let outcome = Outcome::of(&vault, &synced);
@@ -902,10 +888,10 @@ impl Shell {
         inner.workspace.light.end(Instant::now(), &outcome);
         drop(inner);
 
-        Ok(Synced {
+        Synced {
             joined: u32::try_from(joined.len()).unwrap_or(u32::MAX),
             summary: outcome.summary(),
-        })
+        }
     }
 
     /// The shell's state; a panic while it was held, which the workspace
@@ -1242,9 +1228,7 @@ mod tests {
             ..Settings::default()
         };
         let shell = shell(&ipad_vault, (600.0, 400.0));
-        let synced = shell
-            .sync_with(&cloud.to_string_lossy(), false, ipad_settings())
-            .expect("synced");
+        let synced = shell.sync_with(&cloud.to_string_lossy(), false, ipad_settings());
         assert_eq!(synced.joined, 1);
         assert_eq!(synced.summary, "synced: 1 file from Mac");
         let lit = shell.lock().workspace.light.shown(Instant::now());
@@ -1266,9 +1250,7 @@ mod tests {
         shell.open(&note.to_string_lossy());
         std::fs::write(book.join("Fibers.md"), "Fibers, edited.\n").expect("written");
         let _ = projects::sync_all(&mac_settings, &mac);
-        let synced = shell
-            .sync_with(&cloud.to_string_lossy(), false, ipad_settings())
-            .expect("synced");
+        let synced = shell.sync_with(&cloud.to_string_lossy(), false, ipad_settings());
         assert_eq!(synced.joined, 0);
         let text = shell
             .lock()

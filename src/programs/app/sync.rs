@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use beresta::history::projects::{self, AGENT_LABEL, Sync};
+use beresta::history::projects::{self, Sync};
 use beresta::history::{Device, Settings};
 
 /// What syncing came to, as the open vault sees it.
@@ -205,7 +205,7 @@ impl Syncs {
                 && roots
                     .iter()
                     .all(|root| beresta::history::identity::project_syncs(root)),
-            is_in_background: agent_file().is_some_and(|file| file.is_file()),
+            is_in_background: beresta::ops::sync::is_in_background(),
         }
     }
 
@@ -264,36 +264,21 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
         .map_err(|error| error.to_string())
 }
 
-/// Has this device sync in the background, or stop, through the `beresta`
-/// command beside the app, which keeps the login agent.
+/// Has this device sync in the background, or stop: the login agent runs the `beresta`
+/// command beside the app.
 ///
 /// # Errors
 ///
-/// The command is not beside the app, or fails, saying why.
+/// The app's own place cannot be found, or the agent cannot be written or started, saying
+/// why.
 pub fn set_in_background(is_on: bool) -> Result<(), String> {
     let command = std::env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name("beresta");
-    let output = std::process::Command::new(&command)
-        .args(["sync", "--background", if is_on { "on" } else { "off" }])
-        .output()
-        .map_err(|error| format!("{}: {error}", command.display()))?;
 
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-    }
-}
-
-/// The login agent's file, which is there while this device syncs in the
-/// background.
-#[must_use]
-pub fn agent_file() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).map(|home| {
-        home.join("Library/LaunchAgents")
-            .join(format!("{AGENT_LABEL}.plist"))
-    })
+    beresta::ops::sync::set_background(is_on, &command)
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
