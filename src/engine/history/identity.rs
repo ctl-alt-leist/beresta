@@ -212,10 +212,22 @@ struct ProjectFile {
     sync: bool,
 }
 
-fn read_project_file(root: &Path) -> Option<ProjectFile> {
-    fs::read_to_string(project_file(root))
-        .ok()
-        .and_then(|text| toml::from_str::<ProjectFile>(&text).ok())
+/// The project's file, none when there is none; a file there that cannot be read or is not
+/// such a file is an error, so nothing takes a damaged file for a missing one and gives the
+/// project a new id, which would part it from its own history.
+fn read_project_file(root: &Path) -> Result<Option<ProjectFile>, HistoryError> {
+    let path = project_file(root);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(HistoryError::io(&path, source)),
+    }?;
+
+    text.map(|text| {
+        toml::from_str::<ProjectFile>(&text)
+            .map_err(|error| HistoryError::Corrupt(format!("{}: {error}", path.display())))
+    })
+    .transpose()
 }
 
 fn write_project_file(root: &Path, file: &ProjectFile) -> Result<(), HistoryError> {
@@ -231,14 +243,17 @@ fn project_file(root: &Path) -> PathBuf {
 /// The id of the project at `root`, if it has been given one.
 #[must_use]
 pub fn project_id(root: &Path) -> Option<String> {
-    read_project_file(root).map(|file| file.id)
+    read_project_file(root).ok().flatten().map(|file| file.id)
 }
 
 /// Whether the project at `root` syncs, as its `.beresta/project.toml` says;
 /// a project syncs only once the writer has chosen it.
 #[must_use]
 pub fn project_syncs(root: &Path) -> bool {
-    read_project_file(root).is_some_and(|file| file.sync)
+    read_project_file(root)
+        .ok()
+        .flatten()
+        .is_some_and(|file| file.sync)
 }
 
 /// Whether `text`, the bytes of a `.beresta/project.toml`, says the project
@@ -254,11 +269,11 @@ pub fn says_syncs(text: &str) -> Option<bool> {
 ///
 /// # Errors
 ///
-/// The project's file cannot be written.
+/// The project's file cannot be read or written.
 pub fn set_project_syncs(root: &Path, is_synced: bool) -> Result<(), HistoryError> {
     let file = ProjectFile {
         sync: is_synced,
-        ..read_project_file(root).unwrap_or_default()
+        ..read_project_file(root)?.unwrap_or_default()
     };
 
     write_project_file(root, &file)
@@ -268,10 +283,10 @@ pub fn set_project_syncs(root: &Path, is_synced: bool) -> Result<(), HistoryErro
 ///
 /// # Errors
 ///
-/// The project's file cannot be written.
+/// The project's file cannot be read, is damaged, or cannot be written.
 pub fn project_id_or_new(root: &Path) -> Result<String, HistoryError> {
-    match project_id(root) {
-        Some(id) => Ok(id),
+    match read_project_file(root)? {
+        Some(file) => Ok(file.id),
         None => set_project_id(root, &Id::fresh().to_string(), false),
     }
 }
@@ -314,6 +329,27 @@ mod tests {
             (0..2000).map(|n: u32| Id::of(&n.to_le_bytes())).collect();
         assert_eq!(made.len(), 2000);
         assert_ne!(Id::fresh(), Id::fresh());
+    }
+
+    #[test]
+    fn a_damaged_project_file_keeps_its_project_from_a_new_id() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        set_project_id(root.path(), "book-0000", true).expect("named");
+        fs::write(project_file(root.path()), "id = \"book-0000\n sync = ").expect("damaged");
+        assert!(
+            project_id_or_new(root.path()).is_err(),
+            "no new id over a damaged file"
+        );
+        assert!(
+            set_project_syncs(root.path(), false).is_err(),
+            "nor a blank one"
+        );
+        let text = fs::read_to_string(project_file(root.path())).expect("read");
+        assert!(
+            text.contains("book-0000"),
+            "the file is left for the writer to mend"
+        );
+        assert_eq!(project_id(root.path()), None);
     }
 
     #[test]

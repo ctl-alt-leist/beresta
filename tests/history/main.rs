@@ -1279,3 +1279,35 @@ fn a_folder_that_becomes_a_package_keeps_what_its_toolchain_made_on_each_device(
         "left out now, and kept"
     );
 }
+
+#[test]
+fn changes_to_the_record_made_at_once_are_all_kept() {
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let settings = Settings {
+        record: Some(place.path().join("state").join("projects.toml")),
+        ..Settings::default()
+    };
+    // Two writers, as the app and the background agent may be, each adding
+    // its own projects to the record at the same time.
+    let writers: Vec<_> = ["app", "agent"]
+        .into_iter()
+        .map(|writer| {
+            let settings = settings.clone();
+            std::thread::spawn(move || {
+                for n in 0..40 {
+                    Synced::change(&settings, |synced| {
+                        let id = format!("{writer}-{n}");
+                        synced.projects.insert(id.clone(), PathBuf::from(id));
+                        Ok(())
+                    })
+                    .expect("the record changes");
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().expect("the writer finishes");
+    }
+    let record = Synced::load(&settings).expect("it reads");
+    assert_eq!(record.projects.len(), 80, "no change was lost");
+}
