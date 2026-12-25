@@ -1057,29 +1057,43 @@ impl History {
                 // is here is kept, as media never merges.
                 (Some(blob), false)
                     if !self.store.has(blob) || old.is_some_and(|old| !self.store.has(old)) => {}
-                (Some(blob), false) => {
-                    let local = fs::read(&file).unwrap_or_default();
-                    let base = old.map(|old| self.store.get(old)).transpose()?;
-                    let incoming = self.store.get(blob)?;
-                    let texts = (
-                        std::str::from_utf8(base.as_deref().unwrap_or_default()).ok(),
-                        std::str::from_utf8(&local).ok(),
-                        std::str::from_utf8(&incoming).ok(),
-                    );
-                    if let (Some(base), Some(local), Some(incoming)) = texts {
-                        let (text, is_conflicted) = merge_text(base, local, incoming);
-                        if is_conflicted {
-                            conflicts.push(Conflict {
-                                path: path.clone(),
-                                kind: ConflictKind::Text,
-                                incoming: Some(blob),
-                                base: old,
-                            });
-                        }
-                        write_atomically(&file, text.as_bytes())?;
+                (Some(blob), false) => match read_if_there(&file)? {
+                    // Deleted here since the scan and changed there: the change
+                    // is kept, as a merge of the two histories keeps it.
+                    None => {
+                        self.store.copy_out(blob, &file)?;
+                        self.index.record(&path, &file, blob)?;
+                        conflicts.push(Conflict {
+                            path: path.clone(),
+                            kind: ConflictKind::DeletedHere,
+                            incoming: Some(blob),
+                            base: old,
+                        });
                         written.push(path);
                     }
-                }
+                    Some(local) => {
+                        let base = old.map(|old| self.store.get(old)).transpose()?;
+                        let incoming = self.store.get(blob)?;
+                        let texts = (
+                            std::str::from_utf8(base.as_deref().unwrap_or_default()).ok(),
+                            std::str::from_utf8(&local).ok(),
+                            std::str::from_utf8(&incoming).ok(),
+                        );
+                        if let (Some(base), Some(local), Some(incoming)) = texts {
+                            let (text, is_conflicted) = merge_text(base, local, incoming);
+                            if is_conflicted {
+                                conflicts.push(Conflict {
+                                    path: path.clone(),
+                                    kind: ConflictKind::Text,
+                                    incoming: Some(blob),
+                                    base: old,
+                                });
+                            }
+                            write_atomically(&file, text.as_bytes())?;
+                            written.push(path);
+                        }
+                    }
+                },
                 (None, true) => {
                     if file.exists() && !is_left_out {
                         fs::remove_file(&file).map_err(|source| HistoryError::io(&file, source))?;
@@ -1275,11 +1289,13 @@ fn decode_conflict(line: &str) -> Result<Conflict, HistoryError> {
     let mut fields = line.splitn(4, ' ');
     let mut next = || fields.next().ok_or_else(corrupt);
     let kind = match next()? {
-        "text" => ConflictKind::Text,
-        "binary" => ConflictKind::Binary,
-        "deleted-here" => ConflictKind::DeletedHere,
-        _ => ConflictKind::DeletedThere,
-    };
+        "text" => Some(ConflictKind::Text),
+        "binary" => Some(ConflictKind::Binary),
+        "deleted-here" => Some(ConflictKind::DeletedHere),
+        "deleted-there" => Some(ConflictKind::DeletedThere),
+        _ => None,
+    }
+    .ok_or_else(corrupt)?;
     let named = |field: &str| (field != "-").then(|| field.parse()).transpose();
     let incoming = named(next()?)?;
     let base = named(next()?)?;
@@ -1290,6 +1306,16 @@ fn decode_conflict(line: &str) -> Result<Conflict, HistoryError> {
         incoming,
         base,
     })
+}
+
+/// The bytes of `file`, or none when it is not there; a file there that cannot be read is an
+/// error, never taken for an empty one, so a merge never writes over what it could not see.
+fn read_if_there(file: &Path) -> Result<Option<Vec<u8>>, HistoryError> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(HistoryError::io(file, source)),
+    }
 }
 
 fn now() -> u64 {
@@ -1365,6 +1391,35 @@ mod tests {
         assert_eq!(
             from_home(Path::new("/Volumes/Shared")),
             Path::new("/Volumes/Shared")
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error_not_an_empty_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let file = folder.path().join("Note.md");
+        assert!(read_if_there(&file).expect("absence is no error").is_none());
+        fs::write(&file, "Words.").expect("written");
+        assert_eq!(
+            read_if_there(&file).expect("read").as_deref(),
+            Some(&b"Words."[..])
+        );
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("locked");
+        assert!(read_if_there(&file).is_err(), "unreadable is not empty");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("unlocked");
+    }
+
+    #[test]
+    fn a_conflict_of_a_kind_not_known_is_refused_not_misread() {
+        assert!(decode_conflict("vanished - - Note.md").is_err());
+        let conflict = decode_conflict("deleted-there - - Note.md").expect("it reads");
+        assert_eq!(conflict.kind, ConflictKind::DeletedThere);
+        assert_eq!(
+            decode_conflict(encode_conflict(&conflict).trim_end())
+                .expect("again")
+                .path,
+            "Note.md"
         );
     }
 

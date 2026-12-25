@@ -31,6 +31,9 @@ pub struct Outcome {
     pub failures: Vec<(PathBuf, String)>,
     /// How many files, in every project, wait for media still on its way.
     pub awaited: usize,
+    /// How many projects another sync had under way, the background agent's or another
+    /// window's, so this one left them to it.
+    pub busy: usize,
     /// The projects moved to follow a move made on another device: where
     /// each was, and where it is now.
     pub moved: Vec<(PathBuf, PathBuf)>,
@@ -73,7 +76,8 @@ impl Outcome {
                         .conflicts
                         .extend(left.iter().filter_map(|conflict| within(&conflict.path)));
                 }
-                projects::Outcome::Busy | projects::Outcome::Off => {}
+                projects::Outcome::Busy => outcome.busy += 1,
+                projects::Outcome::Off => {}
                 projects::Outcome::Missing => outcome
                     .failures
                     .push((root.clone(), "moved; open it to say where".to_owned())),
@@ -129,6 +133,12 @@ impl Outcome {
             parts.push(format!(
                 "{} on the way",
                 count(self.awaited, "file", "files")
+            ));
+        }
+        if self.busy > 0 {
+            parts.push(format!(
+                "{} syncing in the background",
+                count(self.busy, "project", "projects")
             ));
         }
         let summary = if !self.conflicts.is_empty() {
@@ -365,12 +375,21 @@ mod tests {
         };
         assert_eq!(
             resolved.summary(),
-            "synced: 1 file from iPad and Studio Mac; this device's edits sent"
+            "synced: 1 file from iPad and Studio Mac; this device's edits sent; \
+             1 project syncing in the background"
         );
         // The other vault's file is not this one's.
         let elsewhere = Outcome::of(vault, &synced[1..]);
         assert!(!elsewhere.has_changed());
-        assert_eq!(elsewhere.summary(), "synced, up to date");
+        assert_eq!(
+            elsewhere.summary(),
+            "synced: 1 project syncing in the background",
+            "a project another sync holds is not yet up to date"
+        );
+        assert_eq!(
+            Outcome::of(vault, &synced[1..2]).summary(),
+            "synced, up to date"
+        );
         // Media on its way, in any project, is told until it arrives.
         let awaiting = Outcome::of(
             vault,

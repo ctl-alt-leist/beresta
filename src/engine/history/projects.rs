@@ -98,6 +98,43 @@ impl Synced {
         write_atomically(path, text.as_bytes())
     }
 
+    /// Reads the record, lets `work` change it, and saves it if it changed, all while holding
+    /// the record's lock, so the app, the background agent, and the command line, each of which
+    /// may change it, never write over one another's change. `work` must not change the record
+    /// itself by another way, as opening a history does, which would wait on the lock held.
+    ///
+    /// # Errors
+    ///
+    /// The lock cannot be taken, the record cannot be read or written, or `work` fails.
+    pub fn change<T>(
+        settings: &Settings,
+        work: impl FnOnce(&mut Self) -> Result<T, HistoryError>,
+    ) -> Result<T, HistoryError> {
+        let lock = settings
+            .record
+            .as_ref()
+            .map(|record| {
+                let path = record.with_extension("lock");
+                let file = path
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| File::create(&path))
+                    .and_then(|file| file.lock().map(|()| file));
+                file.map_err(|source| HistoryError::io(&path, source))
+            })
+            .transpose()?;
+        let mut synced = Self::load(settings)?;
+        let was = synced.clone();
+        let done = work(&mut synced)?;
+        if synced != was {
+            synced.save(settings)?;
+        }
+        // The lock is let go when its file closes, after the save.
+        drop(lock);
+
+        Ok(done)
+    }
+
     /// The id of the project at `root`, if this device syncs it.
     #[must_use]
     pub fn id_of(&self, root: &Path) -> Option<&str> {
@@ -117,14 +154,14 @@ impl Synced {
 ///
 /// The record cannot be read or written.
 pub fn follow(settings: &Settings, id: &str, root: &Path) -> Result<(), HistoryError> {
-    let mut synced = Synced::load(settings)?;
-    let is_new = project_syncs(root) && synced.projects.get(id).is_none_or(|folder| folder != root);
-    if is_new {
-        synced.projects.insert(id.to_owned(), root.to_path_buf());
-        synced.save(settings)?;
-    }
+    let syncs = project_syncs(root);
 
-    Ok(())
+    Synced::change(settings, |synced| {
+        if syncs {
+            synced.projects.insert(id.to_owned(), root.to_path_buf());
+        }
+        Ok(())
+    })
 }
 
 /// Has every project at or under `path` sync, on every device that has it,
@@ -138,16 +175,19 @@ pub fn start(
     device: &Device,
     path: &Path,
 ) -> Result<Vec<PathBuf>, HistoryError> {
-    let mut synced = Synced::load(settings)?;
     let roots = under(path);
+    // Each history is opened before the record is held, as opening one may
+    // change the record itself.
+    let mut started = Vec::new();
     for root in &roots {
         let history = History::open_as(root, device.clone(), settings.clone())?;
         set_project_syncs(root, true)?;
-        synced
-            .projects
-            .insert(history.project().to_owned(), history.root().to_path_buf());
+        started.push((history.project().to_owned(), history.root().to_path_buf()));
     }
-    synced.save(settings)?;
+    Synced::change(settings, |synced| {
+        synced.projects.extend(started);
+        Ok(())
+    })?;
 
     Ok(roots)
 }
@@ -175,9 +215,10 @@ pub fn stop(
             drop(locked(root, || synced(settings, device, root)));
         }
     }
-    let mut synced = Synced::load(settings)?;
-    synced.projects.retain(|_, folder| !roots.contains(folder));
-    synced.save(settings)?;
+    Synced::change(settings, |synced| {
+        synced.projects.retain(|_, folder| !roots.contains(folder));
+        Ok(())
+    })?;
 
     Ok(roots)
 }
@@ -310,61 +351,56 @@ pub fn place_of(settings: &Settings, root: &Path) -> Option<String> {
 pub fn locate(
     settings: &Settings,
 ) -> Result<Vec<(String, PathBuf, Option<PathBuf>)>, HistoryError> {
-    let mut synced = Synced::load(settings)?;
-    let is_there = |id: &str, folder: &Path| project_id(folder).as_deref() == Some(id);
-    let lost = synced
-        .projects
-        .iter()
-        .any(|(id, folder)| !is_there(id, folder));
-    let elsewhere: Vec<(String, PathBuf)> = if lost {
-        settings
-            .projects_folder()
-            .map_or_else(Vec::new, |folder| projects(&folder))
-            .into_iter()
-            .filter_map(|root| project_id(&root).map(|id| (id, root)))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut located = Vec::new();
-    let mut is_changed = false;
-    for (id, folder) in &mut synced.projects {
-        let now = if is_there(id, folder) {
-            Some(folder.clone())
+    Synced::change(settings, |synced| {
+        let is_there = |id: &str, folder: &Path| project_id(folder).as_deref() == Some(id);
+        let lost = synced
+            .projects
+            .iter()
+            .any(|(id, folder)| !is_there(id, folder));
+        let elsewhere: Vec<(String, PathBuf)> = if lost {
+            settings
+                .projects_folder()
+                .map_or_else(Vec::new, |folder| projects(&folder))
+                .into_iter()
+                .filter_map(|root| project_id(&root).map(|id| (id, root)))
+                .collect()
         } else {
-            let found = elsewhere
-                .iter()
-                .find(|(other, _)| other == id)
-                .map(|(_, root)| root.clone());
-            if let Some(found) = &found {
-                folder.clone_from(found);
-                is_changed = true;
-            }
-            found
+            Vec::new()
         };
-        located.push((id.clone(), folder.clone(), now));
-    }
-    // A project stopped, here or on another device, is let go; so is one
-    // found nowhere here that another device has since stopped, which
-    // would otherwise be waited for forever.
-    let stopped: Vec<String> = located
-        .iter()
-        .filter(|(id, _, now)| match now {
-            Some(root) => !project_syncs(root),
-            None => is_stopped_in_storage(settings, id),
-        })
-        .map(|(id, _, _)| id.clone())
-        .collect();
-    if !stopped.is_empty() {
-        synced.projects.retain(|id, _| !stopped.contains(id));
-        located.retain(|(id, _, _)| !stopped.contains(id));
-        is_changed = true;
-    }
-    if is_changed {
-        synced.save(settings)?;
-    }
+        let mut located = Vec::new();
+        for (id, folder) in &mut synced.projects {
+            let now = if is_there(id, folder) {
+                Some(folder.clone())
+            } else {
+                let found = elsewhere
+                    .iter()
+                    .find(|(other, _)| other == id)
+                    .map(|(_, root)| root.clone());
+                if let Some(found) = &found {
+                    folder.clone_from(found);
+                }
+                found
+            };
+            located.push((id.clone(), folder.clone(), now));
+        }
+        // A project stopped, here or on another device, is let go; so is one
+        // found nowhere here that another device has since stopped, which
+        // would otherwise be waited for forever.
+        let stopped: Vec<String> = located
+            .iter()
+            .filter(|(id, _, now)| match now {
+                Some(root) => !project_syncs(root),
+                None => is_stopped_in_storage(settings, id),
+            })
+            .map(|(id, _, _)| id.clone())
+            .collect();
+        if !stopped.is_empty() {
+            synced.projects.retain(|id, _| !stopped.contains(id));
+            located.retain(|(id, _, _)| !stopped.contains(id));
+        }
 
-    Ok(located)
+        Ok(located)
+    })
 }
 
 /// Whether the project `id` has stopped syncing, as the latest revision any
@@ -623,48 +659,46 @@ fn start_unstarted(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>,
 ///
 /// The sync folder cannot be read, or the record written.
 pub fn join(settings: &Settings, device: &Device) -> Result<Vec<PathBuf>, HistoryError> {
-    let mut synced = Synced::load(settings)?;
-    let shared: Vec<PathBuf> = settings
-        .folder()
-        .and_then(|folder| fs::read_dir(folder).ok())
-        .map_or_else(Vec::new, |items| {
-            items
-                .filter_map(Result::ok)
-                .map(|item| item.path())
-                .collect()
-        });
-    let mut joined = Vec::new();
-    for (storage_folder, home) in shared
-        .iter()
-        .filter(|path| path.is_dir() && is_searched(path))
-        .filter_map(|path| settings.projects_folder().map(|home| (path, home)))
-    {
-        let id = storage_folder
-            .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let storage = FolderStorage::new(storage_folder);
-        let logs = storage.list("logs/")?;
-        let had = logs.contains(&format!("logs/{}", device.id));
-        let place = if synced.projects.contains_key(&id) || had {
-            None
-        } else {
-            latest_place(&storage, &logs)
-        };
-        if let Some(root) = place.and_then(|place| within(&home, &place))
-            && is_free(&root)
+    Synced::change(settings, |synced| {
+        let shared: Vec<PathBuf> = settings
+            .folder()
+            .and_then(|folder| fs::read_dir(folder).ok())
+            .map_or_else(Vec::new, |items| {
+                items
+                    .filter_map(Result::ok)
+                    .map(|item| item.path())
+                    .collect()
+            });
+        let mut joined = Vec::new();
+        for (storage_folder, home) in shared
+            .iter()
+            .filter(|path| path.is_dir() && is_searched(path))
+            .filter_map(|path| settings.projects_folder().map(|home| (path, home)))
         {
-            fs::create_dir_all(root.join(PROJECT_DIRECTORY))
-                .map_err(|source| HistoryError::io(&root, source))?;
-            set_project_id(&root, &id, true)?;
-            synced.projects.insert(id, root.clone());
-            joined.push(root);
+            let id = storage_folder
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let storage = FolderStorage::new(storage_folder);
+            let logs = storage.list("logs/")?;
+            let had = logs.contains(&format!("logs/{}", device.id));
+            let place = if synced.projects.contains_key(&id) || had {
+                None
+            } else {
+                latest_place(&storage, &logs)
+            };
+            if let Some(root) = place.and_then(|place| within(&home, &place))
+                && is_free(&root)
+            {
+                fs::create_dir_all(root.join(PROJECT_DIRECTORY))
+                    .map_err(|source| HistoryError::io(&root, source))?;
+                set_project_id(&root, &id, true)?;
+                synced.projects.insert(id, root.clone());
+                joined.push(root);
+            }
         }
-    }
-    if !joined.is_empty() {
-        synced.save(settings)?;
-    }
 
-    Ok(joined)
+        Ok(joined)
+    })
 }
 
 /// The folder at `place` in `home`, when the place is a plain path down
