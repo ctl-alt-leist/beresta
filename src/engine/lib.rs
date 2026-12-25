@@ -19,6 +19,7 @@ pub mod issues;
 pub mod library;
 pub mod limits;
 pub mod log;
+pub mod ops;
 pub mod problems;
 pub mod project;
 pub mod theme;

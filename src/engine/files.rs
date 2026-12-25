@@ -155,6 +155,19 @@ pub const MACHINE_FILE: &str = "machine.toml";
 pub const LOG_FILE: &str = "log.txt";
 
 // ============================================================================
+// In the home folder, on a Mac
+// ============================================================================
+
+/// The folder of login agents, the background sync's among them.
+pub const LAUNCH_AGENTS_FOLDER: &str = "Library/LaunchAgents";
+
+/// The folder the background sync writes its log in.
+pub const AGENT_LOGS_FOLDER: &str = "Library/Logs/beresta";
+
+/// The background sync's log, in its folder.
+pub const AGENT_LOG_FILE: &str = "sync.log";
+
+// ============================================================================
 // Writing and reading
 // ============================================================================
 
