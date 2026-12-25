@@ -1,5 +1,7 @@
-//! Finding the image a figure names.
+//! Finding the image a figure names, and measuring it: done before a document is laid out,
+//! so laying it out reads no file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::project::paths::normalize;
@@ -102,6 +104,78 @@ fn levels(note_directory: &Path, root: &Path) -> Vec<PathBuf> {
     levels
 }
 
+/// Whether `path` names an SVG file, by its extension.
+#[must_use]
+pub fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
+/// The size of the image at `path`, in its own units: an SVG's from its
+/// view, any other from its pixels.
+#[must_use]
+pub fn image_size(path: &Path) -> Option<(f32, f32)> {
+    #[allow(clippy::cast_precision_loss, reason = "image dimensions are small")]
+    let size = if is_svg(path) {
+        // Its size is its view's, which no font changes, so it is read
+        // without the fonts its text would be drawn in.
+        std::fs::read(path)
+            .ok()
+            .and_then(|data| usvg::Tree::from_data(&data, &usvg::Options::default()).ok())
+            .map(|tree| (tree.size().width(), tree.size().height()))
+    } else {
+        imagesize::size(path)
+            .ok()
+            .map(|size| (size.width as f32, size.height as f32))
+    };
+
+    size
+}
+
+/// An image a figure shows: its file, and its size in its own units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// The file.
+    pub path: PathBuf,
+    /// Its width and height: an SVG's from its view, any other's in pixels.
+    pub size: (f32, f32),
+}
+
+/// The images a document's figures name, each found and measured once, by the directory of
+/// the note that names it and its name; none for a name no file answers or that cannot be
+/// read.
+#[derive(Clone, Debug, Default)]
+pub struct Images {
+    found: HashMap<(PathBuf, String), Option<Image>>,
+}
+
+impl Images {
+    /// The image `name` names, as a note in `note_directory` names it, if it was found.
+    #[must_use]
+    pub fn get(&self, name: &str, note_directory: &Path) -> Option<&Image> {
+        self.found
+            .get(&(note_directory.to_path_buf(), name.to_owned()))
+            .and_then(Option::as_ref)
+    }
+
+    /// Finds and measures the image `name` names, from a note in `note_directory` of the
+    /// project at `root`, unless it was found before.
+    pub fn find(&mut self, name: &str, note_directory: &Path, root: &Path) {
+        self.found
+            .entry((note_directory.to_path_buf(), name.to_owned()))
+            .or_insert_with(|| {
+                find_image(name, note_directory, root)
+                    .and_then(|path| image_size(&path).map(|size| Image { path, size }))
+            });
+    }
+
+    /// Forgets every image, so each is found and measured again, as when a file changes.
+    pub fn forget(&mut self) {
+        self.found.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +197,54 @@ mod tests {
         assert_eq!(
             reachable_images(&chapter, root.path()),
             ["loop.svg", "photo.jpg", "shared.svg"]
+        );
+    }
+
+    #[test]
+    fn an_svg_is_read_and_sized_by_its_view() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("box.SVG");
+        std::fs::write(
+            &path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="red"/><text x="10" y="50">ψ</text></svg>"#,
+        )
+        .expect("written");
+        assert!(is_svg(&path));
+        assert_eq!(image_size(&path), Some((200.0, 100.0)));
+        std::fs::write(&path, "not an svg").expect("written");
+        assert_eq!(image_size(&path), None);
+        assert!(!is_svg(Path::new("figure.png")));
+    }
+
+    #[test]
+    fn an_image_is_measured_once_until_forgotten() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let figures = root.path().join("+figures");
+        std::fs::create_dir_all(&figures).expect("made");
+        let svg = |width: u32| {
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="10"/>"#)
+        };
+        std::fs::write(figures.join("a.svg"), svg(20)).expect("written");
+        let mut images = Images::default();
+        images.find("a.svg", root.path(), root.path());
+        images.find("b.svg", root.path(), root.path());
+        assert_eq!(
+            images.get("a.svg", root.path()).map(|image| image.size),
+            Some((20.0, 10.0))
+        );
+        assert_eq!(images.get("b.svg", root.path()), None, "no such file");
+        std::fs::write(figures.join("a.svg"), svg(40)).expect("written");
+        images.find("a.svg", root.path(), root.path());
+        assert_eq!(
+            images.get("a.svg", root.path()).map(|image| image.size),
+            Some((20.0, 10.0)),
+            "measured once"
+        );
+        images.forget();
+        images.find("a.svg", root.path(), root.path());
+        assert_eq!(
+            images.get("a.svg", root.path()).map(|image| image.size),
+            Some((40.0, 10.0))
         );
     }
 }

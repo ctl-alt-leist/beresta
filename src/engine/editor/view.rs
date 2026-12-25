@@ -2073,6 +2073,65 @@ mod tests {
     }
 
     #[test]
+    fn a_figure_is_set_from_the_image_measured_as_the_document_was_read() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir_all(root.path().join(".beresta")).expect("made");
+        std::fs::create_dir_all(root.path().join("+figures")).expect("made");
+        std::fs::write(
+            root.path().join("+figures/a.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>"#,
+        )
+        .expect("written");
+        let note = "# Figures\n\n::: figure a.svg\n\nA caption.\n\n:::\n";
+        std::fs::write(root.path().join("Figures.md"), note).expect("written");
+        let project = Project::open(root.path(), None).expect("the project opens");
+        let mut document = Document::read(&project).expect("it reads");
+        // Laying out reads no file: the image measured as the document was read is set.
+        std::fs::remove_file(root.path().join("+figures/a.svg")).expect("removed");
+        let style = Style::from_profile(&project.profile).0;
+        let start = note.find("::: figure").expect("the figure");
+        let shown = NoteView::printed(
+            &style,
+            &mut FontBook::new(),
+            &mut Kept::default(),
+            &project,
+            &document,
+            (0, start),
+            300.0,
+        )
+        .expect("the figure is shown");
+        let sizes: Vec<(f32, f32)> = shown
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Image { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes.len(), 1, "the figure's image is set");
+        assert!((sizes[0].0 - 2.0 * sizes[0].1).abs() < 0.01, "{sizes:?}");
+        // Measured again, as when a file the note shows changes, the image is gone.
+        document.measure_images_again();
+        let shown = NoteView::printed(
+            &style,
+            &mut FontBook::new(),
+            &mut Kept::default(),
+            &project,
+            &document,
+            (0, start),
+            300.0,
+        )
+        .expect("the figure is shown");
+        assert!(
+            !shown
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Image { .. })),
+            "the image is no longer there"
+        );
+    }
+
+    #[test]
     fn code_is_set_in_the_colors_of_its_kinds_and_wraps_a_long_line() {
         let style = style();
         let mut book = FontBook::new();

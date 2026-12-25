@@ -291,3 +291,20 @@ pub fn citation_keys(inner: &str) -> Vec<String> {
 
     keys
 }
+
+/// The image a paragraph holds when it holds nothing else, as an embed
+/// `![[name]]` or `![alt](name)` on a line of its own does.
+#[must_use]
+pub fn lone_image(content: &[Inline]) -> Option<&str> {
+    let mut images = content.iter().filter(|inline| match &inline.kind {
+        InlineKind::Text(text) => !text.trim().is_empty(),
+        _ => true,
+    });
+    let first = images.next();
+    let image = match (first.map(|inline| &inline.kind), images.next()) {
+        (Some(InlineKind::Image { source, .. }), None) => Some(source.as_str()),
+        _ => None,
+    };
+
+    image
+}
