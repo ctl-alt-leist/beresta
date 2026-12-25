@@ -10,7 +10,7 @@ use crate::keys::{Key, NamedKey};
 use crate::menus::{Choice, Deed, Press};
 use crate::note::{self, Action, NotePane};
 use crate::view::{LINE, PageView};
-use crate::workspace::{DEFAULT_ZOOM, Desk, FieldChange, Focus, Workspace, ZOOM_STEPS};
+use crate::workspace::{DEFAULT_ZOOM, Desk, FieldChange, Focus, Panel, Workspace, ZOOM_STEPS};
 
 /// The system's clipboard, as the shell reaches it.
 pub trait Clipboard {
@@ -37,19 +37,14 @@ impl Workspace {
     pub fn key(&mut self, press: &Press, clipboard: &mut dyn Clipboard) -> bool {
         let modifiers = press.modifiers;
         let command = modifiers.command || modifiers.control;
-        let letter = match &press.key {
-            Key::Character(text) if command => text.to_lowercase(),
-            _ => String::new(),
-        };
-        let is_quick_open_key = command && !modifiers.shift && (letter == "o" || letter == "p");
-        let is_open_vault_key = command && modifiers.shift && letter == "o";
+        let choice = Choice::of_press(press);
 
         if self.appearance_card.is_some() && press.key == Key::Named(NamedKey::Escape) {
             self.appearance_card = None;
             true
-        } else if command && (letter == "[" || letter == "]") {
-            self.appearance.step(letter == "]");
-            true
+        } else if let Some(choice @ (Choice::Lighter | Choice::Darker)) = choice {
+            // The appearance steps whatever else is open, the devices card too.
+            self.perform(choice)
         } else if self.devices.is_some() {
             // The card takes every key; Escape closes it.
             if press.key == Key::Named(NamedKey::Escape) {
@@ -66,37 +61,8 @@ impl Workspace {
         } else if self.sidebar.renaming.is_some() && !command {
             rename_key(self, press);
             true
-        } else if letter == "n" {
-            self.make_new_here(modifiers.shift);
-            true
-        } else if letter == "w" && !modifiers.shift {
-            self.close();
-            true
-        } else if letter == "f" {
-            if modifiers.shift {
-                self.show_search();
-            } else {
-                self.show_find();
-            }
-            true
-        } else if letter == "p" && modifiers.shift {
-            self.toggle_pages();
-            true
-        } else if letter == "h" && modifiers.shift {
-            self.toggle_outline();
-            true
-        } else if letter == "k" && modifiers.shift {
-            self.toggle_problems();
-            true
-        } else if letter == "l" && modifiers.shift {
-            self.toggle_library();
-            true
-        } else if letter == "e" && modifiers.shift {
-            self.show_desk(Desk::Editor);
-            true
-        } else if letter == "g" && self.find.is_some() {
-            self.step_find(!modifiers.shift);
-            true
+        } else if let Some(choice) = choice {
+            self.perform(choice)
         } else if self.focus == Focus::Find && !command {
             find_key(self, press, modifiers.shift);
             true
@@ -107,21 +73,6 @@ impl Workspace {
             && (!command || press.key == Key::Named(NamedKey::Enter))
         {
             library_key(self, press, command);
-            true
-        } else if is_open_vault_key {
-            self.ask(crate::workspace::Effect::ChooseVault);
-            true
-        } else if is_quick_open_key {
-            self.show_quick_open();
-            true
-        } else if command && letter == "\\" {
-            self.toggle_sidebar();
-            true
-        } else if let Some(step) = zoom_key(self.zoom_step, &press.key, command) {
-            self.zoom_to(step);
-            true
-        } else if letter == "r" && modifiers.shift {
-            self.toggle_reading();
             true
         } else if self.reading.is_some() {
             reading_key(self, &press.key, command)
@@ -135,6 +86,86 @@ impl Workspace {
                 handled
             })
         }
+    }
+
+    /// Does what the workspace's choice `choice` asks, as its key does; false when it does
+    /// nothing, as finding the next match does with nothing being found.
+    fn perform(&mut self, choice: Choice) -> bool {
+        let is_done = match choice {
+            Choice::OpenVault => {
+                self.ask(crate::workspace::Effect::ChooseVault);
+                true
+            }
+            Choice::QuickOpen => {
+                self.show_quick_open();
+                true
+            }
+            Choice::Close => {
+                self.close();
+                true
+            }
+            Choice::NewNote | Choice::NewFolder => {
+                self.make_new_here(choice == Choice::NewFolder);
+                true
+            }
+            Choice::Find => {
+                self.show_find();
+                true
+            }
+            Choice::FindNext | Choice::FindPrevious => {
+                let is_finding = self.find.is_some();
+                if is_finding {
+                    self.step_find(choice == Choice::FindNext);
+                }
+                is_finding
+            }
+            Choice::Sidebar => {
+                self.toggle_sidebar();
+                true
+            }
+            Choice::Panel(Panel::Search) => {
+                self.show_search();
+                true
+            }
+            Choice::Panel(Panel::Outline) => {
+                self.toggle_outline();
+                true
+            }
+            Choice::Panel(Panel::Problems) => {
+                self.toggle_problems();
+                true
+            }
+            Choice::Desk(Desk::Pages) => {
+                self.toggle_pages();
+                true
+            }
+            Choice::Desk(Desk::Reader) => {
+                self.toggle_reading();
+                true
+            }
+            Choice::Desk(Desk::Library) => {
+                self.toggle_library();
+                true
+            }
+            Choice::Desk(Desk::Editor) => {
+                self.show_desk(Desk::Editor);
+                true
+            }
+            Choice::ZoomIn | Choice::ZoomOut | Choice::ActualSize => {
+                let step = zoomed(self.zoom_step, choice);
+                if let Some(step) = step {
+                    self.zoom_to(step);
+                }
+                step.is_some()
+            }
+            Choice::Lighter | Choice::Darker => {
+                self.appearance.step(choice == Choice::Lighter);
+                true
+            }
+            _ => false,
+        };
+
+        is_done
     }
 
     /// Does what the menu item `choice` asks, as far as the workspace can,
@@ -199,16 +230,14 @@ impl Workspace {
     }
 }
 
-/// The zoom step a key moves to from `step`: in, out, or back to the usual
-/// size, with ⌘ held; none for any other key.
+/// The zoom step `choice` moves to from `step`: in, out, or back to the usual size; none
+/// for a choice that does not zoom.
 #[must_use]
-pub fn zoom_key(step: usize, key: &Key, command: bool) -> Option<usize> {
-    match key {
-        Key::Character(text) if command && (text == "=" || text == "+") => {
-            Some((step + 1).min(ZOOM_STEPS.len() - 1))
-        }
-        Key::Character(text) if command && text == "-" => Some(step.saturating_sub(1)),
-        Key::Character(text) if command && text == "0" => Some(DEFAULT_ZOOM),
+pub fn zoomed(step: usize, choice: Choice) -> Option<usize> {
+    match choice {
+        Choice::ZoomIn => Some((step + 1).min(ZOOM_STEPS.len() - 1)),
+        Choice::ZoomOut => Some(step.saturating_sub(1)),
+        Choice::ActualSize => Some(DEFAULT_ZOOM),
         _ => None,
     }
 }
@@ -462,14 +491,21 @@ pub(crate) mod tests {
 
     #[test]
     fn the_zoom_keys_step_in_out_and_back() {
-        let key = |text: &str| Key::Character(text.to_owned());
-        assert_eq!(zoom_key(4, &key("="), true), Some(5));
-        assert_eq!(zoom_key(4, &key("+"), true), Some(5));
-        assert_eq!(zoom_key(4, &key("-"), true), Some(3));
-        assert_eq!(zoom_key(0, &key("-"), true), Some(0));
-        assert_eq!(zoom_key(7, &key("0"), true), Some(DEFAULT_ZOOM));
-        assert_eq!(zoom_key(4, &key("="), false), None);
-        assert_eq!(zoom_key(4, &key("a"), true), None);
+        let zoom = |step: usize, key: &str, modifiers| {
+            Choice::of_press(&Press::of(key, modifiers)).and_then(|choice| zoomed(step, choice))
+        };
+        let command = crate::menus::COMMAND;
+        assert_eq!(zoom(4, "=", command), Some(5));
+        assert_eq!(zoom(4, "+", command), Some(5));
+        assert_eq!(zoom(4, "-", command), Some(3));
+        assert_eq!(zoom(0, "-", command), Some(0));
+        assert_eq!(zoom(7, "0", command), Some(DEFAULT_ZOOM));
+        assert_eq!(
+            zoom(ZOOM_STEPS.len() - 1, "=", command),
+            Some(ZOOM_STEPS.len() - 1)
+        );
+        assert_eq!(zoom(4, "=", crate::keys::Modifiers::NONE), None);
+        assert_eq!(zoom(4, "a", command), None);
     }
 
     #[test]

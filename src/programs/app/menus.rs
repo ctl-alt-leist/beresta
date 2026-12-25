@@ -129,6 +129,53 @@ pub enum Fit {
     Screen,
 }
 
+/// The choices the workspace answers by key, whatever has focus: the keyboard finds what a
+/// press does among the keys these items show, so a key is written once, here, for the menus
+/// and the keyboard alike.
+const WORKSPACE_KEYS: [Choice; 21] = [
+    Choice::OpenVault,
+    Choice::QuickOpen,
+    Choice::Close,
+    Choice::NewNote,
+    Choice::NewFolder,
+    Choice::Find,
+    Choice::FindNext,
+    Choice::FindPrevious,
+    Choice::Sidebar,
+    Choice::Panel(Panel::Outline),
+    Choice::Panel(Panel::Search),
+    Choice::Panel(Panel::Problems),
+    Choice::Desk(Desk::Editor),
+    Choice::Desk(Desk::Pages),
+    Choice::Desk(Desk::Reader),
+    Choice::Desk(Desk::Library),
+    Choice::ZoomIn,
+    Choice::ZoomOut,
+    Choice::ActualSize,
+    Choice::Lighter,
+    Choice::Darker,
+];
+
+/// Keys that make a choice beside the one its item shows, which a menu cannot show: ⌘O
+/// opens quickly as ⌘P does, and ⌘+ zooms in as ⌘= does.
+const ALSO_KEYS: [(&str, bool, Choice); 2] = [
+    ("o", false, Choice::QuickOpen),
+    ("+", false, Choice::ZoomIn),
+];
+
+/// A press as the workspace's keys are told apart: its key's character, folded to lower
+/// case, and whether ⇧ is held; none without ⌘, or Control, held.
+fn workspace_key(press: &Press) -> Option<(String, bool)> {
+    let modifiers = press.modifiers;
+    let is_command = modifiers.command || modifiers.control;
+    let key = match &press.key {
+        Key::Character(text) if is_command => Some((text.to_lowercase(), modifiers.shift)),
+        _ => None,
+    };
+
+    key
+}
+
 /// A menu item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -233,6 +280,22 @@ pub enum Choice {
 }
 
 impl Choice {
+    /// The workspace's choice that `press` makes, if it makes one.
+    #[must_use]
+    pub fn of_press(press: &Press) -> Option<Self> {
+        let pressed = workspace_key(press);
+        let shown = WORKSPACE_KEYS.iter().copied().find(|choice| {
+            pressed.is_some() && choice.deed().shown_key().and_then(workspace_key) == pressed
+        });
+
+        shown.or_else(|| {
+            ALSO_KEYS
+                .iter()
+                .find(|(key, shift, _)| pressed == Some(((*key).to_owned(), *shift)))
+                .map(|(_, _, choice)| *choice)
+        })
+    }
+
     /// What choosing it does.
     #[must_use]
     pub fn deed(self) -> Deed {
@@ -576,6 +639,23 @@ mod tests {
             let action = note::action(&press.key, press.text.as_deref(), press.modifiers);
             assert_eq!(action, Action::Type(text.to_owned()));
         }
+    }
+
+    #[test]
+    fn every_key_a_workspace_item_shows_makes_that_choice_and_no_other() {
+        for choice in WORKSPACE_KEYS {
+            let press = choice.deed().shown_key().cloned();
+            let Some(press) = press else {
+                panic!("{choice:?} shows a key");
+            };
+            assert_eq!(Choice::of_press(&press), Some(choice), "{press:?}");
+        }
+        for (key, shift, choice) in ALSO_KEYS {
+            let modifiers = if shift { COMMAND | Modifiers::SHIFT } else { COMMAND };
+            assert_eq!(Choice::of_press(&Press::of(key, modifiers)), Some(choice));
+        }
+        assert_eq!(Choice::of_press(&Press::of("b", COMMAND)), None, "the editor's");
+        assert_eq!(Choice::of_press(&Press::typed("p")), None, "typed, not chosen");
     }
 
     #[test]
