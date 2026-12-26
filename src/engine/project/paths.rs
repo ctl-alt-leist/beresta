@@ -26,7 +26,9 @@ const AUDIO_VARIANT_ENDING: &str = ".audio.md";
 pub enum Prefix {
     /// `+name`: auxiliary, used by the build or built on its own, and shared.
     Auxiliary,
-    /// `_name`: scratch, ignored, and kept on the device.
+    /// `_name`: scratch, ignored, and kept on the device. A name wrapped
+    /// in double underscores, as Python names its own (`__init__.py`,
+    /// `__main__.py`), is plain.
     Scratch,
     /// `.name`: hidden, and the device's own.
     Hidden,
@@ -38,9 +40,11 @@ impl Prefix {
     /// The prefix of `name`.
     #[must_use]
     pub fn of(name: &str) -> Self {
+        let stem = name.split('.').next().unwrap_or(name);
+        let is_wrapped = stem.len() > 4 && stem.starts_with("__") && stem.ends_with("__");
         let prefix = match name.chars().next() {
             Some('+') => Self::Auxiliary,
-            Some('_') => Self::Scratch,
+            Some('_') if !is_wrapped => Self::Scratch,
             Some('.') => Self::Hidden,
             _ => Self::Plain,
         };
@@ -249,6 +253,16 @@ mod tests {
             membership("9. Chapter/+figures/a.png"),
             Membership::Auxiliary
         );
+    }
+
+    #[test]
+    fn a_name_in_double_underscores_is_python_s_own_and_not_scratch() {
+        assert_eq!(membership("+code/gauge/__init__.py"), Membership::Auxiliary);
+        assert_eq!(membership("+code/__main__.py"), Membership::Auxiliary);
+        assert_eq!(membership("_drafts/__init__.py"), Membership::Scratch);
+        assert_eq!(membership("+code/_private.py"), Membership::Scratch);
+        assert_eq!(membership("+code/__"), Membership::Scratch);
+        assert_eq!(membership("+code/____"), Membership::Scratch);
     }
 
     #[test]
