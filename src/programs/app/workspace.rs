@@ -1718,6 +1718,37 @@ impl Workspace {
         self.press_at(point, extend, Instant::now())
     }
 
+    /// A press on the sidebar's tree at `point`, at the time `now`: a file
+    /// opens and a folder opens or closes, and a double click, `is_double`,
+    /// on a document's own folder shows its pages, the folder left open as
+    /// the first click opened it.
+    fn press_tree(&mut self, point: (f32, f32), is_double: bool, now: Instant) {
+        let first_note = self
+            .sidebar
+            .folder_at(&self.vault, point.1)
+            .filter(|_| is_double)
+            .and_then(|folder| self.first_note_of(&folder).map(|note| (folder, note)));
+        let file = self.sidebar.click(&self.vault, point.1);
+        if let Some((folder, _)) = &first_note {
+            self.sidebar.expanded.insert(folder.clone());
+        }
+        self.vault.read_opened(&self.sidebar.expanded);
+        self.clicks = first_note.is_none().then_some(Clicks {
+            time: now,
+            point,
+            count: 1,
+            offset: 0,
+        });
+        if let Some(path) = file {
+            self.open(&path);
+        } else if let Some((_, note)) = first_note {
+            self.open(&note);
+            if self.desk_shows() != Desk::Pages {
+                self.show_desk(Desk::Pages);
+            }
+        }
+    }
+
     /// A press at `point` at the time `now`, which tells a double click
     /// from two clicks.
     pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
@@ -2380,32 +2411,7 @@ impl Workspace {
                 true
             }
             Target::Tree => {
-                // A double click on a document's own folder shows its pages,
-                // the folder left open as the first click opened it.
-                let first_note = self
-                    .sidebar
-                    .folder_at(&self.vault, point.1)
-                    .filter(|_| follows.is_some())
-                    .and_then(|folder| self.first_note_of(&folder).map(|note| (folder, note)));
-                let file = self.sidebar.click(&self.vault, point.1);
-                if let Some((folder, _)) = &first_note {
-                    self.sidebar.expanded.insert(folder.clone());
-                }
-                self.vault.read_opened(&self.sidebar.expanded);
-                self.clicks = first_note.is_none().then_some(Clicks {
-                    time: now,
-                    point,
-                    count: 1,
-                    offset: 0,
-                });
-                if let Some(path) = file {
-                    self.open(&path);
-                } else if let Some((_, note)) = first_note {
-                    self.open(&note);
-                    if self.desk_shows() != Desk::Pages {
-                        self.show_desk(Desk::Pages);
-                    }
-                }
+                self.press_tree(point, follows.is_some(), now);
                 true
             }
             Target::Note if self.reading.is_some() => {
