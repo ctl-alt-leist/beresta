@@ -1153,6 +1153,7 @@ fn a_package_s_sources_sync_and_what_its_tools_make_and_its_data_do_not() {
     let desk = &world.desk;
     desk.write("+code/pyproject.toml", "[project]\nname = \"gauge\"\n");
     desk.write("+code/9.4_field_torus.py", "print(1)\n");
+    desk.write("+code/gauge/__init__.py", "from gauge.torus import field\n");
     desk.write("+code/venv/lib/site.py", "made\n");
     desk.write("+code/build/lib/gauge.py", "made\n");
     desk.write("+code/__pycache__/vortex.cpython-313.pyc", "made\n");
@@ -1172,6 +1173,10 @@ fn a_package_s_sources_sync_and_what_its_tools_make_and_its_data_do_not() {
         pad.read("+figures/build/torus.svg").is_some(),
         "not a package's"
     );
+    assert!(
+        pad.read("+code/gauge/__init__.py").is_some(),
+        "Python's own, not scratch"
+    );
     for made in [
         "+code/venv/lib/site.py",
         "+code/build/lib/gauge.py",
@@ -1189,7 +1194,7 @@ fn a_package_s_sources_sync_and_what_its_tools_make_and_its_data_do_not() {
         left,
         [
             "+code/.venv (the path rule: hidden)",
-            "+code/__pycache__ (the path rule: scratch)",
+            "+code/__pycache__ (built in: made by a tool, __pycache__)",
             "+code/build (built in: a package's toolchain, build)",
             "+code/results/run.npy (built in: data, *.npy)",
             "+code/venv (built in: a package's toolchain, venv)",

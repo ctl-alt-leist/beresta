@@ -8,7 +8,7 @@
 //! folder a package in [`PACKAGE_MANIFESTS`]; nothing elsewhere adds to them.
 //! Hidden and `_` paths are not here: they belong to the path rule, which
 //! no setting overrides, and which already keeps out `.venv`, `.git`, the
-//! caches of tools, `__pycache__`, and the folders of AI assistants
+//! caches of tools, and the folders of AI assistants
 //! (`.claude`, `.codex`, `.cursor`). Their instruction files, `CLAUDE.md`
 //! and `AGENTS.md`, are the writer's to read on every device, and sync.
 
@@ -75,6 +75,9 @@ const fn within_package(name: &'static str) -> BuiltIn {
 pub const BUILT_IN: &[BuiltIn] = &[
     // Made by tools, wherever they appear.
     anywhere("*.pyc", Kind::Made),
+    // A name in double underscores is not scratch, so Python's own files
+    // sync, and its cache is left out here.
+    anywhere("__pycache__", Kind::Made),
     anywhere(".DS_Store", Kind::Made),
     anywhere("Thumbs.db", Kind::Made),
     anywhere("desktop.ini", Kind::Made),

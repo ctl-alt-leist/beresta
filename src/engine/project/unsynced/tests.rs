@@ -41,6 +41,11 @@ fn the_built_in_rules_leave_out_what_tools_make_and_data_anywhere() {
     assert_eq!(rules.left_out("AGENTS.md", None), None);
     assert_eq!(rules.left_out("1. Intro/Fibers.md", None), None);
     assert_eq!(rules.left_out("+code/vortex.py", Some(1)), None);
+    assert_eq!(
+        says(rules.left_out("+code/gauge/__pycache__", None)),
+        Some("built in: made by a tool, __pycache__".to_owned())
+    );
+    assert_eq!(rules.left_out("+code/gauge/__init__.py", Some(1)), None);
 }
 
 #[test]
