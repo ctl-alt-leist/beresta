@@ -38,6 +38,10 @@ pub struct GlyphRun {
     pub text: Arc<str>,
     /// The glyphs.
     pub glyphs: Arc<[Glyph]>,
+    /// The width of a line drawn along each glyph's outline, in points,
+    /// which sets a glyph heavier where its font has no bold form for it;
+    /// zero draws none.
+    pub stroke: f32,
 }
 
 impl GlyphRun {
@@ -244,6 +248,7 @@ mod tests {
                 color: Color::BLACK,
                 text: "".into(),
                 glyphs: Arc::new([]),
+                stroke: 0.0,
             },
         };
         assert!(text.reaches(0.0, 81.0) && text.reaches(119.0, 200.0));

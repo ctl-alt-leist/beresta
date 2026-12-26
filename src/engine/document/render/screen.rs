@@ -177,21 +177,36 @@ impl Painter {
                 let color = self.tone(run.color);
                 let font = self.font(run.font, book);
                 let mut pen = origin.0;
-                let glyphs = run.glyphs.iter().map(|glyph| {
-                    let placed = vello::Glyph {
-                        id: u32::from(glyph.id),
-                        x: pen + glyph.x_offset * run.size,
-                        y: origin.1 - glyph.y_offset * run.size,
-                    };
-                    pen += glyph.advance * run.size;
-                    placed
-                });
+                let glyphs: Vec<vello::Glyph> = run
+                    .glyphs
+                    .iter()
+                    .map(|glyph| {
+                        let placed = vello::Glyph {
+                            id: u32::from(glyph.id),
+                            x: pen + glyph.x_offset * run.size,
+                            y: origin.1 - glyph.y_offset * run.size,
+                        };
+                        pen += glyph.advance * run.size;
+                        placed
+                    })
+                    .collect();
                 scene
                     .draw_glyphs(&font)
                     .font_size(run.size)
                     .transform(transform)
                     .brush(paint(color))
-                    .draw(Fill::NonZero, glyphs);
+                    .draw(Fill::NonZero, glyphs.iter().copied());
+                // A heavier glyph is stroked along its outline as well.
+                if run.stroke > 0.0 {
+                    let stroke = vello::kurbo::Stroke::new(f64::from(run.stroke))
+                        .with_join(vello::kurbo::Join::Round);
+                    scene
+                        .draw_glyphs(&font)
+                        .font_size(run.size)
+                        .transform(transform)
+                        .brush(paint(color))
+                        .draw(&stroke, glyphs.iter().copied());
+                }
             }
             Item::Image { path, origin, size } => {
                 if let Some(image) = self.picture(path) {
