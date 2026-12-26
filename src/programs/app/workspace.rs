@@ -145,16 +145,27 @@ impl FieldChange {
 /// How many notes edited and left keep their undo history.
 const KEPT_NOTES: usize = 32;
 
-/// The width the status bar gives the view's switch.
-const VIEW_SLOT: f32 = 84.0;
+/// The status bar's view button's glyphs: the editor's, the pages', and
+/// the reader's, each showing the view it is in.
+const EDITOR_GLYPH: &str = "¶";
+const PAGES_GLYPH: &str = "❐";
+const READER_GLYPH: &str = "☷";
 
-/// The width of the status bar's switch between citations by key and by
-/// number, after the view's.
-const CITE_SLOT: f32 = 108.0;
+/// The status bar's profile button's glyph.
+const PROFILE_GLYPH: &str = "Aa";
 
-/// The width of the status bar's name of the profile, which a click opens
-/// the other profiles from.
-const PROFILE_SLOT: f32 = 150.0;
+/// The title bar's buttons to the note before the open one and the note
+/// after it, in the document's order.
+const PREVIOUS_GLYPH: &str = "‹";
+const NEXT_GLYPH: &str = "›";
+
+/// The light grey of the buttons to the notes on either side, and the
+/// fainter grey of one with no note on its side.
+const STEP: Color = ui::color(0xb4, 0xad, 0xa5);
+const STEP_NONE: Color = ui::color(0xde, 0xd8, 0xd2);
+
+/// The size of their glyphs, which are small for their font size.
+const STEP_SIZE: f32 = 24.0;
 
 /// The open note's pages, as they print, shown in place of the note.
 pub struct Paged {
@@ -295,10 +306,12 @@ pub enum Control {
     Sidebar,
     /// The status bar's switch between the note and its pages.
     View,
-    /// The status bar's switch between citations by key and by number.
-    Citations,
-    /// The status bar's name of the profile, which offers the others.
+    /// The status bar's profile button, which offers the profiles.
     Profile,
+    /// The title bar's button to the note before the open one.
+    PreviousNote,
+    /// The title bar's button to the note after the open one.
+    NextNote,
     /// The sync light, which tells what the last sync did while the
     /// pointer is on it.
     Sync,
@@ -1134,6 +1147,78 @@ impl Workspace {
         Button::in_bar("☰", self.sidebar.width() + 10.0, 0.0, TITLE)
     }
 
+    /// The title bar's button beside the sidebar's, to the note before
+    /// the open one.
+    #[must_use]
+    pub fn previous_button(&self) -> Button {
+        Button::in_bar(
+            PREVIOUS_GLYPH,
+            self.sidebar_button().origin.0 + Button::SIZE.0 + 6.0,
+            0.0,
+            TITLE,
+        )
+        .at_size(STEP_SIZE)
+    }
+
+    /// The title bar's button beside the previous note's, to the note after
+    /// the open one.
+    #[must_use]
+    pub fn next_button(&self) -> Button {
+        Button::in_bar(
+            NEXT_GLYPH,
+            self.previous_button().origin.0 + Button::SIZE.0,
+            0.0,
+            TITLE,
+        )
+        .at_size(STEP_SIZE)
+    }
+
+    /// Whether the buttons to the notes on either side show: while a note
+    /// is open, in the editor or its pages, and not in the reader.
+    fn shows_note_steps(&self) -> bool {
+        self.note.is_some() && self.reading.is_none()
+    }
+
+    /// The status bar's button at its left, which shows the view the desk
+    /// is in and switches between the note and its pages.
+    #[must_use]
+    pub fn view_button(&self) -> Button {
+        let (left, _, _, _) = self.desk();
+        let glyph = if self.reading.is_some() {
+            READER_GLYPH
+        } else if self.paged.is_some() {
+            PAGES_GLYPH
+        } else {
+            EDITOR_GLYPH
+        };
+
+        Button::in_bar(glyph, left + 8.0, self.size.1 - STATUS, STATUS).in_color(MUTED)
+    }
+
+    /// The status bar's button beside the view's, which offers the profiles.
+    #[must_use]
+    pub fn profile_button(&self) -> Button {
+        let view = self.view_button();
+
+        Button::in_bar(
+            PROFILE_GLYPH,
+            view.origin.0 + Button::SIZE.0 + 4.0,
+            self.size.1 - STATUS,
+            STATUS,
+        )
+        .in_color(MUTED)
+        .at_size(13.0)
+    }
+
+    /// Opens the note `forward` of the open one, or the one before it, in
+    /// the document's order, if there is one.
+    pub fn step_note(&mut self, forward: bool) {
+        let neighbor = self.note.as_ref().and_then(|pane| pane.neighbor(forward));
+        if let Some(path) = neighbor {
+            self.open(&path);
+        }
+    }
+
     /// The title bar's quiet button at its right, which closes what the
     /// desk shows.
     #[must_use]
@@ -1207,18 +1292,16 @@ impl Workspace {
     #[must_use]
     pub fn control_at(&self, (x, y): (f32, f32)) -> Option<Control> {
         let on_vault = !self.sidebar.is_hidden && Sidebar::vault_button().contains((x, y));
-        let view_left = self.sidebar.width() + 12.0;
-        let in_status = self.note.is_some() && y >= self.size.1 - STATUS;
-        let on_view = in_status && x >= view_left && x < view_left + VIEW_SLOT;
-        let on_citations =
-            in_status && x >= view_left + VIEW_SLOT && x < view_left + VIEW_SLOT + CITE_SLOT;
-        let profile_left = view_left + VIEW_SLOT + CITE_SLOT;
+        let in_status = self.note.is_some();
+        let on_view = in_status && self.view_button().contains((x, y));
         let has_profiles = self
             .note
             .as_ref()
             .is_some_and(|pane| !pane.profiles.is_empty());
-        let on_profile =
-            in_status && has_profiles && x >= profile_left && x < profile_left + PROFILE_SLOT;
+        let on_profile = in_status && has_profiles && self.profile_button().contains((x, y));
+        let steps = self.shows_note_steps();
+        let on_previous = steps && self.previous_button().contains((x, y));
+        let on_next = steps && self.next_button().contains((x, y));
         let (desk_left, _, desk_width, _) = self.desk();
         let is_lit = self.light.shown(Instant::now()).is_some();
         let on_light =
@@ -1238,10 +1321,12 @@ impl Workspace {
             Some(Control::Appearance)
         } else if self.sidebar_button().contains((x, y)) {
             Some(Control::Sidebar)
+        } else if on_previous {
+            Some(Control::PreviousNote)
+        } else if on_next {
+            Some(Control::NextNote)
         } else if on_view {
             Some(Control::View)
-        } else if on_citations {
-            Some(Control::Citations)
         } else if on_profile {
             Some(Control::Profile)
         } else if on_light {
@@ -1589,8 +1674,8 @@ impl Workspace {
     /// Opens the menu of the open note's profiles, as a click on the
     /// profile's name in the status bar opens it.
     pub fn show_profiles(&mut self) {
-        let left = self.sidebar.width() + 12.0 + VIEW_SLOT + CITE_SLOT;
-        self.offer_profiles((left, self.size.1 - 0.5 * STATUS));
+        let (left, top) = self.profile_button().origin;
+        self.offer_profiles((left, top + 0.5 * Button::SIZE.1));
     }
 
     /// Opens the quick open panel over the vault's notes.
@@ -1753,7 +1838,8 @@ impl Workspace {
             Control::Sidebar => self.toggle_sidebar(),
             Control::View if self.reading.is_some() => self.toggle_reading(),
             Control::View => self.toggle_pages(),
-            Control::Citations => self.toggle_citations(),
+            Control::PreviousNote => self.step_note(false),
+            Control::NextNote => self.step_note(true),
             Control::Profile => self.offer_profiles(point),
             Control::Sync => {}
             Control::Problems => self.toggle_panel(Panel::Problems),
@@ -3253,6 +3339,20 @@ impl Workspace {
         ];
         let is_hovered = self.hovered == Some(Control::Sidebar);
         items.extend(self.sidebar_button().items(&mut self.ui, is_hovered));
+        if self.shows_note_steps() {
+            for (button, forward, control) in [
+                (self.previous_button(), false, Control::PreviousNote),
+                (self.next_button(), true, Control::NextNote),
+            ] {
+                let has_note = self
+                    .note
+                    .as_ref()
+                    .is_some_and(|pane| pane.neighbor(forward).is_some());
+                let color = if has_note { STEP } else { STEP_NONE };
+                let is_hovered = has_note && self.hovered == Some(control);
+                items.extend(button.in_color(color).items(&mut self.ui, is_hovered));
+            }
+        }
         if self.is_showing() {
             let is_hovered = self.hovered == Some(Control::Close);
             items.extend(self.close_button().items(&mut self.ui, is_hovered));
@@ -3326,60 +3426,43 @@ impl Workspace {
             items.extend(self.ui.label(text, look, (x, baseline), text_width + 1.0));
             x -= 16.0;
         }
-        let switch = self.note.as_ref().map(|_| {
-            if self.reading.is_some() {
-                "view: read"
-            } else if self.paged.is_some() {
-                "view: pages"
+        let mut from = left + 12.0;
+        if let Some(pane) = &self.note {
+            let view = self.view_button();
+            let profile = self.profile_button();
+            let is_on_view = self.hovered == Some(Control::View);
+            let is_on_profile = self.hovered == Some(Control::Profile);
+            // A button's name shows in words beside the buttons while the
+            // pointer is on it.
+            let named = if is_on_view && self.reading.is_some() {
+                Some("reader".to_owned())
+            } else if is_on_view && self.paged.is_some() {
+                Some("pages".to_owned())
+            } else if is_on_view {
+                Some("editor".to_owned())
+            } else if is_on_profile {
+                Some(format!("profile: {}", pane.profile))
             } else {
-                "view: scroll"
-            }
-        });
-        if let Some(switch) = switch {
-            let switch_look = if self.hovered == Some(Control::View) {
-                look.in_color(ui::TEXT)
-            } else {
-                look
+                None
             };
+            let has_profiles = !pane.profiles.is_empty();
+            from = profile.origin.0 + Button::SIZE.0 + 8.0;
+            items.extend(view.items(&mut self.ui, is_on_view));
             items.extend(
-                self.ui
-                    .label(switch, switch_look, (left + 12.0, baseline), VIEW_SLOT),
+                profile
+                    .in_color(if has_profiles { MUTED } else { STEP_NONE })
+                    .items(&mut self.ui, is_on_profile && has_profiles),
             );
+            if let Some(named) = named {
+                let room = (x - from).max(0.0);
+                let named_width = self.ui.width(&named, look).min(room);
+                items.extend(self.ui.label(&named, look, (from, baseline), room));
+                from += named_width + 16.0;
+            }
         }
-        let citations = self.note.as_ref().map(|pane| match pane.citation_style() {
-            CitationStyle::Key => "cites: keys",
-            CitationStyle::Numbered => "cites: numbers",
-        });
-        if let Some(citations) = citations {
-            let citations_look = if self.hovered == Some(Control::Citations) {
-                look.in_color(ui::TEXT)
-            } else {
-                look
-            };
-            items.extend(self.ui.label(
-                citations,
-                citations_look,
-                (left + 12.0 + VIEW_SLOT, baseline),
-                CITE_SLOT,
-            ));
-        }
-        let profile = self
-            .note
-            .as_ref()
-            .map(|pane| format!("profile: {}", pane.profile));
-        let left_texts: Vec<String> = profile.into_iter().chain(self.message.clone()).collect();
-        let mut from = left + 12.0 + switch.map_or(0.0, |_| VIEW_SLOT + CITE_SLOT);
-        for (n, text) in left_texts.iter().enumerate() {
+        if let Some(message) = self.message.clone() {
             let room = (x - from).max(0.0);
-            let text_width = self.ui.width(text, look).min(room);
-            let is_hovered_profile = n == 0 && self.hovered == Some(Control::Profile);
-            let text_look = if is_hovered_profile {
-                look.in_color(ui::TEXT)
-            } else {
-                look
-            };
-            items.extend(self.ui.label(text, text_look, (from, baseline), room));
-            from += text_width.max(if n == 0 { PROFILE_SLOT } else { 0.0 }) + 16.0;
+            items.extend(self.ui.label(&message, look, (from, baseline), room));
         }
 
         items
@@ -4303,8 +4386,9 @@ mod tests {
         let size = |workspace: &Workspace| workspace.note.as_ref().expect("a note").style.text.size;
         let default_size = size(&workspace);
 
-        let left = workspace.sidebar.width() + 12.0 + VIEW_SLOT + CITE_SLOT + 20.0;
-        let status = 800.0 - 0.5 * STATUS;
+        let (left, top) = workspace.profile_button().origin;
+        let status = top + 10.0;
+        let left = left + 10.0;
         assert_eq!(workspace.control_at((left, status)), Some(Control::Profile));
         workspace.press((left, status), false);
         let menu = workspace.context_menu().expect("the profiles");
@@ -5575,13 +5659,57 @@ mod tests {
     }
 
     #[test]
+    fn the_title_bars_steps_open_the_notes_on_either_side_in_document_order() {
+        let (root, mut workspace) = workspace(&[
+            ".beresta/profiles/book.toml",
+            "2. Two.md",
+            "10. Ten.md",
+            "1. One.md",
+        ]);
+        for name in ["1. One.md", "2. Two.md", "10. Ten.md"] {
+            std::fs::write(root.path().join(name), "# Heading\n\nText.").expect("written");
+        }
+        workspace.open(&root.path().join("2. Two.md"));
+        let press = |workspace: &mut Workspace, button: Button| {
+            let point = (button.origin.0 + 10.0, button.origin.1 + 10.0);
+            let control = workspace.control_at(point);
+            workspace.press(point, false);
+            control
+        };
+        let name = |workspace: &Workspace| workspace.note.as_ref().map(NotePane::name);
+
+        let next = workspace.next_button();
+        assert_eq!(press(&mut workspace, next), Some(Control::NextNote));
+        assert_eq!(name(&workspace).as_deref(), Some("10. Ten"));
+        workspace.step_note(true);
+        assert_eq!(
+            name(&workspace).as_deref(),
+            Some("10. Ten"),
+            "none after the last"
+        );
+        let previous = workspace.previous_button();
+        press(&mut workspace, previous);
+        press(&mut workspace, previous);
+        assert_eq!(name(&workspace).as_deref(), Some("1. One"));
+        workspace.choose(
+            crate::menus::Choice::StepNote(true),
+            &mut crate::input::tests::Held::default(),
+        );
+        assert_eq!(
+            name(&workspace).as_deref(),
+            Some("2. Two"),
+            "and from the Go menu"
+        );
+    }
+
+    #[test]
     fn the_view_switch_shows_the_notes_pages_and_the_note_again() {
         let (root, mut workspace) = workspace(&[".beresta/profiles/book.toml", "One.md", "Two.md"]);
         std::fs::write(root.path().join("One.md"), "# One\n\nText.").expect("written");
         std::fs::write(root.path().join(".beresta/profiles/book.toml"), "").expect("written");
         workspace.open(&root.path().join("One.md"));
-        let left = workspace.sidebar.width() + 14.0;
-        let status = 800.0 - 0.5 * STATUS;
+        let (left, top) = workspace.view_button().origin;
+        let (left, status) = (left + 10.0, top + 10.0);
         assert_eq!(workspace.control_at((left, status)), Some(Control::View));
         workspace.press((left, status), false);
         let pages = workspace.paged.as_ref().map(|paged| paged.view.pages.len());
@@ -5707,13 +5835,7 @@ mod tests {
             "{}",
             drawn(&workspace)
         );
-        let left = workspace.sidebar.width() + 14.0 + VIEW_SLOT;
-        let status = 800.0 - 0.5 * STATUS;
-        assert_eq!(
-            workspace.control_at((left, status)),
-            Some(Control::Citations)
-        );
-        workspace.press((left, status), false);
+        workspace.toggle_citations();
         assert!(drawn(&workspace).contains("[2]"), "{}", drawn(&workspace));
         workspace.open(&root.path().join("1. One.md"));
         assert!(

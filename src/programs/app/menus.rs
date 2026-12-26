@@ -103,6 +103,8 @@ pub enum Deed {
     Appearance(usize),
     /// Opens the appearance card, or closes it.
     ShowAppearance,
+    /// Opens the note after the open one in its document, or the one before.
+    StepNote(bool),
     /// Saves and quits.
     Quit,
 }
@@ -277,6 +279,8 @@ pub enum Choice {
     Darker,
     /// Opens the appearance card, with its slider.
     ShowAppearance,
+    /// Opens the note after the open one in its document, or the one before.
+    StepNote(bool),
 }
 
 impl Choice {
@@ -367,6 +371,7 @@ impl Choice {
             Self::Lighter => press("]", COMMAND),
             Self::Darker => press("[", COMMAND),
             Self::ShowAppearance => Deed::ShowAppearance,
+            Self::StepNote(forward) => Deed::StepNote(forward),
             Self::Jump(landmark, forward) => {
                 let key = match landmark {
                     Landmark::Word => "w".to_owned(),
@@ -601,7 +606,13 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
         ),
         (
             "Go",
-            vec![Menu("Next", jumps(true)), Menu("Previous", jumps(false))],
+            vec![
+                Item("Next Note", Choice::StepNote(true)),
+                Item("Previous Note", Choice::StepNote(false)),
+                Separator,
+                Menu("Next", jumps(true)),
+                Menu("Previous", jumps(false)),
+            ],
         ),
         (
             "Window",
