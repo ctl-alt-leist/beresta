@@ -118,6 +118,15 @@ impl Sidebar {
         index.filter(|index| *index < self.rows(vault).len())
     }
 
+    /// The folder whose row a point `y` below the window's top falls on,
+    /// if it falls on a folder's.
+    #[must_use]
+    pub fn folder_at(&self, vault: &Vault, y: f32) -> Option<PathBuf> {
+        self.row_at(vault, y)
+            .filter(|row| row.node.is_dir)
+            .map(|row| row.node.path.clone())
+    }
+
     /// The row a point `y` below the window's top falls on.
     #[must_use]
     pub fn row_at<'a>(&self, vault: &'a Vault, y: f32) -> Option<Row<'a>> {
