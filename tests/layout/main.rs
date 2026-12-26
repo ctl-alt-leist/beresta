@@ -522,3 +522,88 @@ fn a_title_page_carries_the_authors_and_the_article_does_not_repeat_them() {
     assert!(first_page_baseline(&pages, "Byron").is_some());
     assert_eq!(count(&pages, "Byron"), 1);
 }
+
+#[test]
+fn a_table_too_wide_for_its_column_stays_within_it_and_its_cells() {
+    let profile = format!("{MARGIN}[layout]\ncolumns = 2\ncolumn_gap = \"20pt\"\n");
+    let note = "\
+| Quantity | Symbol | Units |
+|:---|:---:|---:|
+| Gauge potential | $\\mathbf{A}$ | $\\mathrm{kg} \\, \\mathrm{m} \\, \\mathrm{s}^{-2}$ |
+| Field strength | $\\mathbf{F} = \\boldsymbol{∂} \\wedge \\mathbf{A} + \\frac{g}{2} \\, \\mathbf{A} \\wedge \\mathbf{A} + \\frac{g}{2} \\, \\mathbf{A} \\wedge \\mathbf{A}$ | dimensionless |
+| Characteristically-long-unbreakable-identifier | $x$ | none |
+";
+    let pages = pages(&profile, note);
+    let texts: Vec<(f32, f32, f32, String, usize)> = pages
+        .iter()
+        .flat_map(|page| &page.items)
+        .filter_map(|item| match item {
+            // The document's title, the folder's name, and the page
+            // numbers span the columns.
+            Item::Text { origin, run }
+                if !run.glyphs.is_empty()
+                    && !run.text.starts_with(".tmp")
+                    && !run.text.chars().all(|character| character.is_ascii_digit()) =>
+            {
+                Some((
+                    origin.0,
+                    origin.0 + run.width(),
+                    origin.1,
+                    run.text.to_string(),
+                    run.glyphs.len(),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    // A4 is 595.28pt wide: 451.28 between the margins, columns of 215.64.
+    let first = (72.0, 72.0 + 215.64);
+    let second = (72.0 + 215.64 + 20.0, 595.28 - 72.0);
+    let within =
+        |(from, to): (f32, f32), range: (f32, f32)| from >= range.0 - 0.01 && to <= range.1 + 0.01;
+
+    for (left, right, _, text, _) in &texts {
+        assert!(
+            within((*left, *right), first) || within((*left, *right), second),
+            "{text} runs from {left} to {right}, off its column"
+        );
+    }
+    for (n, a) in texts.iter().enumerate() {
+        for b in &texts[n + 1..] {
+            let is_same_line = (a.2 - b.2).abs() < 0.5;
+            let overlaps = a.0 < b.1 - 0.5 && b.0 < a.1 - 0.5;
+            assert!(!(is_same_line && overlaps), "{} overlaps {}", a.3, b.3);
+        }
+    }
+    let shown = |text: &str| {
+        texts
+            .iter()
+            .any(|run| run.3 == text && run.4 == text.chars().count())
+    };
+    assert!(
+        shown("dimensionless"),
+        "a narrow column keeps its words whole"
+    );
+    let baseline = |text: &str| texts.iter().find(|run| run.3 == text).map(|run| run.2);
+    let (words, formula) = (baseline("Field"), baseline("𝐅"));
+    assert!(
+        words
+            .zip(formula)
+            .is_some_and(|(words, formula)| (words - formula).abs() < 0.01),
+        "a row reads along one baseline, tall math and all: {words:?} {formula:?}"
+    );
+    let word = "Characteristically-long-unbreakable-identifier";
+    let parts: Vec<&str> = texts
+        .iter()
+        .map(|run| run.3.as_str())
+        .filter(|text| text.len() > 2 && word.contains(text))
+        .collect();
+    assert!(parts.len() > 1, "a long word wraps: {parts:?}");
+    assert_eq!(parts.concat(), word, "and is whole across its lines");
+    assert!(
+        parts[..parts.len() - 1]
+            .iter()
+            .all(|part| part.ends_with('-')),
+        "after its hyphens: {parts:?}"
+    );
+}

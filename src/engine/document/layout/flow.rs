@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::document::layout::fonts::{FontBook, FontId};
 use crate::document::layout::kept::{Kept, MathKey};
-use crate::document::layout::pages::{Item, Leads, Page, Written};
+use crate::document::layout::pages::{GlyphRun, Item, Leads, Page, Written};
 use crate::document::layout::paginate::{Area, Footnote, FootnoteRule, Heads, Slice, paginate};
 use crate::document::layout::style::{
     Align, FontChoice, PageNumbers, RuleStyle, RunningHeads, Style,
@@ -1036,65 +1036,34 @@ impl<'a> Flow<'a> {
         use crate::document::model::Alignment;
 
         let style = &self.style.tables;
-        let look = TextLook {
-            size: style.size,
-            ..self.body_look()
-        };
-        let header_look = TextLook {
-            font: look.font.bold(),
-            ..look.clone()
-        };
         let columns = alignments.len().max(header.len()).max(1);
-        let (pad_y, pad_x) = style.padding;
-        let header_cells: Vec<Vec<Inline>> = header.to_vec();
-
-        // Each column's natural width, then all scaled to fit the text width.
-        let mut natural = vec![0.0_f32; columns];
-        let measured: Vec<(Vec<Vec<Piece>>, bool)> = std::iter::once((&header_cells, true))
-            .chain(rows.iter().map(|row| (row, false)))
-            .filter(|(cells, _)| !cells.is_empty())
-            .map(|(cells, is_header)| {
-                let cell_look = if is_header { &header_look } else { &look };
-                (
-                    cells
-                        .iter()
-                        .map(|cell| self.pieces(cell, cell_look))
-                        .collect(),
-                    is_header,
-                )
-            })
-            .collect();
-        for (cells, _) in &measured {
-            for (column, pieces) in cells.iter().enumerate().take(columns) {
-                let width: f32 = self
-                    .setter
-                    .set(pieces, f32::MAX, 0.0, Align::Left)
-                    .iter()
-                    .map(|line| line.width)
-                    .fold(0.0, f32::max);
-                natural[column] = natural[column].max(width + 2.0 * pad_x);
-            }
-        }
-        let total: f32 = natural.iter().sum();
-        let scale = if total > frame.width {
-            frame.width / total
+        let (pad_y, own_pad_x) = style.padding;
+        let (rule, row_rule, spacing) = (style.rule, style.row_rule, style.spacing);
+        let room_at = |pad_x: f32| (frame.width - 2.0 * pad_x * f32_of(columns)).max(0.0);
+        // A table set at its own size whose columns cannot all hold their
+        // longest word or formula is set again smaller, by as much as they
+        // need, though never below the least size tables shrink to, its
+        // cells' padding shrinking with it.
+        let first = self.measure_table(header, rows, columns, style.size);
+        let least: f32 = first.least.iter().sum();
+        let measured = if least > room_at(own_pad_x) {
+            let scale = (room_at(own_pad_x) / least).max(TABLE_LEAST_SCALE);
+            self.measure_table(header, rows, columns, scale * style.size)
         } else {
-            1.0
+            first
         };
-        let widths: Vec<f32> = natural.iter().map(|width| width * scale).collect();
+        let pad_x = own_pad_x * measured.size / style.size;
+        let widths = column_widths(&measured.least, &measured.most, room_at(pad_x));
+        let widths: Vec<f32> = widths.iter().map(|width| width + 2.0 * pad_x).collect();
         let table_width: f32 = widths.iter().sum();
-        let left = frame.left + 0.5 * (frame.width - table_width);
-        let rule = style.rule;
-        let row_rule = style.row_rule;
-        let line_height = self.style.text.line_height;
+        let left = frame.left + 0.5 * (frame.width - table_width).max(0.0);
 
-        self.space(style.spacing);
+        self.space(spacing);
         self.push(rule.width, vec![horizontal(left, table_width, rule)], true);
-        let count = measured.len();
-        for (position, (cells, is_header)) in measured.into_iter().enumerate() {
+        let count = measured.rows.len();
+        for (position, (cells, is_header)) in measured.rows.into_iter().enumerate() {
             let mut items = Vec::new();
             let mut x = left;
-            let mut height: f32 = 0.0;
             let mut set_cells = Vec::new();
             for (column, pieces) in cells.iter().enumerate().take(columns) {
                 let align = match alignments.get(column) {
@@ -1102,22 +1071,38 @@ impl<'a> Flow<'a> {
                     Some(Alignment::Right) => Align::Right,
                     _ => Align::Left,
                 };
-                let lines = self
-                    .setter
-                    .set(pieces, widths[column] - 2.0 * pad_x, 0.0, align);
-                #[allow(clippy::cast_precision_loss, reason = "a cell holds few lines")]
-                let text_height = lines.len() as f32 * line_height * look.size;
-                height = height.max(text_height + 2.0 * pad_y);
-                set_cells.push((x + pad_x, lines));
+                let inner = widths[column] - 2.0 * pad_x;
+                let pieces = self.broken_words(pieces, inner);
+                let lines = self.setter.set(&pieces, inner, 0.0, align);
+                set_cells.push((x + pad_x, inner, lines));
                 x += widths[column];
             }
-            for (cell_x, lines) in set_cells {
-                let mut y = pad_y;
+            // Each line takes its height as a paragraph's line would, more
+            // where its math stands taller, so no line reaches into the next
+            // or the next row; and every cell's first baseline falls where
+            // the row's lowest one does, so a row reads along one line.
+            let line_height = self.style.text.line_height;
+            let first_above = set_cells
+                .iter()
+                .filter_map(|(_, _, lines)| lines.first())
+                .map(|line| line_box(line, line_height).1)
+                .fold(0.0, f32::max);
+            let mut height: f32 = 0.0;
+            for (cell_x, inner, lines) in set_cells {
+                let lead = lines
+                    .first()
+                    .map_or(0.0, |line| first_above - line_box(line, line_height).1);
+                let mut y = pad_y + lead;
                 for line in lines {
-                    let baseline = y + 0.5 * (line_height * look.size + line.ascent - line.descent);
-                    items.extend(line_items(line, cell_x, baseline));
-                    y += line_height * look.size;
+                    let (step, above) = line_box(&line, line_height);
+                    // A line too long for its cell starts at its left, as the
+                    // setter places it whatever its alignment, and is cut at
+                    // its right.
+                    let set = line_items(line, cell_x, y + above);
+                    items.extend(cut_to(set, cell_x, cell_x + inner));
+                    y += step;
                 }
+                height = height.max(y + pad_y);
             }
             let is_last = position + 1 == count;
             let under = if is_header || is_last { rule } else { row_rule };
@@ -1126,7 +1111,126 @@ impl<'a> Flow<'a> {
             }
             self.push(height, items, is_header);
         }
-        self.space(style.spacing);
+        self.space(spacing);
+    }
+
+    /// `pieces` with each word wider than `width` broken into parts that
+    /// fit, a line apiece, after a hyphen where there is one, as a word too long for its table cell wraps
+    /// rather than run past it.
+    fn broken_words(&mut self, pieces: &[Piece], width: f32) -> Vec<Piece> {
+        let mut broken = Vec::new();
+        for piece in pieces {
+            match piece {
+                Piece::Text(text, look) if self.text_width(text, look) > width => {
+                    let mut part = String::new();
+                    for character in text.chars() {
+                        let longer = format!("{part}{character}");
+                        if !part.is_empty() && self.text_width(&longer, look) > width {
+                            // A part breaks after its last hyphen, when it
+                            // has one, and otherwise where it is full.
+                            let cut = part.rfind('-').map_or(part.len(), |at| at + 1);
+                            let rest = part.split_off(cut);
+                            broken.push(Piece::Text(
+                                std::mem::replace(&mut part, rest),
+                                look.clone(),
+                            ));
+                            broken.push(Piece::Break);
+                        }
+                        part.push(character);
+                    }
+                    broken.push(Piece::Text(part, look.clone()));
+                }
+                other => broken.push(other.clone()),
+            }
+        }
+
+        broken
+    }
+
+    /// The least width a cell's `pieces` at `size` ask of their column:
+    /// that of its widest run between spaces, a formula's whole, though a
+    /// word asks no more than a few ems, as a longer one wraps.
+    fn least_width(&mut self, pieces: &[Piece], size: f32) -> f32 {
+        let mut widest: f32 = 0.0;
+        let mut run = (0.0, false);
+        for piece in pieces.iter().chain(std::iter::once(&Piece::Space)) {
+            match piece {
+                Piece::Text(text, look) => run.0 += self.text_width(text, look),
+                Piece::Math(set, _) => run = (run.0 + set.width, true),
+                Piece::Space | Piece::Break => {
+                    let (width, has_math) = std::mem::take(&mut run);
+                    let asked = if has_math {
+                        width
+                    } else {
+                        width.min(TABLE_WORD_EMS * size)
+                    };
+                    widest = widest.max(asked);
+                }
+                Piece::Anchor(_) => {}
+            }
+        }
+
+        widest
+    }
+
+    fn text_width(&mut self, text: &str, look: &TextLook) -> f32 {
+        self.setter
+            .shape(text, look)
+            .iter()
+            .map(GlyphRun::width)
+            .sum()
+    }
+
+    /// The table's cells as pieces at `size`, the header's bold, with each
+    /// column's least and most width: its longest formula or word, a word
+    /// up to a few ems, and its longest cell set on one line, padding left
+    /// out.
+    fn measure_table(
+        &mut self,
+        header: &[Vec<Inline>],
+        rows: &[Vec<Vec<Inline>>],
+        columns: usize,
+        size: f32,
+    ) -> MeasuredTable {
+        let look = TextLook {
+            size,
+            ..self.body_look()
+        };
+        let header_look = TextLook {
+            font: look.font.bold(),
+            ..look.clone()
+        };
+        let measured: Vec<(Vec<Vec<Piece>>, bool)> = std::iter::once((header, true))
+            .chain(rows.iter().map(|row| (row.as_slice(), false)))
+            .filter(|(cells, _)| !cells.is_empty())
+            .map(|(cells, is_header)| {
+                let cell_look = if is_header { &header_look } else { &look };
+                let pieces = cells
+                    .iter()
+                    .map(|cell| self.pieces(cell, cell_look))
+                    .collect();
+                (pieces, is_header)
+            })
+            .collect();
+        let mut least = vec![0.0_f32; columns];
+        let mut most = vec![0.0_f32; columns];
+        for (cells, _) in &measured {
+            for (column, pieces) in cells.iter().enumerate().take(columns) {
+                let widest =
+                    |lines: Vec<SetLine>| lines.iter().map(|line| line.width).fold(0.0, f32::max);
+                let narrowest = self.least_width(pieces, size);
+                let one_line = widest(self.setter.set(pieces, f32::MAX, 0.0, Align::Left));
+                least[column] = least[column].max(narrowest);
+                most[column] = most[column].max(one_line);
+            }
+        }
+
+        MeasuredTable {
+            rows: measured,
+            least,
+            most,
+            size,
+        }
     }
 
     fn footnote_section(&mut self) {
@@ -1945,6 +2049,151 @@ fn byline(
     lines
 }
 
+/// The least a table's type shrinks to, as a share of its own size, to fit
+/// its columns' longest words and formulas into the column it is set in.
+const TABLE_LEAST_SCALE: f32 = 0.75;
+
+/// The most a word asks of its table column, in ems of the table's size,
+/// when the columns are too narrow for every word: a longer one wraps.
+const TABLE_WORD_EMS: f32 = 8.0;
+
+/// A table's cells as pieces, and what its columns need.
+struct MeasuredTable {
+    /// Each row's cells, and whether it is the header.
+    rows: Vec<(Vec<Vec<Piece>>, bool)>,
+    /// Each column's least width: its longest formula, or word up to a few
+    /// ems.
+    least: Vec<f32>,
+    /// Each column's most width: its longest cell on one line.
+    most: Vec<f32>,
+    /// The size the cells are set at.
+    size: f32,
+}
+
+fn f32_of(count: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss, reason = "a table has few columns")]
+    let value = count as f32;
+
+    value
+}
+
+/// The widths of a table's columns within `room`, from each one's `least`
+/// and `most`: the most when they all fit; else each its least and a share
+/// of what is left as large as what it would take beyond its least, so the
+/// columns with the most text take the room; and when even their least is
+/// too wide, the narrow columns their least and the widest one width
+/// between them, their words wrapped and their formulas cut at the cell.
+pub(crate) fn column_widths(least: &[f32], most: &[f32], room: f32) -> Vec<f32> {
+    let most: Vec<f32> = most
+        .iter()
+        .zip(least)
+        .map(|(most, least)| most.max(*least))
+        .collect();
+    let least_total: f32 = least.iter().sum();
+    let most_total: f32 = most.iter().sum();
+    let widths = if most_total <= room {
+        most
+    } else if least_total <= room {
+        let share = (room - least_total) / (most_total - least_total);
+        least
+            .iter()
+            .zip(&most)
+            .map(|(least, most)| least + share * (most - least))
+            .collect()
+    } else {
+        // The narrow columns keep their least, and the widest are narrowed
+        // to one width, as much as the room leaves them.
+        let mut sorted = least.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let mut cap = 0.0;
+        let mut below = 0.0;
+        for (n, width) in sorted.iter().enumerate() {
+            let level = (room - below) / f32_of(sorted.len() - n);
+            cap = level;
+            if *width > level {
+                break;
+            }
+            below += width;
+            cap = *width;
+        }
+        least.iter().map(|least| least.min(cap)).collect()
+    };
+
+    widths
+}
+
+/// `items` cut to what lies between `left` and `right`: a glyph that
+/// would cross either edge is left out, and a rule or fill is shortened.
+pub(crate) fn cut_to(items: Vec<Item>, left: f32, right: f32) -> Vec<Item> {
+    let tolerance = 0.01;
+    let within = |from: f32, to: f32| from >= left - tolerance && to <= right + tolerance;
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Text { origin, run } => {
+                let mut pen = origin.0;
+                let mut start = None;
+                let mut kept = Vec::new();
+                for glyph in run.glyphs.iter() {
+                    let end = pen + glyph.advance * run.size;
+                    if within(pen, end) {
+                        start.get_or_insert(pen);
+                        kept.push(glyph.clone());
+                    }
+                    pen = end;
+                }
+                start.map(|start| Item::Text {
+                    origin: (start, origin.1),
+                    run: GlyphRun {
+                        glyphs: kept.into(),
+                        ..run
+                    },
+                })
+            }
+            Item::Rule { from, to, style } => {
+                let (low, high) = (from.0.min(to.0).max(left), from.0.max(to.0).min(right));
+                let is_vertical = (from.0 - to.0).abs() < tolerance;
+                if is_vertical {
+                    within(from.0, from.0).then_some(Item::Rule { from, to, style })
+                } else {
+                    (high > low).then_some(Item::Rule {
+                        from: (low, from.1),
+                        to: (high, to.1),
+                        style,
+                    })
+                }
+            }
+            Item::Fill {
+                origin,
+                size,
+                color,
+            } => {
+                let (low, high) = (origin.0.max(left), (origin.0 + size.0).min(right));
+                (high > low).then_some(Item::Fill {
+                    origin: (low, origin.1),
+                    size: (high - low, size.1),
+                    color,
+                })
+            }
+            Item::Link {
+                origin,
+                size,
+                leads,
+            } => {
+                let (low, high) = (origin.0.max(left), (origin.0 + size.0).min(right));
+                (high > low).then_some(Item::Link {
+                    origin: (low, origin.1),
+                    size: (high - low, size.1),
+                    leads,
+                })
+            }
+            image @ Item::Image { origin, size, .. } => {
+                within(origin.0, origin.0 + size.0).then_some(image)
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1957,6 +2206,39 @@ mod tests {
             descent: ink.1,
             ..SetLine::default()
         }
+    }
+
+    #[test]
+    fn a_tables_columns_take_their_most_then_share_the_room_then_cut_the_widest() {
+        let close = |widths: Vec<f32>, wanted: &[f32]| {
+            widths.len() == wanted.len()
+                && widths
+                    .iter()
+                    .zip(wanted)
+                    .all(|(width, wanted)| (width - wanted).abs() < 1e-3)
+        };
+        assert!(close(
+            column_widths(&[10.0, 20.0], &[30.0, 40.0], 100.0),
+            &[30.0, 40.0]
+        ));
+        assert!(
+            close(
+                column_widths(&[10.0, 10.0], &[30.0, 90.0], 60.0),
+                &[18.0, 42.0]
+            ),
+            "the room beyond the least goes to the longer text"
+        );
+        assert!(
+            close(
+                column_widths(&[10.0, 20.0, 200.0], &[10.0, 20.0, 200.0], 100.0),
+                &[10.0, 20.0, 70.0]
+            ),
+            "the narrow columns keep their least, the widest takes what is left"
+        );
+        assert!(close(
+            column_widths(&[60.0, 60.0], &[60.0, 60.0], 100.0),
+            &[50.0, 50.0]
+        ));
     }
 
     #[test]
