@@ -3,7 +3,7 @@
 //! does not know becomes an error node, set in place and reported, so one
 //! unknown command never loses the rest of an equation.
 
-use crate::document::math::symbols::{Alphabet, Class, class_of, styled};
+use crate::document::math::symbols::{Alphabet, Class, class_of, is_bold, styled};
 use crate::document::math::tree::{Node, StyleChoice, TableKind};
 use crate::document::tex::commands::{accent, command_symbol, operator_name};
 
@@ -337,6 +337,23 @@ impl Parser {
         found
     }
 
+    /// A symbol as its alphabet shows it: heavier when a bold alphabet
+    /// has no bold form for it. `\boldsymbol` makes every symbol bold, and
+    /// `\mathbf` only the ordinary ones, so its operators and punctuation
+    /// stay as TeX's `\mathbf` leaves them.
+    fn symbol(&self, character: char, shown: char, class: Class) -> Node {
+        let is_heavy = is_bold(self.alphabet)
+            && shown == character
+            && !character.is_whitespace()
+            && (self.alphabet == Alphabet::BoldSymbol || class == Class::Ordinary);
+
+        if is_heavy {
+            Node::Heavy(shown, class)
+        } else {
+            Node::Atom(shown, class)
+        }
+    }
+
     fn atom(&mut self) -> Option<Node> {
         let node = match self.next()? {
             Token::Character(character) => {
@@ -350,7 +367,7 @@ impl Parser {
                 if self.alphabet == Alphabet::RoundHand && shown != character {
                     Node::RoundHand(shown)
                 } else {
-                    Node::Atom(shown, class_of(character))
+                    self.symbol(character, shown, class_of(character))
                 }
             }
             Token::Open => {
@@ -590,7 +607,7 @@ impl Parser {
                 } else if let Some((shown, limits)) = operator_name(name) {
                     Node::Operator(shown.to_owned(), limits)
                 } else if let Some((character, class)) = command_symbol(name) {
-                    Node::Atom(styled(character, self.alphabet), class)
+                    self.symbol(character, styled(character, self.alphabet), class)
                 } else {
                     Node::Error(format!("\\{name}"))
                 }
@@ -808,6 +825,27 @@ mod tests {
         assert_eq!(
             parse("\\mathscr{C}"),
             vec![Node::Group(vec![Node::RoundHand('𝒞')])]
+        );
+    }
+
+    #[test]
+    fn a_bold_alphabet_sets_heavier_what_it_has_no_bold_form_for() {
+        assert_eq!(
+            parse("\\boldsymbol{\\nabla}"),
+            vec![Node::Group(vec![Node::Atom('𝛁', Class::Ordinary)])]
+        );
+        assert_eq!(
+            parse("\\boldsymbol{\\times}"),
+            vec![Node::Group(vec![Node::Heavy('×', Class::Binary)])]
+        );
+        assert_eq!(
+            parse("\\mathbf{x + ℏ}"),
+            vec![Node::Group(vec![
+                Node::Atom('𝐱', Class::Ordinary),
+                Node::Atom('+', Class::Binary),
+                Node::Heavy('ℏ', Class::Ordinary),
+            ])],
+            "\\mathbf leaves its operators alone"
         );
     }
 

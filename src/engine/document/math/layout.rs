@@ -18,6 +18,11 @@ use crate::document::math::tree::{Node, StyleChoice, TableKind};
 /// ems of the operator's size.
 const OPERATOR_SCRIPT_GAP: f32 = 0.08;
 
+/// The width of the line drawn along a glyph's outline to set it heavier,
+/// in ems: half of it falls outside the outline, thickening each stroke by
+/// about what a bold face adds to STIX Two Math's regular.
+const HEAVY_STROKE: f32 = 0.04;
+
 /// The color an unreadable command is shown in.
 const ERROR_COLOR: Color = Color {
     red: 0xb0,
@@ -571,6 +576,7 @@ impl Setting<'_, '_, '_> {
             size,
             color: self.typesetter.settings.color,
             text: text.into(),
+            stroke: 0.0,
             glyphs: Arc::new([Glyph {
                 id: id.0,
                 advance: advance / size,
@@ -635,6 +641,29 @@ impl Setting<'_, '_, '_> {
             Some(id) => self.glyph_box(id, character.to_string(), mode),
             None => self.text(&character.to_string(), mode, self.typesetter.settings.color),
         }
+    }
+
+    /// `set` drawn heavier: each glyph stroked along its outline, the box
+    /// grown by the stroke on every side so the ink stays within it.
+    fn heavier(&self, mut set: MathBox, mode: Mode) -> MathBox {
+        let stroke = HEAVY_STROKE * self.size(mode);
+        let half = 0.5 * stroke;
+        set.items = set
+            .items
+            .into_iter()
+            .map(|item| match item.moved(half, 0.0) {
+                MathItem::Run { x, y, mut run } => {
+                    run.stroke = stroke;
+                    MathItem::Run { x, y, run }
+                }
+                other => other,
+            })
+            .collect();
+        set.width += stroke;
+        set.ascent += half;
+        set.descent += half;
+
+        set
     }
 
     /// A script letter in its round-hand form: the font's first stylistic
@@ -932,6 +961,10 @@ impl Setting<'_, '_, '_> {
                 }
             }
             Node::RoundHand(character) => self.round_hand(*character, mode),
+            Node::Heavy(character, class) => {
+                let set = self.node(&Node::Atom(*character, *class), mode);
+                self.heavier(set, mode)
+            }
             Node::Text(text) => self.text(text, mode, self.typesetter.settings.color),
             Node::Operator(name, _) => {
                 let mut set = MathBox::default();
@@ -1136,7 +1169,9 @@ impl Setting<'_, '_, '_> {
         });
         let is_operator = matches!(class_of_node(base), Class::Operator);
         let default_limits = match base {
-            Node::Atom(character, Class::Operator) => takes_limits(*character) && mode.is_display(),
+            Node::Atom(character, Class::Operator) | Node::Heavy(character, Class::Operator) => {
+                takes_limits(*character) && mode.is_display()
+            }
             Node::Operator(_, takes) => *takes && mode.is_display(),
             Node::Stack { brace: Some(_), .. } => true,
             _ => false,
@@ -1555,7 +1590,9 @@ impl Setting<'_, '_, '_> {
             }
             _ => {
                 let base_center = match base {
-                    Node::Atom(character, _) => self.attachment(*character, mode),
+                    Node::Atom(character, _) | Node::Heavy(character, _) => {
+                        self.attachment(*character, mode)
+                    }
                     _ => None,
                 }
                 .unwrap_or(0.5 * inner.width);
@@ -1785,7 +1822,7 @@ fn prime_characters(count: usize) -> impl Iterator<Item = char> {
 /// The class a node spaces as.
 fn class_of_node(node: &Node) -> Class {
     match node {
-        Node::Atom(_, class) | Node::Sized(_, _, class) => *class,
+        Node::Atom(_, class) | Node::Heavy(_, class) | Node::Sized(_, _, class) => *class,
         Node::Operator(..) => Class::Operator,
         Node::Scripts { base, .. } => class_of_node(base),
         Node::Delimited { .. } | Node::Fraction { .. } => Class::Inner,
@@ -1796,7 +1833,7 @@ fn class_of_node(node: &Node) -> Class {
 /// Whether a node is one character, whose scripts TeX places by fixed shifts.
 fn is_single_glyph(node: &Node) -> bool {
     match node {
-        Node::Atom(..) | Node::RoundHand(_) => true,
+        Node::Atom(..) | Node::RoundHand(_) | Node::Heavy(..) => true,
         Node::Group(nodes) => nodes.len() == 1 && is_single_glyph(&nodes[0]),
         _ => false,
     }
@@ -2177,6 +2214,34 @@ mod tests {
             let script = setting.list(&parse("\\mathscr{C}"), Mode::TEXT);
 
             assert_ne!(glyph_of(&chancery), glyph_of(&script));
+        });
+    }
+
+    #[test]
+    fn a_heavy_symbol_is_stroked_and_its_box_grown_by_the_stroke() {
+        with_setting(|setting| {
+            let stroke_of = |set: &MathBox| {
+                set.items.iter().find_map(|item| match item {
+                    MathItem::Run { run, .. } => Some(run.stroke),
+                    _ => None,
+                })
+            };
+            let plain = setting.list(&parse("\\times"), Mode::TEXT);
+            let heavy = setting.list(&parse("\\boldsymbol{\\times}"), Mode::TEXT);
+
+            assert_eq!(stroke_of(&plain), Some(0.0));
+            let stroke = stroke_of(&heavy).expect("a run");
+            assert!(stroke > 0.0);
+            assert!((heavy.width - plain.width - stroke).abs() < 1e-3);
+        });
+    }
+
+    #[test]
+    fn the_math_font_has_the_bold_symbols() {
+        with_setting(|setting| {
+            for symbol in ['𝛁', '𝝏', '𝝓', '𝝑', '𝝐'] {
+                assert!(setting.font.face.glyph_index(symbol).is_some(), "{symbol}");
+            }
         });
     }
 

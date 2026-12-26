@@ -36,6 +36,10 @@ pub enum Node {
     Atom(char, Class),
     /// A script letter in its round-hand form, as `\mathscr` sets it.
     RoundHand(char),
+    /// A character a bold alphabet has no bold form for, and its class: set
+    /// heavier by drawing along its outline, as TeX's `\pmb` does where a
+    /// font has no bold.
+    Heavy(char, Class),
     /// Upright text in the text font: `\text{…}`.
     Text(String),
     /// An operator name set upright, and whether it takes limits in display style.

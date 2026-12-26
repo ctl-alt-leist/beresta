@@ -107,6 +107,7 @@ pub fn styled(character: char, alphabet: Alphabet) -> char {
         Alphabet::BoldSymbol if latin_lower => offset(0x1D482, 'a'),
         Alphabet::Bold | Alphabet::BoldSymbol if greek_upper => offset(0x1D6A8, 'Α'),
         Alphabet::Bold | Alphabet::BoldSymbol if greek_lower => offset(0x1D736, 'α'),
+        Alphabet::Bold | Alphabet::BoldSymbol => bold_greek_symbol(character),
         Alphabet::Script | Alphabet::RoundHand if latin_upper => script_upper(character),
         Alphabet::Script | Alphabet::RoundHand if latin_lower => offset(0x1D4B6, 'a'),
         Alphabet::DoubleStruck if latin_upper => double_struck_upper(character),
@@ -152,6 +153,35 @@ fn italic_greek(character: char) -> Option<char> {
     };
 
     found
+}
+
+/// The bold forms of the symbols set among the Greek letters: nabla
+/// upright, as it stands by default, and the partial and the variant
+/// letters bold italic, as the lowercase letters are.
+fn bold_greek_symbol(character: char) -> Option<char> {
+    let found = match character {
+        '∇' => Some('𝛁'),
+        'ϴ' => Some('𝚹'),
+        '∂' => Some('𝝏'),
+        'ϵ' => Some('𝝐'),
+        'ϑ' => Some('𝝑'),
+        'ϰ' => Some('𝝒'),
+        'ϕ' => Some('𝝓'),
+        'ϱ' => Some('𝝔'),
+        'ϖ' => Some('𝝕'),
+        'Ϝ' => Some('𝟊'),
+        'ϝ' => Some('𝟋'),
+        _ => None,
+    };
+
+    found
+}
+
+/// Whether `alphabet` is bold, so a character it has no bold form for is
+/// set heavier instead.
+#[must_use]
+pub fn is_bold(alphabet: Alphabet) -> bool {
+    matches!(alphabet, Alphabet::Bold | Alphabet::BoldSymbol)
 }
 
 fn script_upper(character: char) -> Option<char> {
@@ -201,6 +231,16 @@ fn fraktur_upper(character: char) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_symbols_set_among_the_greek_letters_have_their_bold_forms() {
+        assert_eq!(styled('∇', Alphabet::BoldSymbol), '𝛁');
+        assert_eq!(styled('∇', Alphabet::Bold), '𝛁');
+        assert_eq!(styled('∂', Alphabet::BoldSymbol), '𝝏');
+        assert_eq!(styled('ϕ', Alphabet::Bold), '𝝓');
+        assert_eq!(styled('ϑ', Alphabet::BoldSymbol), '𝝑');
+        assert_eq!(styled('∇', Alphabet::Default), '∇');
+    }
 
     #[test]
     fn bold_lowercase_greek_is_italic_and_bold_capitals_upright() {

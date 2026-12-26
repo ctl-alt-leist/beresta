@@ -230,6 +230,7 @@ impl Shaper<'_> {
             color: look.color,
             text: text.into(),
             glyphs: glyphs.into(),
+            stroke: 0.0,
         }
     }
 }

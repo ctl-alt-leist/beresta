@@ -93,6 +93,13 @@ fn draw(surface: &mut Surface<'_>, item: &Item, book: &FontBook, issues: &mut Ve
                 paint: paint(run.color).into(),
                 ..Fill::default()
             }));
+            // A heavier glyph is filled and stroked along its outline.
+            surface.set_stroke((run.stroke > 0.0).then(|| Stroke {
+                paint: paint(run.color).into(),
+                width: run.stroke,
+                line_join: krilla::paint::LineJoin::Round,
+                ..Stroke::default()
+            }));
             surface.draw_glyphs(
                 Point::from_xy(origin.0, origin.1),
                 &glyphs,
@@ -101,6 +108,7 @@ fn draw(surface: &mut Surface<'_>, item: &Item, book: &FontBook, issues: &mut Ve
                 run.size,
                 false,
             );
+            surface.set_stroke(None);
         }
         Item::Image { path, origin, size } => draw_image(surface, path, *origin, *size, issues),
         Item::Rule { from, to, style } => {
