@@ -207,6 +207,10 @@ impl Workspace {
                 self.appearance.rest_on(n);
                 Chosen::Done(true)
             }
+            Deed::StepNote(forward) => {
+                self.step_note(forward);
+                Chosen::Done(true)
+            }
             Deed::ShowAppearance => {
                 self.toggle_appearance_card();
                 Chosen::Done(true)

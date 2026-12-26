@@ -412,6 +412,26 @@ impl NotePane {
         Ok(pane)
     }
 
+    /// The note `forward` of this one in its document, or the one before
+    /// it: none for the last note, or the first, or a note in no project.
+    #[must_use]
+    pub fn neighbor(&self, forward: bool) -> Option<PathBuf> {
+        let found = self.among.as_ref().and_then(|among| {
+            let index = if forward {
+                among.index.checked_add(1)
+            } else {
+                among.index.checked_sub(1)
+            }?;
+            among
+                .document
+                .notes
+                .get(index)
+                .map(|entry| among.project.root.join(&entry.place.relative))
+        });
+
+        found
+    }
+
     /// The file's name: a note's without its extension, any other file's
     /// whole, so its kind shows.
     #[must_use]
