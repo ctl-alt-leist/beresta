@@ -152,7 +152,10 @@ const PAGES_GLYPH: &str = "❐";
 const READER_GLYPH: &str = "☷";
 
 /// The status bar's profile button's glyph.
-const PROFILE_GLYPH: &str = "Aa";
+const PROFILE_GLYPH: &str = "❖";
+
+/// The size of the profile button's glyph, which is small for its font size.
+const PROFILE_SIZE: f32 = 20.0;
 
 /// The title bar's buttons to the note before the open one and the note
 /// after it, in the document's order.
@@ -1207,7 +1210,7 @@ impl Workspace {
             STATUS,
         )
         .in_color(MUTED)
-        .at_size(13.0)
+        .at_size(PROFILE_SIZE)
     }
 
     /// Opens the note `forward` of the open one, or the one before it, in
@@ -1375,6 +1378,22 @@ impl Workspace {
             Desk::Pages
         };
         self.show_desk(desk);
+    }
+
+    /// The first note of the document whose own folder is `folder`: a
+    /// project's root, or a folder holding `+document.toml`; none for any
+    /// other folder, or a document with no notes.
+    fn first_note_of(&self, folder: &Path) -> Option<PathBuf> {
+        let project = beresta::project::Project::open(folder, self.profile.as_deref()).ok();
+
+        project
+            .filter(|project| project.root.join(&project.base) == folder)
+            .and_then(|project| {
+                project
+                    .notes
+                    .first()
+                    .map(|place| project.root.join(&place.relative))
+            })
     }
 
     /// What the workspace shows, all at once.
@@ -2361,10 +2380,31 @@ impl Workspace {
                 true
             }
             Target::Tree => {
+                // A double click on a document's own folder shows its pages,
+                // the folder left open as the first click opened it.
+                let first_note = self
+                    .sidebar
+                    .folder_at(&self.vault, point.1)
+                    .filter(|_| follows.is_some())
+                    .and_then(|folder| self.first_note_of(&folder).map(|note| (folder, note)));
                 let file = self.sidebar.click(&self.vault, point.1);
+                if let Some((folder, _)) = &first_note {
+                    self.sidebar.expanded.insert(folder.clone());
+                }
                 self.vault.read_opened(&self.sidebar.expanded);
+                self.clicks = first_note.is_none().then_some(Clicks {
+                    time: now,
+                    point,
+                    count: 1,
+                    offset: 0,
+                });
                 if let Some(path) = file {
                     self.open(&path);
+                } else if let Some((_, note)) = first_note {
+                    self.open(&note);
+                    if self.desk_shows() != Desk::Pages {
+                        self.show_desk(Desk::Pages);
+                    }
                 }
                 true
             }
@@ -5699,6 +5739,71 @@ mod tests {
             name(&workspace).as_deref(),
             Some("2. Two"),
             "and from the Go menu"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_a_documents_folder_shows_its_pages() {
+        let (root, mut workspace) = workspace(&[
+            "Loose/One.md",
+            "Pendulum/.beresta/profiles/book.toml",
+            "Pendulum/2. Two.md",
+            "Pendulum/1. One.md",
+        ]);
+        for name in ["Loose/One.md", "Pendulum/1. One.md", "Pendulum/2. Two.md"] {
+            std::fs::write(root.path().join(name), "# Heading\n\nText.").expect("written");
+        }
+        let row_of = |workspace: &Workspace, name: &str| {
+            let n = workspace
+                .sidebar
+                .rows(&workspace.vault)
+                .iter()
+                .position(|row| row.node.name == name)
+                .expect("a row");
+            (
+                20.0,
+                workspace.sidebar.row_top(n) + 0.5 * crate::sidebar::ROW,
+            )
+        };
+        let start = Instant::now();
+        let double_click = |workspace: &mut Workspace, point, at: u64| {
+            workspace.press_at(point, false, start + Duration::from_secs(at));
+            workspace.release();
+            workspace.press_at(
+                point,
+                false,
+                start + Duration::from_secs(at) + Duration::from_millis(150),
+            );
+            workspace.release();
+        };
+
+        let loose = row_of(&workspace, "Loose");
+        double_click(&mut workspace, loose, 0);
+        assert!(workspace.note.is_none(), "a folder that is no document");
+        let pendulum = row_of(&workspace, "Pendulum");
+        workspace.press_at(pendulum, false, start + Duration::from_secs(2));
+        workspace.release();
+        assert!(workspace.note.is_none(), "one click only opens the folder");
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Pendulum"))
+        );
+        double_click(&mut workspace, pendulum, 4);
+        let name = workspace.note.as_ref().map(NotePane::name);
+        assert_eq!(name.as_deref(), Some("1. One"));
+        assert_eq!(
+            workspace.desk_shows(),
+            Desk::Pages,
+            "{:?}",
+            workspace.message
+        );
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Pendulum"))
         );
     }
 
