@@ -2194,24 +2194,16 @@ impl Workspace {
     }
 
     fn follow_wikilink(&mut self, name: &str) {
-        let wanted = Path::new(name);
         let notes: Vec<PathBuf> = self
             .vault
             .notes()
             .into_iter()
             .map(|note| note.path.clone())
             .collect();
-        let by_path = notes.iter().find(|path| {
-            path.strip_prefix(&self.vault.root)
-                .is_ok_and(|relative| relative.with_extension("") == wanted)
-        });
-        // A bare name finds the note of that name wherever it is.
-        let by_name = || {
-            notes
-                .iter()
-                .find(|path| path.file_stem() == wanted.file_name())
-        };
-        match by_path.or_else(by_name).cloned() {
+        let from = self.note_path();
+        let found =
+            beresta::project::links::resolve(&self.vault.root, &notes, name, from.as_deref());
+        match found {
             Some(path) => self.open_note(&path),
             None => self.say(format!("No note {name} in the vault")),
         }
