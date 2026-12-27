@@ -238,6 +238,7 @@ impl FontBook {
         }
         load_beresta_fonts(&mut database);
         database.load_system_fonts();
+        name_generic_families(&mut database, &GENERIC_FAMILIES);
 
         Self {
             database,
@@ -510,6 +511,63 @@ fn is_system_font(path: &Path) -> bool {
         .any(|system| path.starts_with(system))
 }
 
+/// The families each generic name may stand for, the first a system has
+/// chosen: the Mac's and Windows's own, then those a Linux system carries.
+const GENERIC_FAMILIES: [(Family<'static>, &[&str]); 3] = [
+    (
+        Family::Serif,
+        &[
+            "Times New Roman",
+            "Times",
+            "Liberation Serif",
+            "DejaVu Serif",
+            "Noto Serif",
+        ],
+    ),
+    (
+        Family::SansSerif,
+        &[
+            "Helvetica Neue",
+            "Helvetica",
+            "Arial",
+            "Liberation Sans",
+            "DejaVu Sans",
+            "Noto Sans",
+        ],
+    ),
+    (
+        Family::Monospace,
+        &[
+            "Menlo",
+            "Consolas",
+            "Courier New",
+            "Liberation Mono",
+            "DejaVu Sans Mono",
+            "Noto Sans Mono",
+        ],
+    ),
+];
+
+/// Names each generic family, serif, sans-serif, and monospace, for the
+/// first family of its kind `database` holds, so a profile ending a stack in
+/// `monospace` finds a face on every system, Linux among them, where the
+/// defaults name families it seldom has.
+fn name_generic_families(database: &mut Database, generics: &[(Family<'static>, &[&str])]) {
+    let present: std::collections::HashSet<String> = database
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    for (generic, families) in generics {
+        if let Some(family) = families.iter().find(|family| present.contains(**family)) {
+            match generic {
+                Family::Serif => database.set_serif_family(*family),
+                Family::SansSerif => database.set_sans_serif_family(*family),
+                _ => database.set_monospace_family(*family),
+            }
+        }
+    }
+}
+
 /// A family name, with the generic names CSS uses read as generic families.
 fn generic(name: &str) -> Family<'_> {
     match name {
@@ -563,6 +621,23 @@ fn shape(loaded: &LoadedFont, text: &str, features: &[rustybuzz::Feature]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generic_family_names_the_first_of_its_kind_a_system_has() {
+        let mut database = Database::new();
+        load_beresta_fonts(&mut database);
+        let generics: [(Family<'static>, &[&str]); 1] =
+            [(Family::Monospace, &["Courier Nowhere", "Beresta Symbols"])];
+        name_generic_families(&mut database, &generics);
+        let found = database.query(&fontdb::Query {
+            families: &[Family::Monospace],
+            ..fontdb::Query::default()
+        });
+        let family = found
+            .and_then(|id| database.face(id))
+            .and_then(|face| face.families.first().map(|(name, _)| name.clone()));
+        assert_eq!(family.as_deref(), Some("Beresta Symbols"));
+    }
 
     const MATH: &str = "NewComputerModern Math";
 
