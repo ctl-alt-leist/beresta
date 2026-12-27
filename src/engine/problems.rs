@@ -38,6 +38,7 @@ pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
         .chain(large_files(document))
         .chain(nested_projects(document))
         .chain(crate::project::structure::problems(document))
+        .chain(portable_names(document))
         .collect();
 
     problems
@@ -114,6 +115,19 @@ fn html_figures(document: &Document, text: &Text) -> Vec<Issue> {
                 })
         })
         .collect()
+}
+
+/// A problem for each name of the project that not every system can keep,
+/// since the project syncs to every system.
+fn portable_names(document: &Document) -> Vec<Issue> {
+    let root = &document.project.root;
+    let files: Vec<String> = scan::shared_files(root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+
+    crate::project::portable::problems(root, &files)
 }
 
 /// A problem for each project within the document's project, and one when
