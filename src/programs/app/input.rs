@@ -50,6 +50,9 @@ impl Workspace {
         } else if self.export_card().is_some() {
             export_key(self, press);
             true
+        } else if self.settings_card().is_some() {
+            settings_key(self, press);
+            true
         } else if self.devices().is_some() {
             // The card takes every key; Escape closes it.
             if press.key == Key::Named(NamedKey::Escape) {
@@ -114,6 +117,10 @@ impl Workspace {
             }
             Choice::Export => {
                 self.show_export(None);
+                true
+            }
+            Choice::Settings => {
+                self.show_settings();
                 true
             }
             Choice::Close => {
@@ -259,6 +266,33 @@ fn export_key(workspace: &mut Workspace, press: &Press) {
         }
         Key::Named(NamedKey::Enter) => workspace.export_chosen(),
         Key::Named(NamedKey::Escape) => workspace.overlay = None,
+        _ => {}
+    }
+}
+
+/// What a key does on the settings card: while a folder is typed, Enter
+/// sets it, Escape leaves it as it was, and the rest write; otherwise
+/// Escape or Enter closes the card.
+fn settings_key(workspace: &mut Workspace, press: &Press) {
+    let is_typing = workspace
+        .settings_card()
+        .is_some_and(|card| card.typing.is_some());
+    match (&press.key, is_typing) {
+        (Key::Named(NamedKey::Enter), true) => workspace.commit_folder(),
+        (Key::Named(NamedKey::Escape), true) => {
+            if let Some(card) = workspace.settings_card_mut() {
+                card.typing = None;
+                card.problem = None;
+            }
+        }
+        (Key::Named(NamedKey::Enter | NamedKey::Escape), false) => workspace.overlay = None,
+        (_, true) => {
+            if let (Some(change), Some(card)) = (field_change(press), workspace.settings_card_mut())
+                && let Some(typing) = card.typing.as_mut()
+            {
+                change.apply(&mut typing.field);
+            }
+        }
         _ => {}
     }
 }

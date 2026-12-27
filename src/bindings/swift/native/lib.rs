@@ -582,6 +582,9 @@ impl Shell {
                         wants.reveal = Some(path.to_string_lossy().into_owned());
                     }
                     Effect::Copy(text) => wants.copy = Some(text),
+                    // The iPad's folders are its sandbox's, which no dialog
+                    // chooses.
+                    Effect::ChooseFolder(..) => {}
                     Effect::Export {
                         note,
                         scope,

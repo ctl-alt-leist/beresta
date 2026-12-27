@@ -131,8 +131,9 @@ pub enum Fit {
 /// The choices the workspace answers by key, whatever has focus: the keyboard finds what a
 /// press does among the keys these items show, so a key is written once, here, for the menus
 /// and the keyboard alike.
-const WORKSPACE_KEYS: [Choice; 22] = [
+const WORKSPACE_KEYS: [Choice; 23] = [
     Choice::OpenVault,
+    Choice::Settings,
     Choice::QuickOpen,
     Choice::Close,
     Choice::Export,
@@ -196,6 +197,8 @@ pub enum Choice {
     File(FileAction),
     /// Opens the card that asks what of the open note to export.
     Export,
+    /// Opens the card that shows the device's folders and sets them.
+    Settings,
     /// Syncs the vault's projects now.
     SyncNow,
     /// Has the vault's projects sync when the choice says.
@@ -312,6 +315,7 @@ impl Choice {
             Self::NewFolder => press("n", COMMAND | shift),
             Self::File(action) => Deed::File(action),
             Self::Export => press("e", COMMAND),
+            Self::Settings => press(",", COMMAND),
             Self::SyncNow => Deed::SyncNow,
             Self::Sync(when) => Deed::Sync(when),
             Self::ViewDevices => Deed::ViewDevices,
@@ -507,7 +511,17 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                     "Spelling",
                     vec![Mark("Mark Misspelled Words", Choice::Spelling)],
                 ),
-            ],
+            ]
+            .into_iter()
+            // macOS keeps Settings in the app's own menu, which the Mac's
+            // menu bar adds; elsewhere it ends the Edit menu.
+            .chain(
+                (!cfg!(target_os = "macos"))
+                    .then_some([Separator, Item("Settings…", Choice::Settings)])
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect(),
         ),
         (
             "Format",

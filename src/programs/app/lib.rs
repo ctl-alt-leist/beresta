@@ -29,6 +29,7 @@ pub(crate) mod problems;
 pub(crate) mod quick_open;
 pub(crate) mod reading;
 pub(crate) mod search;
+pub mod settings;
 pub mod sidebar;
 pub mod spelling;
 pub mod state;
