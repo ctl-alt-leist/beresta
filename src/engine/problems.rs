@@ -37,6 +37,7 @@ pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
         .chain(device_fonts)
         .chain(large_files(document))
         .chain(nested_projects(document))
+        .chain(crate::project::structure::problems(document))
         .collect();
 
     problems
