@@ -619,8 +619,9 @@ impl Shell {
                     }
                     Effect::Copy(text) => wants.copy = Some(text),
                     // The iPad's folders are its sandbox's, which no dialog
-                    // chooses.
-                    Effect::ChooseFolder(..) => {}
+                    // chooses, and a row dragged out of the view is the
+                    // iPad's own drag, still to come.
+                    Effect::ChooseFolder(..) | Effect::DragOut(_) => {}
                     Effect::Export {
                         note,
                         scope,
