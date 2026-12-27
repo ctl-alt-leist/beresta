@@ -8,6 +8,40 @@ use serde::{Deserialize, Serialize};
 use super::storage::SyncFolder;
 use super::{Folder, HistoryError, read_toml, write_toml};
 
+/// A folder among the device's settings, which the writer may set, or
+/// leave to its default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// The sync folder, where devices meet.
+    SyncFolder,
+    /// The projects folder, where a project from another device arrives.
+    ProjectsFolder,
+}
+
+impl Setting {
+    /// Every folder setting, in the order they are shown.
+    pub const ALL: [Self; 2] = [Self::SyncFolder, Self::ProjectsFolder];
+
+    /// What the writer calls it.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SyncFolder => "Sync folder",
+            Self::ProjectsFolder => "Projects folder",
+        }
+    }
+
+    /// Where its value comes from when it is left unset, when its default
+    /// is not a plain path.
+    #[must_use]
+    pub fn default_source(self) -> Option<&'static str> {
+        match self {
+            Self::SyncFolder => Some("the system's cloud drive"),
+            Self::ProjectsFolder => None,
+        }
+    }
+}
+
 /// How this device records and syncs, as `sync.toml` in the configuration
 /// folder says. Which projects sync is not a setting but beresta's own record,
 /// [`projects::Synced`], since a project may be moved anywhere.
@@ -95,6 +129,43 @@ impl Settings {
             .or_else(|| crate::platform::home().map(|home| home.join("Beresta")))
     }
 
+    /// The folder `setting` is set to, if it is set.
+    #[must_use]
+    pub fn set_to(&self, setting: Setting) -> Option<&Path> {
+        match setting {
+            Setting::SyncFolder => self.folder.as_deref(),
+            Setting::ProjectsFolder => self.projects.as_deref(),
+        }
+    }
+
+    /// The folder `setting` names in force: the one set, or its default.
+    #[must_use]
+    pub fn in_force(&self, setting: Setting) -> Option<PathBuf> {
+        match setting {
+            Setting::SyncFolder => self.folder(),
+            Setting::ProjectsFolder => self.projects_folder(),
+        }
+    }
+
+    /// Sets `setting` to `folder`, written from `~` or whole, or with none
+    /// back to its default. Nothing is saved until [`Settings::save`].
+    ///
+    /// # Errors
+    ///
+    /// `folder` is not a folder on this device.
+    pub fn set(&mut self, setting: Setting, folder: Option<&Path>) -> Result<(), HistoryError> {
+        let folder = folder.map(from_home);
+        let checked = match folder {
+            Some(folder) if !folder.is_dir() => Err(HistoryError::NotAFolder(folder)),
+            folder => Ok(folder),
+        };
+
+        checked.map(|folder| match setting {
+            Setting::SyncFolder => self.folder = folder,
+            Setting::ProjectsFolder => self.projects = folder,
+        })
+    }
+
     /// Where devices meet, which every project syncs through.
     #[must_use]
     pub fn sync_folder(&self) -> Option<SyncFolder> {
@@ -119,5 +190,33 @@ pub fn to_home(path: &Path) -> PathBuf {
     match home.as_deref().map(|home| path.strip_prefix(home)) {
         Some(Ok(rest)) => Path::new("~").join(rest),
         _ => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_setting_takes_only_a_folder_and_goes_back_to_its_default() {
+        let here = tempfile::tempdir().expect("a folder");
+        let mut settings = Settings::default();
+        assert_eq!(settings.set_to(Setting::ProjectsFolder), None);
+        settings
+            .set(Setting::ProjectsFolder, Some(here.path()))
+            .expect("a folder");
+        assert_eq!(settings.set_to(Setting::ProjectsFolder), Some(here.path()));
+        assert_eq!(
+            settings.in_force(Setting::ProjectsFolder),
+            Some(here.path().to_owned())
+        );
+        let missing = here.path().join("missing");
+        assert!(matches!(
+            settings.set(Setting::SyncFolder, Some(&missing)),
+            Err(HistoryError::NotAFolder(folder)) if folder == missing
+        ));
+        assert_eq!(settings.set_to(Setting::SyncFolder), None);
+        settings.set(Setting::ProjectsFolder, None).expect("unset");
+        assert_eq!(settings.set_to(Setting::ProjectsFolder), None);
     }
 }

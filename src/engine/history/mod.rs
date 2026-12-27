@@ -18,7 +18,7 @@ mod reading;
 mod record;
 mod settings;
 
-pub use settings::{Settings, from_home, to_home};
+pub use settings::{Setting, Settings, from_home, to_home};
 
 use crate::files::{FORMER_FILES, HOME_FILE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +93,9 @@ pub enum HistoryError {
     /// A folder the work needs is not there on this device.
     #[error("there is no {0}")]
     NoFolder(Folder),
+    /// A setting was given a folder that is not one.
+    #[error("{0} is not a folder")]
+    NotAFolder(PathBuf),
     /// Background sync was asked for off macOS, which alone runs it.
     #[error("background sync is for macOS")]
     NotOnMacos,
