@@ -2078,7 +2078,7 @@ impl Workspace {
                     Ok(None)
                 } else {
                     self.save();
-                    files::rename(&from, &to).map(|()| Some(to))
+                    self.arrange_rename(&from, &to).map(|()| Some(to))
                 }
             });
             match renamed {
@@ -2087,6 +2087,23 @@ impl Workspace {
                 Err(message) => self.say(message),
             }
         }
+    }
+
+    /// Renames `from` to `to` through the engine, which mends the links to
+    /// it in its project's notes, or the vault's outside a project.
+    fn arrange_rename(&self, from: &Path, to: &Path) -> Result<(), String> {
+        use beresta::ops::arrange::{self, ArrangeError};
+        let links_root =
+            beresta::project::find_root(from).unwrap_or_else(|_| self.vault.root.clone());
+        let name = to
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let renamed = arrange::rename(from, &name, &links_root).map_err(|error| match error {
+            ArrangeError::Taken(_) => format!("Rename failed: “{name}” is already there"),
+            other => format!("Rename failed: {other}"),
+        });
+
+        renamed.map(drop)
     }
 
     /// The vault after `from` moved to `to`: the folders open and the open

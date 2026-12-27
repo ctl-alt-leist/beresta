@@ -159,6 +159,41 @@ fn siblings(folder: &Path) -> Result<Vec<Sibling>, ArrangeError> {
     Ok(siblings)
 }
 
+/// Renames `item` to `name`, a note's `.md` taken as written or added, and
+/// mends the links to every note renamed in the notes under `links_root`:
+/// by path, by name, and, when the title changed, by title.
+///
+/// # Errors
+///
+/// When `item` is not there, `name` is another's, or a file cannot be
+/// renamed or written.
+pub fn rename(item: &Path, name: &str, links_root: &Path) -> Result<Change, ArrangeError> {
+    let mut change = Change::default();
+    let is_note = !item.is_dir();
+    let name = if is_note && !is_note_name(name) {
+        format!("{name}.md")
+    } else {
+        name.to_owned()
+    };
+    let to = item.with_file_name(name);
+    let before = notes_under(item);
+    let renamed = if item.exists() {
+        rename_all(&[(item.to_path_buf(), to)], &mut change)
+    } else {
+        Err(ArrangeError::Missing(item.to_path_buf()))
+    };
+    let mended = renamed.and_then(|()| mend_links(links_root, &before, &change));
+    let result = match mended {
+        Ok(edits) => Ok(Change { edits, ..change }),
+        Err(error) => {
+            drop(undo(&change));
+            Err(error)
+        }
+    };
+
+    result
+}
+
 /// The role `item`'s name gives it among its siblings.
 ///
 /// # Errors
@@ -330,10 +365,20 @@ fn numbered(
 /// Makes every rename of `renames` at once, through hidden names, so one
 /// taking another's old name finds it gone; records them in `change`.
 fn rename_all(renames: &[(PathBuf, PathBuf)], change: &mut Change) -> Result<(), ArrangeError> {
-    let leaving: Vec<&PathBuf> = renames.iter().map(|(from, _)| from).collect();
-    let taken = renames
+    // A name leaving is free to take, and so is one that is the same file
+    // as one leaving, as a change of case alone is on a disk that ignores
+    // case.
+    let leaving: Vec<PathBuf> = renames
         .iter()
-        .find(|(_, to)| to.exists() && !leaving.contains(&to));
+        .flat_map(|(from, _)| [Some(from.clone()), from.canonicalize().ok()])
+        .flatten()
+        .collect();
+    let is_free = |to: &PathBuf| {
+        !to.exists()
+            || leaving.contains(to)
+            || to.canonicalize().is_ok_and(|real| leaving.contains(&real))
+    };
+    let taken = renames.iter().find(|(_, to)| !is_free(to));
     if let Some((_, to)) = taken {
         Err(ArrangeError::Taken(to.clone()))?;
     }
@@ -345,10 +390,10 @@ fn rename_all(renames: &[(PathBuf, PathBuf)], change: &mut Change) -> Result<(),
         })
         .collect();
     for ((from, _), hidden) in renames.iter().zip(&between) {
-        rename(from, hidden)?;
+        rename_one(from, hidden)?;
     }
     for ((from, to), hidden) in renames.iter().zip(&between) {
-        rename(hidden, to)?;
+        rename_one(hidden, to)?;
         change.renames.push(Rename {
             from: from.clone(),
             to: to.clone(),
@@ -358,7 +403,7 @@ fn rename_all(renames: &[(PathBuf, PathBuf)], change: &mut Change) -> Result<(),
     Ok(())
 }
 
-fn rename(from: &Path, to: &Path) -> Result<(), ArrangeError> {
+fn rename_one(from: &Path, to: &Path) -> Result<(), ArrangeError> {
     std::fs::rename(from, to).map_err(|source| ArrangeError::File(FileError::new(from, source)))
 }
 
@@ -396,7 +441,7 @@ fn notes_under(path: &Path) -> Vec<PathBuf> {
 /// that moved: one written as a path from `root` takes the new path, and one
 /// written as a bare name takes the new name when the name changed. A link
 /// by title, the name without its numeral, still finds the note and is left
-/// as it is. Gives the notes rewritten.
+/// as it is, unless the title itself changed. Gives the notes rewritten.
 fn mend_links(
     root: &Path,
     moved_notes: &[PathBuf],
@@ -437,10 +482,18 @@ fn mend_links(
             path.file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
         };
-        if let (Some(was), Some(now)) = (stem(old), stem(&new))
-            && was != now
-        {
-            by_name.insert(was, now);
+        if let (Some(was), Some(now)) = (stem(old), stem(&new)) {
+            let (was_title, now_title) = (roles::title_of(&was), roles::title_of(&now));
+            // A link by title is mended only when the title changed, as a
+            // rename changes it and a renumbering does not.
+            if was_title != now_title {
+                by_name
+                    .entry(was_title.to_owned())
+                    .or_insert_with(|| now_title.to_owned());
+            }
+            if was != now {
+                by_name.insert(was, now);
+            }
         }
     }
     let mut edits = Vec::new();
@@ -642,6 +695,31 @@ mod tests {
                 .expect("read")
                 .starts_with("See [[2. Two]]")
         );
+    }
+
+    #[test]
+    fn a_rename_mends_links_by_path_name_and_title() {
+        let folder = folder_of(&["1. One.md", "2. Two.md"]);
+        let root = folder.path();
+        let linking = root.join("1. One.md");
+        std::fs::write(
+            &linking,
+            "[[2. Two]], [[Two]], [[2. Two|shown]], [[One]].\n",
+        )
+        .expect("written");
+
+        let change = rename(&root.join("2. Two.md"), "2. Second", root).expect("renamed");
+        assert_eq!(names(root), ["1. One.md", "2. Second.md"]);
+        assert_eq!(
+            std::fs::read_to_string(&linking).expect("read"),
+            "[[2. Second]], [[Second]], [[2. Second|shown]], [[One]].\n"
+        );
+        let taken = rename(&root.join("2. Second.md"), "1. One", root);
+        assert!(matches!(taken, Err(ArrangeError::Taken(_))));
+        rename(&root.join("2. Second.md"), "2. second", root).expect("a change of case");
+        rename(&root.join("2. second.md"), "2. Second", root).expect("and back");
+        undo(&change).expect("undone");
+        assert_eq!(names(root), ["1. One.md", "2. Two.md"]);
     }
 
     #[test]

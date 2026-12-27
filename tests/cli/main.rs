@@ -53,6 +53,15 @@ fn move_renumbers_what_it_leaves_and_joins_and_mends_the_links() {
     std::fs::rename(root.join("3. Two.md"), root.join("5. Two.md")).expect("renamed");
     let renumbered = run(&["renumber"]);
     assert_eq!(stdout(&renumbered), "5. Two.md → 3. Two.md\n");
+    let renamed = run(&["rename", "1. Three.md", "1. Third"]);
+    assert_eq!(
+        stdout(&renamed),
+        "1. Three.md → 1. Third.md\nmended the links in 2. One.md\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("2. One.md")).expect("read"),
+        "See [[1. Third]].\n"
+    );
 }
 
 #[test]
