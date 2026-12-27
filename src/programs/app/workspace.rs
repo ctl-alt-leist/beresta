@@ -394,6 +394,10 @@ pub enum Effect {
     /// The writer is to choose the folder of a setting, starting from the
     /// one in force.
     ChooseFolder(beresta::history::Setting, Option<PathBuf>),
+    /// A row of the tree was dragged out of the window: the file or folder
+    /// goes on as the system's own drag, to the file manager or any
+    /// program that takes a file.
+    DragOut(PathBuf),
 }
 
 /// A vault open in the window.
@@ -3215,7 +3219,8 @@ impl Workspace {
 
     /// The pointer moved with the button held, from a row of the tree: past
     /// the drag distance the row is dragged, and a folder the press opened
-    /// or closed is as it was.
+    /// or closed is as it was; out of the window, the drag is handed to the
+    /// system's, as [`Effect::DragOut`].
     fn drag_tree(&mut self, point: (f32, f32)) -> bool {
         if let Some((path, start, toggled)) = self.tree_pressed.clone() {
             let moved = (start.0 - point.0).hypot(start.1 - point.1) >= DRAG_DISTANCE;
@@ -3223,7 +3228,15 @@ impl Workspace {
             if starts && toggled && !self.sidebar.expanded.remove(&path) {
                 self.sidebar.expanded.insert(path.clone());
             }
-            if moved || self.sidebar.dragging.is_some() {
+            let is_outside =
+                point.0 < 0.0 || point.1 < 0.0 || point.0 >= self.size.0 || point.1 >= self.size.1;
+            if is_outside && self.sidebar.dragging.is_some() {
+                // Out of the window the system's drag takes over, and the
+                // tree's own drag ends.
+                self.sidebar.dragging = None;
+                self.tree_pressed = None;
+                self.effects.push(Effect::DragOut(path));
+            } else if moved || self.sidebar.dragging.is_some() {
                 let landed = self
                     .sidebar
                     .landing(&self.vault, &path, point)
@@ -4183,9 +4196,32 @@ mod tests {
             "{:?}",
             workspace.sidebar.expanded
         );
-        // Let go nowhere, nothing moves.
-        drag_row(&mut workspace, "Two", (x, 2000.0));
+        // Let go nowhere, below the rows, nothing moves.
+        let bottom = workspace.size.1 - 2.0;
+        drag_row(&mut workspace, "Two", (x, bottom));
         assert!(root.path().join("Two.md").is_file());
+    }
+
+    #[test]
+    fn a_row_dragged_out_of_the_window_goes_on_as_the_systems_drag() {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md"]);
+        let from = row_named(&workspace, "2. Two");
+        workspace.press(from, false);
+        workspace.drag((from.0 + 30.0, from.1));
+        assert!(workspace.sidebar.dragging.is_some(), "it is dragged");
+        assert_eq!(workspace.take_effects(), []);
+        workspace.drag((-5.0, from.1));
+        assert!(workspace.sidebar.dragging.is_none(), "the tree's drag ends");
+        assert_eq!(
+            workspace.take_effects(),
+            [Effect::DragOut(root.path().join("2. Two.md"))]
+        );
+        workspace.release();
+        assert_eq!(
+            names_in(root.path()),
+            ["1. One.md", "2. Two.md"],
+            "nothing moved here"
+        );
     }
 
     #[test]

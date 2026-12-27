@@ -309,6 +309,45 @@ impl App {
         }
     }
 
+    /// Goes on with the drag of `path` out of the window as the system's
+    /// own: a copy, or a move with ⌘ held (Shift elsewhere) as it leaves.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn drag_out(&mut self, path: &Path) {
+        let moves = if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.shift_key()
+        };
+        let options = drag::Options {
+            mode: if moves {
+                drag::DragMode::Move
+            } else {
+                drag::DragMode::Copy
+            },
+            ..drag::Options::default()
+        };
+        self.pointer_down = false;
+        if let Some((window, _)) = &self.window {
+            let started = drag::start_drag(
+                window.as_ref(),
+                drag::DragItem::Files(vec![path.to_path_buf()]),
+                drag::Image::Raw(drag_image()),
+                |_, _| {},
+                options,
+            );
+            if let (Err(error), Mode::Workspace(workspace)) = (started, &mut self.mode) {
+                workspace.say(format!("Could not drag {} out: {error}", path.display()));
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Linux waits for a drag out of a winit window.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    fn drag_out(&mut self, _: &Path) {
+        self.request_redraw();
+    }
+
     /// Asks where to make a new vault and what to call it, makes the
     /// folder, and opens it.
     fn new_vault(&mut self) {
@@ -768,6 +807,7 @@ impl App {
             match effect {
                 Effect::ChooseVault => self.choose_vault(),
                 Effect::ChooseFolder(setting, start) => self.choose_folder(setting, start),
+                Effect::DragOut(path) => self.drag_out(&path),
                 Effect::Open(address) => beresta::platform::open(&address),
                 Effect::Reveal(path) => beresta::platform::reveal(&path),
                 Effect::Copy(text) => {
@@ -852,6 +892,27 @@ impl App {
             },
             Mode::Pages { .. } => {}
         }
+    }
+}
+
+/// The picture a file dragged out of the window carries: the app's icon,
+/// small, as PNG bytes.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn drag_image() -> Vec<u8> {
+    let icon = include_bytes!("icon/icon.png");
+    let mut small = Vec::new();
+    let encoded = image::load_from_memory(icon).ok().map(|picture| {
+        picture
+            .resize(48, 48, image::imageops::FilterType::Triangle)
+            .write_to(
+                &mut std::io::Cursor::new(&mut small),
+                image::ImageFormat::Png,
+            )
+    });
+
+    match encoded {
+        Some(Ok(())) => small,
+        _ => icon.to_vec(),
     }
 }
 

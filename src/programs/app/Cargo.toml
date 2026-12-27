@@ -37,6 +37,11 @@ rfd = "0.15"
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.17", default-features = false }
 
+# A file dragged out of the window, as the system's own drag. Its Linux
+# side needs a GTK window, which winit has not, so Linux waits.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+drag = "2.2"
+
 [dev-dependencies]
 tempfile = "3.27.0"
 
