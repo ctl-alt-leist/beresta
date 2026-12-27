@@ -36,6 +36,7 @@ pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
         .chain(crate::project::titles::issue(document))
         .chain(device_fonts)
         .chain(large_files(document))
+        .chain(nested_projects(document))
         .collect();
 
     problems
@@ -112,6 +113,36 @@ fn html_figures(document: &Document, text: &Text) -> Vec<Issue> {
                 })
         })
         .collect()
+}
+
+/// A problem for each project within the document's project, and one when
+/// the project lies within another: a project does not hold a project.
+fn nested_projects(document: &Document) -> Vec<Issue> {
+    let project = &document.project;
+    let within = project.within().into_iter().map(|inner| {
+        Issue::new(
+            project.root.join(&inner).display().to_string(),
+            format!(
+                "is a project within the project {}, which leaves it out of its contents, \
+                 history, and sync; make it a document of it, with +document.toml in place of \
+                 its .beresta/, or move it out",
+                project.root.display()
+            ),
+        )
+    });
+    let around = project.around().map(|outer| {
+        Issue::new(
+            project.root.display().to_string(),
+            format!(
+                "lies within the project {}, and a project does not hold a project; make it a \
+                 document of that one, with +document.toml in place of its .beresta/, or move \
+                 it out",
+                outer.root.display()
+            ),
+        )
+    });
+
+    within.chain(around).collect()
 }
 
 /// A problem for each file of a project that syncs held back for its size,
