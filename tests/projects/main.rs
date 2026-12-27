@@ -542,6 +542,34 @@ fn a_project_within_another_keeps_its_own_history_and_is_found_for_sync() {
 }
 
 #[test]
+fn a_project_within_a_project_is_a_problem_of_both() {
+    let root = project_of_documents();
+    let messages = |start: &Path| -> Vec<String> {
+        let document = Document::open(start, None).expect("it opens");
+        let text = beresta::document::model::Text::read(&document).expect("it reads");
+        beresta::problems::of(&document, &text)
+            .into_iter()
+            .map(|issue| format!("{}: {}", issue.origin, issue.message))
+            .collect()
+    };
+
+    let outer = messages(root.path());
+    assert!(
+        outer
+            .iter()
+            .any(|message| message.contains("Elsewhere: is a project within the project")),
+        "{outer:?}"
+    );
+    let inner = messages(&root.path().join("Elsewhere/1. Apart.md"));
+    assert!(
+        inner
+            .iter()
+            .any(|message| message.contains("lies within the project")),
+        "{inner:?}"
+    );
+}
+
+#[test]
 fn a_paper_in_a_project_is_built_as_its_own_document() {
     let root = project_of_documents();
     let paper = root.path().join("Papers/1. First");

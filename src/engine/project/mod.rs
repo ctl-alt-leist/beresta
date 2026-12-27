@@ -63,6 +63,48 @@ impl Project {
     pub fn documents(&self) -> Vec<PathBuf> {
         documents(&self.root)
     }
+
+    /// The projects within it, each by its folder. A project does not hold
+    /// another: one within is left out of this one's contents, history, and
+    /// sync, and is reported as a problem, since one folder tree with two
+    /// histories and two syncs is never what the writer means. A document,
+    /// a folder holding `+document.toml`, is how a project holds several.
+    #[must_use]
+    pub fn within(&self) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        projects_under(&self.root, Path::new(""), &mut found);
+
+        found
+    }
+
+    /// The project it lies within, when it lies within one.
+    #[must_use]
+    pub fn around(&self) -> Option<Self> {
+        self.root
+            .parent()
+            .and_then(|parent| Self::find(parent).ok())
+    }
+}
+
+/// Gathers into `found` the projects in the folder `relative` of the project
+/// at `root`, not looking within one found.
+fn projects_under(root: &Path, relative: &Path, found: &mut Vec<PathBuf>) {
+    let mut inner: Vec<PathBuf> = std::fs::read_dir(root.join(relative))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|item| item.path().is_dir())
+        .map(|item| relative.join(item.file_name()))
+        .filter(|path| paths::Membership::of(path).is_shared())
+        .collect();
+    inner.sort();
+    for path in inner {
+        if root.join(&path).join(PROJECT_DIRECTORY).is_dir() {
+            found.push(path);
+        } else {
+            projects_under(root, &path, found);
+        }
+    }
 }
 
 /// A document of a project, read from its files: its information, its
