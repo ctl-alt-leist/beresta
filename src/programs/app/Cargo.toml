@@ -24,6 +24,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 hayro = "0.10"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
+unicode-normalization = "0.1"
 
 # The desktop's window, clipboard, file watcher, and file dialog. The
 # iPad's shell supplies its own, and builds this package's library alone.

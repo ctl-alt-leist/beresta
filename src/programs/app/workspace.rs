@@ -2110,6 +2110,33 @@ impl Workspace {
         self.make_new(&folder, is_folder);
     }
 
+    /// Takes in `source`, a file or folder let go on the window from
+    /// another program: copied beside the open note, or to the top of the
+    /// vault, unnumbered, and shown in the file tree, opened if the app
+    /// shows its kind: a note, a PDF, an image. One
+    /// already in the vault is only shown, or opened.
+    pub fn let_in(&mut self, source: &Path) {
+        let folder = self
+            .note_path()
+            .and_then(|path| path.parent().map(Path::to_owned))
+            .unwrap_or_else(|| self.vault.root.clone());
+        let taken = if source.starts_with(&self.vault.root) {
+            Ok(source.to_owned())
+        } else {
+            files::copy_in(source, &folder)
+        };
+        match taken {
+            Ok(path) => {
+                self.reread_vault();
+                if is_shown(&path) {
+                    self.open(&path);
+                }
+                self.show_in_tree(&path);
+            }
+            Err(message) => self.say(message),
+        }
+    }
+
     /// Starts renaming the open note.
     pub fn rename_open(&mut self) {
         if let Some(path) = self.note_path() {
@@ -2139,13 +2166,18 @@ impl Workspace {
     fn start_rename(&mut self, path: &Path) {
         self.leave_panel();
         self.reading = None;
+        self.show_in_tree(path);
+        self.sidebar.renaming = Some(Renaming::of(path));
+    }
+
+    /// Shows the file tree with the folders down to `path` opened.
+    fn show_in_tree(&mut self, path: &Path) {
         self.sidebar.is_hidden = false;
         let folders = path.ancestors().skip(1).take_while(|folder| {
             folder.starts_with(&self.vault.root) && *folder != self.vault.root
         });
         self.sidebar.expanded.extend(folders.map(Path::to_owned));
         self.vault.read_opened(&self.sidebar.expanded);
-        self.sidebar.renaming = Some(Renaming::of(path));
     }
 
     /// Changes the name being written by `change`.
@@ -3879,6 +3911,15 @@ fn settled_title(path: &Path) -> Option<PathBuf> {
     };
 
     side.and_then(|side| titles::settle(path, Some(side)).ok().flatten())
+}
+
+/// Whether `path` is a file the app shows: a note, a PDF, or an image.
+fn is_shown(path: &Path) -> bool {
+    let is_pdf = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+
+    !path.is_dir() && (is_pdf || is_image(path) || crate::note::is_editable(path))
 }
 
 /// Whether `path` is an image the app shows: an SVG, a PNG, or a JPEG.
@@ -5726,6 +5767,39 @@ mod tests {
         assert_eq!(
             workspace.note_path(),
             Some(root.path().join("Book/Field.md"))
+        );
+    }
+
+    #[test]
+    fn a_file_let_go_on_the_window_is_copied_beside_the_open_note_and_opened() {
+        let (root, mut workspace) = workspace(&["Book/1. One.md", "Elsewhere/Loose.md"]);
+        workspace.open(&root.path().join("Book/1. One.md"));
+        let outside = tempfile::tempdir().expect("a folder");
+        let source = outside.path().join("Draft.md");
+        std::fs::write(&source, "draft").expect("written");
+        workspace.let_in(&source);
+        let copied = root.path().join("Book/Draft.md");
+        assert_eq!(
+            std::fs::read_to_string(&copied).ok().as_deref(),
+            Some("draft")
+        );
+        assert!(source.exists());
+        assert!(workspace.vault.find(&copied).is_some());
+        assert_eq!(workspace.note_path(), Some(copied));
+        workspace.let_in(&source);
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("Book/Draft 2.md"))
+        );
+        let inside = root.path().join("Elsewhere/Loose.md");
+        workspace.let_in(&inside);
+        assert_eq!(workspace.note_path(), Some(inside));
+        assert!(!root.path().join("Elsewhere/Loose 2.md").exists());
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Elsewhere"))
         );
     }
 
