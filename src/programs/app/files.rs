@@ -1,4 +1,5 @@
-//! Managing files from the sidebar: a new note or folder, a file renamed,
+//! Managing files from the sidebar: a new note or folder, a file renamed
+//! (through the engine, which mends the links to it),
 //! one moved to the Trash, one shown in the Finder, as the context menu of
 //! a row offers them.
 
@@ -148,29 +149,6 @@ pub fn make(path: &Path, is_folder: bool) -> Result<(), String> {
     made.map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Renames `from` to `to`, never over another file; a change of case alone
-/// is a rename of the same file.
-///
-/// # Errors
-///
-/// When `to` is another file that exists, or the file system refuses.
-pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
-    let is_same_file = from
-        .canonicalize()
-        .ok()
-        .zip(to.canonicalize().ok())
-        .is_some_and(|(one, two)| one == two);
-    let name = to
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-
-    if to.exists() && !is_same_file {
-        Err(format!("Rename failed: “{name}” is already there"))
-    } else {
-        std::fs::rename(from, to).map_err(|error| format!("Rename failed: {error}"))
-    }
-}
-
 /// Moves `path` to the Trash.
 ///
 /// # Errors
@@ -252,6 +230,15 @@ mod tests {
         let mut renaming = Renaming::of(&start);
         assert_eq!(renaming.field, "Start");
 
+        // The engine renames, as the workspace has it do.
+        let rename = |from: &Path, to: &Path| {
+            let name = to
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            beresta::ops::arrange::rename(from, &name.unwrap_or_default(), root.path())
+                .map(drop)
+                .map_err(|error| error.to_string())
+        };
         renaming.field = "Other".to_owned();
         let target = renaming.target().expect("a name");
         assert_eq!(target, root.path().join("Other.md"));

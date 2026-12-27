@@ -1,4 +1,4 @@
-//! `beresta move` and `beresta renumber`: arranging the files of a project
+//! `beresta move`, `beresta rename`, and `beresta renumber`: arranging the files of a project
 //! so their numerals keep the order and the links to what moved still find
 //! it, each rename and mended note said in a line.
 
@@ -40,6 +40,19 @@ pub fn move_to(
         }
     };
     let change = arrange::move_to(&item, &folder, place, &links_root(&item))?;
+    tell(&change, output)?;
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Renames `item` to `name`.
+///
+/// # Errors
+///
+/// When the rename cannot be made, or said.
+pub fn rename(item: &Path, name: &str, output: &mut impl Write) -> Result<ExitCode, Failure> {
+    let item = absolute(item);
+    let change = arrange::rename(&item, name, &links_root(&item))?;
     tell(&change, output)?;
 
     Ok(ExitCode::SUCCESS)

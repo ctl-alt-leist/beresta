@@ -66,6 +66,14 @@ enum Command {
         #[arg(long)]
         appendix: bool,
     },
+    /// Rename a note or folder, mending the links to it by path, by name,
+    /// and by title.
+    Rename {
+        /// The note or folder.
+        item: PathBuf,
+        /// Its new name; a note's `.md` may be left off.
+        name: String,
+    },
     /// Number a folder's Parts, chapters, appendices, and front matter from
     /// one without a gap, keeping their order, and mend the links to what
     /// was renamed.
@@ -428,6 +436,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             *appendix,
             &mut output,
         )?),
+        Command::Rename { item, name } => Ok(commands::arrange::rename(item, name, &mut output)?),
         Command::Renumber { folder } => Ok(commands::arrange::renumber(folder, &mut output)?),
         Command::Format { target } => {
             let mut status = ExitCode::SUCCESS;
