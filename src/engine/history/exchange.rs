@@ -13,7 +13,7 @@ use super::merge::{
 };
 use super::storage::Storage;
 use super::store::{Log, LogEntry, ObjectName, Revision, Snapshot, Store};
-use super::{History, HistoryError, SyncReport, differences, now, read_text};
+use super::{History, HistoryError, SyncReport, differences, now, now_millis, read_text};
 
 impl History {
     /// Records the folder, takes in what other devices have left in
@@ -46,7 +46,9 @@ impl History {
             // made here, which the other devices follow; the first is not.
             let entry = match log.place() {
                 None => Some(LogEntry::Place(place.to_owned())),
-                Some(last) if last != place => Some(LogEntry::Moved(now(), place.to_owned())),
+                Some(last) if last != place => {
+                    Some(LogEntry::Moved(now_millis(), place.to_owned()))
+                }
                 Some(_) => None,
             };
             if let Some(entry) = entry {

@@ -234,8 +234,9 @@ pub enum LogEntry {
     /// Where the project sits in the device's vault, from the vault's
     /// folder.
     Place(String),
-    /// The writer moved the project on the device, at this time, to this
-    /// place in its vault: what the other devices follow.
+    /// The writer moved the project on the device, at this time in
+    /// milliseconds, to this place in its vault: what the other devices
+    /// follow.
     Moved(u64, String),
 }
 

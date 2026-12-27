@@ -657,9 +657,11 @@ mod tests {
     fn a_symbol_no_font_on_every_device_holds_is_set_in_berestas_own() {
         let mut book = FontBook::new();
         let mut shaper = Shaper { book: &mut book };
+        // A face beresta carries, so on every system, that holds none of
+        // the symbols, so each falls back as it does past a face without it.
         let look = TextLook {
             font: FontChoice {
-                families: vec!["Helvetica Neue".to_owned(), "sans-serif".to_owned()],
+                families: vec!["TeX Gyre Pagella Math".to_owned()],
                 weight: 400,
                 italic: false,
             },
