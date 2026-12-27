@@ -493,6 +493,14 @@ impl App {
         }
     }
 
+    /// Lets `path`, let go on the window, into the vault.
+    fn let_in(&mut self, path: &Path) {
+        if let Mode::Workspace(workspace) = &mut self.mode {
+            workspace.let_in(path);
+        }
+        self.request_redraw();
+    }
+
     /// What an input method sends: the text it is composing, shown at the
     /// caret, and then the text it gives, typed as a key that types it would
     /// be. True when what is drawn changed.
@@ -1048,6 +1056,9 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            // A file or folder let go on the window from another program;
+            // each comes as its own event.
+            WindowEvent::DroppedFile(path) => self.let_in(&path),
             WindowEvent::CursorLeft { .. } => {
                 if let Mode::Workspace(workspace) = &mut self.mode
                     && workspace.sidebar.hover(&workspace.vault, None)

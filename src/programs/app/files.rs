@@ -1,13 +1,14 @@
 //! Managing files from the sidebar: a new note or folder, a file renamed
 //! (through the engine, which mends the links to it),
 //! one moved to the Trash, one shown in the Finder, as the context menu of
-//! a row offers them.
+//! a row offers them; and a file from elsewhere copied in.
 
 use std::path::{Path, PathBuf};
 
 use beresta::ops::arrange::{self, Place};
 use beresta::project::paths::Prefix;
 use beresta::project::roles::Role;
+use unicode_normalization::UnicodeNormalization;
 
 /// What can be done to a file or folder of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +111,8 @@ impl Renaming {
 }
 
 /// Whether `path` names a note.
-fn is_note(path: &Path) -> bool {
+#[must_use]
+pub fn is_note(path: &Path) -> bool {
     !path.is_dir() && path.extension().is_some_and(|extension| extension == "md")
 }
 
@@ -118,24 +120,73 @@ fn is_note(path: &Path) -> bool {
 /// then `Untitled 2`, and on.
 #[must_use]
 pub fn untitled(folder: &Path, is_folder: bool) -> PathBuf {
-    let name = |n: usize| {
-        let stem = if n == 1 {
-            "Untitled".to_owned()
+    let name = if is_folder { "Untitled" } else { "Untitled.md" };
+
+    free_place(folder, name)
+}
+
+/// The first free place in `folder` for a file called `name`: the name
+/// itself, then with ` 2`, ` 3`, and on, before its extension.
+#[must_use]
+pub fn free_place(folder: &Path, name: &str) -> PathBuf {
+    let named = Path::new(name);
+    let stem = named
+        .file_stem()
+        .map_or_else(|| name.into(), |stem| stem.to_string_lossy());
+    let extension = named.extension().map_or_else(String::new, |extension| {
+        format!(".{}", extension.to_string_lossy())
+    });
+    let numbered = |n: usize| {
+        if n == 1 {
+            name.to_owned()
         } else {
-            format!("Untitled {n}")
-        };
-        if is_folder {
-            stem
-        } else {
-            format!("{stem}.md")
+            format!("{stem} {n}{extension}")
         }
     };
 
     // A folder holds far fewer files than this.
     (1..100_000)
-        .map(|n| folder.join(name(n)))
+        .map(|n| folder.join(numbered(n)))
         .find(|path| !path.exists())
-        .unwrap_or_else(|| folder.join(name(1)))
+        .unwrap_or_else(|| folder.join(name))
+}
+
+/// Copies `source`, a file or a whole folder from outside the vault, into
+/// `folder` under its own name, composed, or the first free one after it,
+/// unnumbered, so it waits among the names as an aside until it is dragged
+/// into its place. The original is left where it was.
+///
+/// # Errors
+///
+/// When `source` has no name or the file system refuses.
+pub fn copy_in(source: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let copied = source
+        .file_name()
+        .map(|name| free_place(folder, &name.to_string_lossy().nfc().collect::<String>()))
+        .ok_or_else(|| format!("{} has no name to copy", source.display()))
+        .and_then(|target| {
+            copy_whole(source, &target)
+                .map(|()| target)
+                .map_err(|error| format!("Could not copy {}: {error}", source.display()))
+        });
+
+    copied
+}
+
+/// Copies the file or folder `source` to `target`, folders whole.
+fn copy_whole(source: &Path, target: &Path) -> std::io::Result<()> {
+    let result = if source.is_dir() {
+        std::fs::create_dir(target).and_then(|()| {
+            std::fs::read_dir(source)?.try_for_each(|entry| {
+                let entry = entry?;
+                copy_whole(&entry.path(), &target.join(entry.file_name()))
+            })
+        })
+    } else {
+        std::fs::copy(source, target).map(drop)
+    };
+
+    result
 }
 
 /// Makes a new empty note, or folder, at `path`, unnumbered.
@@ -271,6 +322,24 @@ pub fn moved(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_copied_in_comes_whole_under_a_free_composed_name() {
+        let outside = tempfile::tempdir().expect("a folder");
+        let source = outside.path().join("Cafe\u{301}");
+        std::fs::create_dir_all(source.join("Inner")).expect("made");
+        std::fs::write(source.join("Inner/Note.md"), "x").expect("written");
+        let vault = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(vault.path().join("Café")).expect("made");
+        let copied = copy_in(&source, vault.path()).expect("copied");
+        assert_eq!(copied, vault.path().join("Café 2"));
+        assert!(copied.join("Inner/Note.md").is_file());
+        assert!(source.join("Inner/Note.md").is_file());
+        assert_eq!(
+            free_place(vault.path(), "Figure.svg"),
+            vault.path().join("Figure.svg")
+        );
+    }
 
     #[test]
     fn a_new_name_is_the_first_untitled_one_free() {
