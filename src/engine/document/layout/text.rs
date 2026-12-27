@@ -13,9 +13,12 @@ use crate::document::layout::style::{Align, FontChoice};
 use crate::document::layout::units::Color;
 use crate::document::math::layout::MathBox;
 
-/// Faces tried for a character the chosen font lacks, in order.
-const FALLBACK_FAMILIES: [&str; 5] = [
+/// Faces tried for a character the chosen font lacks, in order: beresta's
+/// own symbols before any one device's, so a symbol looks the same on every
+/// device.
+const FALLBACK_FAMILIES: [&str; 6] = [
     "STIX Two Text",
+    "Beresta Symbols",
     "STIXGeneral",
     "Apple Symbols",
     "Arial Unicode MS",
@@ -647,6 +650,32 @@ mod tests {
             width,
             space_after,
             ..Word::new()
+        }
+    }
+
+    #[test]
+    fn a_symbol_no_font_on_every_device_holds_is_set_in_berestas_own() {
+        let mut book = FontBook::new();
+        let mut shaper = Shaper { book: &mut book };
+        let look = TextLook {
+            font: FontChoice {
+                families: vec!["Helvetica Neue".to_owned(), "sans-serif".to_owned()],
+                weight: 400,
+                italic: false,
+            },
+            size: 15.0,
+            color: Color::BLACK,
+            rise: 0.0,
+            link: None,
+        };
+        for symbol in ["❖", "❐", "☷", "◐"] {
+            let runs = shaper.shape(symbol, &look);
+            let families: Vec<Option<String>> = runs
+                .iter()
+                .map(|run| shaper.book.family(run.font))
+                .collect();
+
+            assert_eq!(families, [Some("Beresta Symbols".to_owned())], "{symbol}");
         }
     }
 

@@ -145,8 +145,10 @@ const LEXICON: [(&str, &str); 4] = [
 /// the default profiles' math, and TeX Gyre Pagella Math, under the GUST Font
 /// License; and STIX Two Math, under the SIL Open Font License. The last two
 /// set the math of journals' profiles, and macOS has the one and iPadOS
-/// neither.
-pub const FONTS: [(&str, &[u8]); 3] = [
+/// neither. Beresta Symbols, a part of `DejaVu` Sans, holds the arrows,
+/// shapes, and dingbats the app's bars draw, which no font every device has
+/// holds.
+pub const FONTS: [(&str, &[u8]); 4] = [
     (
         "NewCMMath-Regular.otf",
         include_bytes!("../../assets/fonts/defaults/NewCMMath-Regular.otf"),
@@ -159,6 +161,10 @@ pub const FONTS: [(&str, &[u8]); 3] = [
         "texgyrepagella-math.otf",
         include_bytes!("../../assets/fonts/defaults/texgyrepagella-math.otf"),
     ),
+    (
+        "BerestaSymbols.ttf",
+        include_bytes!("../../assets/fonts/defaults/BerestaSymbols.ttf"),
+    ),
 ];
 
 /// What the written-out defaults say of themselves.
@@ -167,7 +173,7 @@ const EXTERNAL_README: &str = include_str!("../../assets/profiles/external/READM
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
-const FONTS_LICENSES: [(&str, &str); 2] = [
+const FONTS_LICENSES: [(&str, &str); 3] = [
     (
         "GUST-FONT-LICENSE.txt",
         include_str!("../../assets/fonts/defaults/GUST-FONT-LICENSE.txt"),
@@ -175,6 +181,10 @@ const FONTS_LICENSES: [(&str, &str); 2] = [
     (
         "STIX-OFL.txt",
         include_str!("../../assets/fonts/defaults/STIX-OFL.txt"),
+    ),
+    (
+        "DEJAVU-LICENSE.txt",
+        include_str!("../../assets/fonts/defaults/DEJAVU-LICENSE.txt"),
     ),
 ];
 
