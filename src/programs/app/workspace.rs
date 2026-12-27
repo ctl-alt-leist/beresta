@@ -1595,7 +1595,7 @@ impl Workspace {
                     .map(Path::to_path_buf)
             });
             let folder =
-                project.map_or_else(|| pane.path.clone(), beresta::project::Document::folder);
+                project.map_or_else(|| pane.path.clone(), beresta::project::Document::target);
             (folder, relative, head)
         });
         let laid_out = target.as_ref().map(|(path, _, _)| {
@@ -3204,7 +3204,7 @@ impl Workspace {
         let document_root = self.note.as_ref().map(|pane| {
             pane.among
                 .as_ref()
-                .map_or_else(|| pane.path.clone(), |among| among.document.folder())
+                .map_or_else(|| pane.path.clone(), |among| among.document.target())
         });
         let pages_changed = self.paged.is_some()
             && document_root.is_some_and(|root| {

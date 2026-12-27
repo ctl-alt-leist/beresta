@@ -570,6 +570,57 @@ fn a_project_within_a_project_is_a_problem_of_both() {
 }
 
 #[test]
+fn a_notebook_holds_notes_each_a_document_of_its_own() {
+    let root = tempfile::tempdir().expect("a folder");
+    let notebook = root.path().join("Notebook");
+    std::fs::create_dir_all(root.path().join(".beresta")).expect("made");
+    std::fs::create_dir_all(&notebook).expect("made");
+    std::fs::write(
+        notebook.join("+document.toml"),
+        "[document]\nnotebook = true\n",
+    )
+    .expect("written");
+    for (name, label) in [("Fibers", "a"), ("Wilson Loops", "b")] {
+        std::fs::write(
+            notebook.join(format!("{name}.md")),
+            format!("# {name}\n\n$$\nx = 1\n$$ {{#{label}}}\n"),
+        )
+        .expect("written");
+    }
+    let second = notebook.join("Wilson Loops.md");
+
+    let whole = Document::open(&notebook, None).expect("it opens");
+    assert_eq!(whole.notes.len(), 2);
+    let alone = Document::open(&second, None).expect("it opens");
+    assert_eq!(note_paths(&alone), ["Notebook/Wilson Loops.md"]);
+    assert_eq!(alone.target(), second);
+    assert_eq!(
+        beresta::project::document_target(&second).ok(),
+        Some(second.clone())
+    );
+    let first_number = |note: &Path, key: &str| {
+        let document = Document::open(note, None).expect("it opens");
+        let text = beresta::document::model::Text::read(&document).expect("it reads");
+        text.references.get(key).cloned()
+    };
+    assert_eq!(
+        first_number(&second, "eq:b"),
+        first_number(&notebook.join("Fibers.md"), "eq:a"),
+        "each note is numbered from its start"
+    );
+    let builds = beresta::build::build_each(&notebook, None, beresta::build::Standing::InDocument)
+        .expect("it builds");
+    let outputs: Vec<PathBuf> = builds.into_iter().map(|build| build.output).collect();
+    assert_eq!(
+        outputs,
+        [
+            notebook.join("Fibers.pdf"),
+            notebook.join("Wilson Loops.pdf")
+        ]
+    );
+}
+
+#[test]
 fn a_paper_in_a_project_is_built_as_its_own_document() {
     let root = project_of_documents();
     let paper = root.path().join("Papers/1. First");

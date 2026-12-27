@@ -38,7 +38,7 @@ impl Scope {
 ///
 /// When the note is in no project, which has no document to build.
 pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
-    let root = beresta::project::find_document(note)
+    let root = beresta::project::document_target(note)
         .map_err(|_| format!("{} is in no project, so it has no PDF", display_name(note)))?;
 
     Ok(match scope {

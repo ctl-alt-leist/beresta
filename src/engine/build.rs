@@ -17,7 +17,7 @@ use crate::document::model::Text;
 use crate::document::render::pdf::{PdfError, PdfInfo, write_pdf};
 use crate::issues::Issue;
 use crate::project::paths::normalize;
-use crate::project::{Document, Entry, EntryKind, ProjectError};
+use crate::project::{Document, Entry, ProjectError};
 
 /// Why a build failed.
 #[derive(Debug, thiserror::Error)]
@@ -141,8 +141,7 @@ pub fn lay_out_as(
         .map_or_default(Path::to_path_buf);
     let is_part = relative != document.base;
     let entry = if is_part {
-        find_entry(&document.contents, &relative)
-            .cloned()
+        crate::project::tree::entry_at(&document.contents, &relative)
             .map(Some)
             .ok_or_else(|| BuildError::NotInDocument(relative.clone()))?
     } else {
@@ -154,7 +153,8 @@ pub fn lay_out_as(
             .map_or_default(|name| name.to_string_lossy().into_owned()),
     )
     .to_owned();
-    let is_alone = is_part && standing == Standing::Alone;
+    // A notebook's note is a document of its own wherever it is set.
+    let is_alone = is_part && (standing == Standing::Alone || document.info.notebook);
     // A part set alone is the whole of a document of its own: the project
     // pruned to it, titled by its name unless it opens with its own title.
     if let (true, Some(entry)) = (is_alone, &entry) {
@@ -214,6 +214,38 @@ pub fn build(target: &Path, profile: Option<&str>) -> Result<Build, BuildError> 
     build_as(target, profile, Standing::InDocument)
 }
 
+/// Builds `target` as [`build_as`] does, or, when it is a notebook's folder,
+/// each of its notes as the document of its own each is.
+///
+/// # Errors
+///
+/// As [`build_as`], at the first note that fails.
+pub fn build_each(
+    target: &Path,
+    profile: Option<&str>,
+    standing: Standing,
+) -> Result<Vec<Build>, BuildError> {
+    let document = Document::open(target, profile)?;
+    let is_notebook_folder = document.info.notebook && document.alone.is_none();
+    let builds = if is_notebook_folder {
+        document
+            .notes
+            .iter()
+            .map(|place| {
+                build_as(
+                    &document.project.root.join(&place.relative),
+                    profile,
+                    standing,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        vec![build_as(target, profile, standing)?]
+    };
+
+    Ok(builds)
+}
+
 /// Builds `target` as [`build`] does, part of a document set as
 /// `standing` says.
 ///
@@ -270,18 +302,6 @@ fn first_page_of(
 }
 
 /// The entry at `relative` in `entries`, searched through their directories.
-fn find_entry<'a>(entries: &'a [Entry], relative: &Path) -> Option<&'a Entry> {
-    entries.iter().find_map(|entry| {
-        if entry.relative == relative {
-            Some(entry)
-        } else if let EntryKind::Directory(children) = &entry.kind {
-            find_entry(children, relative).filter(|_| relative.starts_with(&entry.relative))
-        } else {
-            None
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
