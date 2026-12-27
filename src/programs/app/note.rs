@@ -1705,16 +1705,18 @@ mod tests {
 
     #[test]
     fn command_keys_format_and_save_and_never_type() {
+        // ⌘ on Apple's keyboards, Control elsewhere.
+        let command = crate::menus::COMMAND;
         assert_eq!(
-            action(&Key::Character("b".into()), Some("b"), Modifiers::COMMAND),
+            action(&Key::Character("b".into()), Some("b"), command),
             Action::Run(Command::Bold)
         );
         assert_eq!(
-            action(&Key::Character("s".into()), Some("s"), Modifiers::COMMAND),
+            action(&Key::Character("s".into()), Some("s"), command),
             Action::Save
         );
         assert_eq!(
-            action(&Key::Character("q".into()), Some("q"), Modifiers::COMMAND),
+            action(&Key::Character("q".into()), Some("q"), command),
             Action::Nothing
         );
     }
