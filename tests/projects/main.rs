@@ -570,6 +570,34 @@ fn a_project_within_a_project_is_a_problem_of_both() {
 }
 
 #[test]
+fn a_document_kept_in_an_auxiliary_folder_holds_its_notes() {
+    let root = tempfile::tempdir().expect("a folder");
+    let sample = root.path().join("+samples/Sample");
+    std::fs::create_dir_all(root.path().join(".beresta")).expect("made");
+    std::fs::create_dir_all(sample.join("_drafts")).expect("made");
+    std::fs::write(
+        sample.join("+document.toml"),
+        "[document]\ntitle = \"Sample\"\n",
+    )
+    .expect("written");
+    std::fs::write(sample.join("1. First.md"), "# First\n").expect("written");
+    std::fs::write(sample.join("2. Second.md"), "# Second\n").expect("written");
+    std::fs::write(sample.join("_drafts/Draft.md"), "# Draft\n").expect("written");
+    std::fs::write(root.path().join("1. Main.md"), "# Main\n").expect("written");
+
+    let document = Document::open(&sample, None).expect("it opens");
+    assert_eq!(
+        note_paths(&document),
+        [
+            "+samples/Sample/1. First.md",
+            "+samples/Sample/2. Second.md"
+        ]
+    );
+    let around = Document::open(root.path(), None).expect("it opens");
+    assert_eq!(note_paths(&around), ["1. Main.md"]);
+}
+
+#[test]
 fn a_notebook_holds_notes_each_a_document_of_its_own() {
     let root = tempfile::tempdir().expect("a folder");
     let notebook = root.path().join("Notebook");
