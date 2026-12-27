@@ -73,6 +73,12 @@ mod bar {
                 ),
             );
             append(&app, &PredefinedMenuItem::separator());
+            add(
+                &app,
+                &Entry::Item("Settings…", Choice::Settings),
+                &mut built,
+            );
+            append(&app, &PredefinedMenuItem::separator());
             append(&app, &PredefinedMenuItem::services(None));
             append(&app, &PredefinedMenuItem::separator());
             append(

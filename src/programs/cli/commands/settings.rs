@@ -51,8 +51,8 @@ fn show(settings: &Settings, output: &mut impl Write) -> Result<(), HistoryError
         format!("{:<17}{folder}{source}", setting.label())
     });
     let written = lines
-        .map(|line| writeln!(output, "{line}"))
-        .collect::<std::io::Result<()>>();
+        .into_iter()
+        .try_for_each(|line| writeln!(output, "{line}"));
 
     written.map_err(|source| HistoryError::Io {
         path: PathBuf::from("output"),

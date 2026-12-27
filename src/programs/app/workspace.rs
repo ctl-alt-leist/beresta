@@ -391,6 +391,9 @@ pub enum Effect {
         /// The profile, when not its project's own.
         profile: Option<String>,
     },
+    /// The writer is to choose the folder of a setting, starting from the
+    /// one in force.
+    ChooseFolder(beresta::history::Setting, Option<PathBuf>),
 }
 
 /// A vault open in the window.
@@ -510,6 +513,8 @@ pub enum Overlay {
     ContextMenu(ContextMenu),
     /// The card that asks what of a note to export.
     Export(crate::export::Card),
+    /// The card that shows the device's folders and sets them.
+    Settings(crate::settings::Card),
 }
 
 impl Overlay {
@@ -520,6 +525,7 @@ impl Overlay {
             Self::Devices(card) => card.items(ui, size),
             Self::ContextMenu(menu) => menu.items(ui),
             Self::Export(card) => card.items(ui, size),
+            Self::Settings(card) => card.items(ui, size),
         }
     }
 }
@@ -639,6 +645,96 @@ impl Workspace {
                 scope: card.scope,
                 profile: card.profile,
             });
+        }
+    }
+
+    /// The settings card, while it stands over the workspace.
+    #[must_use]
+    pub fn settings_card(&self) -> Option<&crate::settings::Card> {
+        match &self.overlay {
+            Some(Overlay::Settings(card)) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// The settings card, to change, while it stands over the workspace.
+    pub fn settings_card_mut(&mut self) -> Option<&mut crate::settings::Card> {
+        match &mut self.overlay {
+            Some(Overlay::Settings(card)) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// Opens the settings card over the device's settings as they are.
+    pub fn show_settings(&mut self) {
+        // Tests keep out of the device's settings, as they keep out of its log.
+        let settings = beresta::history::Settings::load()
+            .ok()
+            .filter(|_| !cfg!(test))
+            .unwrap_or_default();
+        self.overlay = Some(Overlay::Settings(crate::settings::Card::of(settings)));
+    }
+
+    /// Sets the card's `setting` to `folder`, as the folder dialog chose it,
+    /// or with none to its default, and saves the settings when it changed.
+    pub fn set_folder(&mut self, setting: beresta::history::Setting, folder: Option<&Path>) {
+        let is_changed = self
+            .settings_card_mut()
+            .is_some_and(|card| card.set(setting, folder));
+        if is_changed {
+            self.save_settings();
+        }
+    }
+
+    /// Sets the folder typed on the settings card, and saves the settings
+    /// when it changed.
+    pub fn commit_folder(&mut self) {
+        let is_changed = self
+            .settings_card_mut()
+            .is_some_and(crate::settings::Card::commit_typing);
+        if is_changed {
+            self.save_settings();
+        }
+    }
+
+    /// Saves the card's settings, what failed said on the card.
+    fn save_settings(&mut self) {
+        let saved = self
+            .settings_card()
+            .filter(|_| !cfg!(test))
+            .map(|card| card.settings.save());
+        if let (Some(Err(error)), Some(card)) = (saved, self.settings_card_mut()) {
+            card.problem = Some(error.to_string());
+        }
+    }
+
+    /// A press at `point` while the settings card stands over the
+    /// workspace: the card takes it, and one beside it closes it.
+    fn press_settings(&mut self, point: (f32, f32)) {
+        use crate::settings::Hit;
+        let size = self.size;
+        let hit = self.settings_card().map(|card| card.hit(point, size));
+        let in_force = |workspace: &Self, setting| {
+            workspace
+                .settings_card()
+                .and_then(|card| card.settings.in_force(setting))
+        };
+        if !matches!(hit, Some(Hit::Field(_))) {
+            self.commit_folder();
+        }
+        match hit {
+            Some(Hit::Field(setting)) => {
+                if let Some(card) = self.settings_card_mut() {
+                    card.start_typing(setting);
+                }
+            }
+            Some(Hit::Choose(setting)) => {
+                let start = in_force(self, setting);
+                self.effects.push(Effect::ChooseFolder(setting, start));
+            }
+            Some(Hit::Default(setting)) => self.set_folder(setting, None),
+            Some(Hit::Done | Hit::Outside) => self.overlay = None,
+            Some(Hit::Card) | None => {}
         }
     }
 
@@ -1901,8 +1997,15 @@ impl Workspace {
             Some(crate::export::Hit::Cancel | crate::export::Hit::Outside) => self.overlay = None,
             Some(crate::export::Hit::Card) | None => {}
         }
-        let is_taken =
-            menu.is_some() || is_on_renaming || is_on_devices.is_some() || export_hit.is_some();
+        let is_on_settings = self.settings_card().is_some();
+        if is_on_settings {
+            self.press_settings(point);
+        }
+        let is_taken = menu.is_some()
+            || is_on_renaming
+            || is_on_devices.is_some()
+            || export_hit.is_some()
+            || is_on_settings;
         let panel = self.quick_open().map(|panel| panel.hit(point, self.size));
         match panel {
             Some(quick_open::Hit::Row(n)) => self.choose_quick_open(n),
@@ -5801,6 +5904,70 @@ mod tests {
                 .expanded
                 .contains(&root.path().join("Elsewhere"))
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "points are scanned across a card a few hundred points wide"
+    )]
+    fn settings_shows_the_folders_and_sets_one_typed_or_chosen() {
+        use crate::settings::Hit;
+        use beresta::history::Setting;
+        let (_root, mut workspace) = workspace(&["1. One.md"]);
+        let folder = tempfile::tempdir().expect("a folder");
+        let held = &mut crate::input::tests::Held::default();
+        let none = crate::keys::Modifiers::NONE;
+        let key = |key: Key, text: Option<&str>, modifiers| Press {
+            key,
+            text: text.map(Into::into),
+            modifiers,
+        };
+
+        workspace.key(
+            &key(Key::Character(",".into()), None, crate::menus::COMMAND),
+            held,
+        );
+        assert!(workspace.settings_card().is_some());
+        let size = workspace.size;
+        let (left, top, width, height) = crate::settings::Card::frame(size);
+        let find = |workspace: &Workspace, wanted: Hit| {
+            let card = workspace.settings_card().expect("the card");
+            (0..height as usize)
+                .flat_map(|y| (0..width as usize).step_by(8).map(move |x| (x, y)))
+                .map(|(x, y)| (left + x as f32, top + y as f32))
+                .find(|point| card.hit(*point, size) == wanted)
+                .expect("on the card")
+        };
+
+        let choose = find(&workspace, Hit::Choose(Setting::ProjectsFolder));
+        workspace.press(choose, false);
+        assert!(matches!(
+            workspace.take_effects().as_slice(),
+            [Effect::ChooseFolder(Setting::ProjectsFolder, _)]
+        ));
+        let field = find(&workspace, Hit::Field(Setting::ProjectsFolder));
+        workspace.press(field, false);
+        let whole = folder.path().display().to_string();
+        let (most, last) = whole.split_at(whole.len() - 1);
+        if let Some(typing) = workspace
+            .settings_card_mut()
+            .and_then(|card| card.typing.as_mut())
+        {
+            typing.field = most.to_owned();
+        }
+        workspace.key(&key(Key::Character(last.into()), Some(last), none), held);
+        workspace.key(&key(Key::Named(NamedKey::Enter), None, none), held);
+        let card = workspace.settings_card().expect("still open");
+        assert_eq!(
+            card.settings.set_to(Setting::ProjectsFolder),
+            Some(folder.path())
+        );
+        assert_eq!(card.typing, None);
+        workspace.key(&key(Key::Named(NamedKey::Escape), None, none), held);
+        assert!(workspace.settings_card().is_none());
     }
 
     #[test]

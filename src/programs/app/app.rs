@@ -302,6 +302,19 @@ impl App {
         }
     }
 
+    /// Asks for the folder of `setting`, starting at `start`, and sets it on
+    /// the settings card.
+    fn choose_folder(&mut self, setting: beresta::history::Setting, start: Option<PathBuf>) {
+        let mut dialog = rfd::FileDialog::new().set_title(setting.label());
+        if let Some(start) = start {
+            dialog = dialog.set_directory(start);
+        }
+        if let (Some(folder), Mode::Workspace(workspace)) = (dialog.pick_folder(), &mut self.mode) {
+            workspace.set_folder(setting, Some(&folder));
+        }
+        self.request_redraw();
+    }
+
     /// Saves the open note and syncs the vault's projects on a thread of
     /// its own, the outcome coming back as a wake; one sync at a time.
     fn sync(&mut self) {
@@ -685,6 +698,7 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::ChooseVault => self.choose_vault(),
+                Effect::ChooseFolder(setting, start) => self.choose_folder(setting, start),
                 Effect::Open(address) => beresta::platform::open(&address),
                 Effect::Reveal(path) => beresta::platform::reveal(&path),
                 Effect::Copy(text) => {

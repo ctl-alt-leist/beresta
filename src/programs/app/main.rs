@@ -106,6 +106,8 @@ struct Request {
     has_profiles: bool,
     /// Whether the export card is open first, on the open note.
     has_export: bool,
+    /// Whether the settings card is open first.
+    has_settings: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -139,6 +141,8 @@ impl Request {
                 request.has_profiles = true;
             } else if argument == "--export" {
                 request.has_export = true;
+            } else if argument == "--settings" {
+                request.has_settings = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -258,6 +262,9 @@ fn main() -> ExitCode {
             if request.has_export {
                 workspace.show_export(None);
             }
+            if request.has_settings {
+                workspace.show_settings();
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -367,6 +374,7 @@ mod tests {
                 has_devices: true,
                 has_profiles: true,
                 has_export: true,
+                has_settings: false,
                 hover: Some(("[@page".to_owned(), true)),
                 drag: Some("1. Fibers".to_owned()),
             }
