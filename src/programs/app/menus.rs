@@ -102,6 +102,9 @@ pub enum Deed {
     ShowAppearance,
     /// Opens the note after the open one in its document, or the one before.
     StepNote(bool),
+    /// Makes a new folder, which the writer names, and opens it as the
+    /// vault.
+    NewVault,
     /// Saves and quits.
     Quit,
 }
@@ -199,6 +202,8 @@ pub enum Choice {
     Export,
     /// Opens the card that shows the device's folders and sets them.
     Settings,
+    /// Makes a new folder and opens it as the vault.
+    NewVault,
     /// Syncs the vault's projects now.
     SyncNow,
     /// Has the vault's projects sync when the choice says.
@@ -316,6 +321,7 @@ impl Choice {
             Self::File(action) => Deed::File(action),
             Self::Export => press("e", COMMAND),
             Self::Settings => press(",", COMMAND),
+            Self::NewVault => Deed::NewVault,
             Self::SyncNow => Deed::SyncNow,
             Self::Sync(when) => Deed::Sync(when),
             Self::ViewDevices => Deed::ViewDevices,
@@ -458,11 +464,11 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 Item("New Note", Choice::NewNote),
                 Item("New Folder", Choice::NewFolder),
-                Separator,
+                Item("New Vault…", Choice::NewVault),
                 Item("Open Note…", Choice::QuickOpen),
                 Item("Open Vault…", Choice::OpenVault),
-                Item("Close Note", Choice::Close),
                 Separator,
+                Item("Close Note", Choice::Close),
                 Item("Save", Choice::Save),
                 Item("Export…", Choice::Export),
                 Menu(

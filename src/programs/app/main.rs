@@ -108,6 +108,8 @@ struct Request {
     has_export: bool,
     /// Whether the settings card is open first.
     has_settings: bool,
+    /// Whether the welcome screen lists the recent projects remembered.
+    has_recent: bool,
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
@@ -143,6 +145,8 @@ impl Request {
                 request.has_export = true;
             } else if argument == "--settings" {
                 request.has_settings = true;
+            } else if argument == "--recent" {
+                request.has_recent = true;
             } else if argument == "--find" {
                 request.find = arguments
                     .next()
@@ -219,7 +223,13 @@ fn open(request: &Request) -> Result<App, String> {
             }
             Ok(app)
         }
-        (None, None) => Ok(App::launch(request.snapshot.is_none())),
+        (None, None) => {
+            let mut app = App::launch(request.snapshot.is_none());
+            if request.has_recent {
+                app.show_remembered_recent();
+            }
+            Ok(app)
+        }
     }
 }
 
@@ -375,6 +385,7 @@ mod tests {
                 has_profiles: true,
                 has_export: true,
                 has_settings: false,
+                has_recent: false,
                 hover: Some(("[@page".to_owned(), true)),
                 drag: Some("1. Fibers".to_owned()),
             }
