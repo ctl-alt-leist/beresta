@@ -191,9 +191,11 @@ fn footnotes_take_their_own_line_height() {
 #[test]
 fn ligatures_are_set_unless_turned_off() {
     let glyphs = |ligatures: &str| {
-        // Helvetica Neue joins fi; Times New Roman does not.
-        let profile =
-            format!("{MARGIN}[typography]\nbody_font = \"sans\"\nligatures = \"{ligatures}\"\n");
+        // Helvetica Neue joins fi, as DejaVu Sans does where it is not.
+        let profile = format!(
+            "{MARGIN}[typography]\nbody_font = \"sans\"\nligatures = \"{ligatures}\"\n\
+             [typography.fonts]\nsans = [\"Helvetica Neue\", \"DejaVu Sans\"]\n"
+        );
         pages(&profile, "fit\n")
             .iter()
             .flat_map(|page| &page.items)
