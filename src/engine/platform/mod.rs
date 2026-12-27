@@ -1,8 +1,8 @@
 //! What differs between the systems beresta runs on, in one place: the home
 //! folder, where the configuration and the state are kept, the folder
 //! projects sync through unless the writer names one, a file a provider keeps
-//! only in the cloud, showing a file in the system's file manager, opening an
-//! address, and syncing in the background. Everything else is the same code
+//! only in the cloud, showing a file in the system's file manager, moving one
+//! to its Trash, opening an address, and syncing in the background. Everything else is the same code
 //! on every system.
 //!
 //! Each rule is a method of [`System`] that reads the environment through a
@@ -226,6 +226,27 @@ pub fn bring_down(path: &Path) {
 /// shown.
 pub fn reveal(path: &Path) {
     drop(System::THIS.reveal_command(path).spawn());
+}
+
+/// Moves `path` to the system's Trash, from which the writer can put it back.
+///
+/// # Errors
+///
+/// When the Trash refuses it.
+#[cfg(not(target_os = "ios"))]
+pub fn trash(path: &Path) -> std::io::Result<()> {
+    trash::delete(path).map_err(std::io::Error::other)
+}
+
+/// iPadOS keeps no Trash an app can reach; until its shell offers one, a
+/// file is never removed in its place.
+///
+/// # Errors
+///
+/// Always, since there is no Trash.
+#[cfg(target_os = "ios")]
+pub fn trash(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("this device has no Trash"))
 }
 
 /// Opens `address` in the system's handler for it, which reports its own

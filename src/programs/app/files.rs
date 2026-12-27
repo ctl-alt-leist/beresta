@@ -134,23 +134,16 @@ pub fn untitled(folder: &Path, is_folder: bool) -> PathBuf {
         .unwrap_or_else(|| folder.join(name(1)))
 }
 
-/// Makes a new empty note, or folder, at `path`.
+/// Makes a new empty note, or folder, at `path`, unnumbered.
 ///
 /// # Errors
 ///
 /// When the file system refuses.
 pub fn make(path: &Path, is_folder: bool) -> Result<(), String> {
-    let made = if is_folder {
-        std::fs::create_dir(path)
-    } else {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map(drop)
-    };
-
-    made.map_err(|error| format!("{}: {error}", path.display()))
+    let links_root = path.parent().unwrap_or(path);
+    beresta::ops::arrange::create(path, is_folder, Place::Unnumbered, links_root)
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 /// The folder `moving` goes into, and its place there, landed as `landing`
@@ -232,30 +225,21 @@ pub fn landed_name(moving: &Path, folder: &Path, place: Place) -> String {
     shown
 }
 
-/// Moves `path` to the Trash.
+/// Moves `path` to the Trash and closes up the run it leaves, mending the
+/// links under `links_root` to the names renumbered; gives the renames.
 ///
 /// # Errors
 ///
-/// When the Trash refuses it.
-pub fn trash(path: &Path) -> Result<(), String> {
-    discard(path).map_err(|error| format!("Move to Trash failed: {error}"))
+/// When the Trash refuses it, or a name around it cannot be renumbered.
+pub fn trash(path: &Path, links_root: &Path) -> Result<beresta::ops::arrange::Change, String> {
+    beresta::ops::arrange::trash(path, links_root, discard)
+        .map_err(|error| format!("Move to Trash failed: {error}"))
 }
 
-#[cfg(all(not(test), not(target_os = "ios")))]
-fn discard(path: &Path) -> Result<(), trash::Error> {
-    trash::delete(path)
+#[cfg(not(test))]
+fn discard(path: &Path) -> std::io::Result<()> {
+    beresta::platform::trash(path)
 }
-
-/// iPadOS keeps no Trash an app can reach; until its shell offers one, a
-/// file is never removed in its place.
-#[cfg(all(not(test), target_os = "ios"))]
-fn discard(_path: &Path) -> Result<(), String> {
-    Err("this device has no Trash".to_owned())
-}
-
-// Tests reach the Trash through `discard` below, never the crate itself.
-#[cfg(all(test, not(target_os = "ios")))]
-use trash as _;
 
 /// Tests remove what they would trash, so as not to fill the Trash.
 #[cfg(test)]

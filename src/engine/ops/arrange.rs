@@ -1,11 +1,13 @@
 //! Arranging the writer's files: moving a note or folder among its siblings
 //! or into another folder, the numbered names around it renumbered so their
 //! numerals keep the order, and the links to whatever moved mended; and
-//! undoing it. The app's drag and drop and `beresta move` both arrange
+//! undoing it; and making and trashing a note or folder in its place among
+//! the names. The app's drag and drop and `beresta move` both arrange
 //! through here. A move made with the shell's own `mv` is as good to history
 //! and sync, only without the renumbering and the mended links.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::files::{FileError, write_atomically};
@@ -273,6 +275,95 @@ pub fn move_to(
     result
 }
 
+/// Makes a new empty note, or folder, at `path`, and when `place` numbers
+/// it, moves it there among its folder's names, renumbering the names after
+/// it and mending the links to them. Gives where it is and what was renamed.
+///
+/// # Errors
+///
+/// When a file is already at `path`, the file system refuses, or the move
+/// cannot be made, which takes the new file away again.
+pub fn create(
+    path: &Path,
+    is_folder: bool,
+    place: Place,
+    links_root: &Path,
+) -> Result<(PathBuf, Change), ArrangeError> {
+    let made = if path.exists() {
+        Err(ArrangeError::Taken(path.to_path_buf()))
+    } else if is_folder {
+        fs::create_dir(path).map_err(|source| FileError::new(path, source).into())
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map(drop)
+            .map_err(|source| FileError::new(path, source).into())
+    };
+    // Only a file this made is taken away again, never one already there.
+    let is_made = made.is_ok();
+    let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let placed = made.and_then(|()| match place {
+        Place::Among { .. } => move_to(path, &folder, place, links_root),
+        Place::Unnumbered => Ok(Change::default()),
+    });
+    let result = match placed {
+        Ok(change) => Ok((change.new_place(path), change)),
+        Err(error) => {
+            if is_made {
+                drop(remove(path));
+            }
+            Err(error)
+        }
+    };
+
+    result
+}
+
+/// Takes `item` away with `discard`, the system's Trash for the writer,
+/// and closes up the run it leaves, mending the links to the names
+/// renumbered; the links to what went are left, for `beresta check` to
+/// report. Gives what was renamed.
+///
+/// # Errors
+///
+/// When `item` is not there, `discard` refuses, or a name around it cannot
+/// be renumbered.
+pub fn trash(
+    item: &Path,
+    links_root: &Path,
+    discard: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<Change, ArrangeError> {
+    let mut change = Change::default();
+    let source = item.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let role = sibling_of(item).map(|sibling| sibling.division.role);
+    let trashed = role.and_then(|role| {
+        discard(item).map_err(|source| FileError::new(item, source))?;
+        let leaving: Vec<Sibling> = siblings(&source)?
+            .into_iter()
+            .filter(|sibling| sibling.division.role == role)
+            .collect();
+        let before: Vec<PathBuf> = leaving
+            .iter()
+            .flat_map(|sibling| notes_under(&sibling.path))
+            .collect();
+        rename_all(&numbered(&leaving, role, None), &mut change)?;
+        mend_links(links_root, &before, &change)
+    });
+
+    trashed.map(|edits| Change { edits, ..change })
+}
+
+/// Takes away `path`, a note or a folder just made.
+fn remove(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 /// Makes the renames of [`move_to`], recording them in `change`; gives the
 /// notes that were at or under `item`, where they were.
 fn arrange(
@@ -282,12 +373,14 @@ fn arrange(
     change: &mut Change,
 ) -> Result<Vec<PathBuf>, ArrangeError> {
     let source = item.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    if !item.exists() {
-        Err(ArrangeError::Missing(item.to_path_buf()))?;
-    }
-    if item.is_dir() && folder.starts_with(item) {
-        Err(ArrangeError::IntoItself(item.to_path_buf()))?;
-    }
+    let movable = if !item.exists() {
+        Err(ArrangeError::Missing(item.to_path_buf()))
+    } else if item.is_dir() && folder.starts_with(item) {
+        Err(ArrangeError::IntoItself(item.to_path_buf()))
+    } else {
+        Ok(())
+    };
+    movable?;
     let moving = sibling_of(item)?;
     let before = notes_under(item);
 
@@ -627,6 +720,57 @@ mod tests {
         names.sort();
 
         names
+    }
+
+    #[test]
+    fn a_note_made_at_a_number_opens_its_run_there() {
+        let folder = folder_of(&["1. One.md", "2. Two.md", "Notes.md"]);
+        let root = folder.path();
+        let place = Place::Among {
+            role: Role::Chapter,
+            position: 1,
+        };
+
+        let (made, _) = create(&root.join("New.md"), false, place, root).expect("made");
+        assert_eq!(made, root.join("2. New.md"));
+        assert_eq!(
+            names(root),
+            ["1. One.md", "2. New.md", "3. Two.md", "Notes.md"]
+        );
+        let (made, _) = create(&root.join("Figures"), true, Place::Unnumbered, root).expect("made");
+        assert!(made.is_dir());
+        assert!(matches!(
+            create(&root.join("Notes.md"), false, Place::Unnumbered, root),
+            Err(ArrangeError::Taken(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(root.join("Notes.md")).expect("kept"),
+            "Text.\n"
+        );
+    }
+
+    #[test]
+    fn a_note_trashed_closes_up_its_run_and_mends_the_links_to_the_rest() {
+        let folder = folder_of(&["1. One.md", "2. Two.md", "3. Three.md", "Links.md"]);
+        let root = folder.path();
+        std::fs::write(root.join("Links.md"), "See [[3. Three]] and [[2. Two]].\n")
+            .expect("written");
+
+        trash(&root.join("2. Two.md"), root, |path| {
+            std::fs::remove_file(path)
+        })
+        .expect("trashed");
+        assert_eq!(names(root), ["1. One.md", "2. Three.md", "Links.md"]);
+        assert_eq!(
+            std::fs::read_to_string(root.join("Links.md")).expect("read"),
+            "See [[2. Three]] and [[2. Two]].\n"
+        );
+        assert!(matches!(
+            trash(&root.join("9. Gone.md"), root, |path| std::fs::remove_file(
+                path
+            )),
+            Err(ArrangeError::Missing(_))
+        ));
     }
 
     #[test]

@@ -2179,8 +2179,10 @@ impl Workspace {
     /// it.
     fn trash(&mut self, path: &Path) {
         self.save();
-        match files::trash(path) {
-            Ok(()) => {
+        let links_root =
+            beresta::project::find_root(path).unwrap_or_else(|_| self.vault.root.clone());
+        match files::trash(path, &links_root) {
+            Ok(change) => {
                 if self.note_path().is_some_and(|open| open.starts_with(path)) {
                     self.note = None;
                     self.reading = None;
@@ -2193,7 +2195,8 @@ impl Workspace {
                 {
                     self.paged = None;
                 }
-                self.reread_vault();
+                // The names after it are renumbered, the open note among them.
+                self.follow_change(&change);
             }
             Err(message) => self.say(message),
         }
@@ -4255,6 +4258,16 @@ mod tests {
         workspace.act(FileAction::Rename, root.path());
         assert!(root.path().is_dir());
         assert!(workspace.sidebar.renaming.is_none());
+    }
+
+    #[test]
+    fn a_chapter_trashed_closes_up_its_run_and_the_open_note_follows() {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md", "3. Three.md"]);
+        workspace.open(&root.path().join("3. Three.md"));
+        choose_from_menu(&mut workspace, "2. Two", FileAction::Trash);
+
+        assert!(!root.path().join("3. Three.md").exists());
+        assert_eq!(workspace.note_path(), Some(root.path().join("2. Three.md")));
     }
 
     #[test]

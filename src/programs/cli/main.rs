@@ -82,6 +82,28 @@ enum Command {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Make a new empty note, or a folder, in its place among the names: a
+    /// numbered name takes its number's place, renumbering the names after
+    /// it and mending the links to them.
+    New {
+        /// The note, or folder, to make; `.md` is added to a note's name.
+        path: PathBuf,
+        /// Make a folder rather than a note.
+        #[arg(long)]
+        folder: bool,
+        /// Number a plain name as a chapter at this place, from 1.
+        #[arg(long)]
+        at: Option<usize>,
+        /// Number it as one of the folder's appendices.
+        #[arg(long)]
+        appendix: bool,
+    },
+    /// Move a note or folder to the Trash, renumbering the names after it
+    /// and mending the links to them.
+    Trash {
+        /// The note or folder.
+        item: PathBuf,
+    },
     /// Report problems in the project's configuration and contents.
     Check {
         #[command(flatten)]
@@ -320,6 +342,30 @@ enum Failure {
     Output(#[from] std::io::Error),
 }
 
+/// `beresta move`, `rename`, `renumber`, `new`, and `trash`.
+fn arrange_action(command: &Command, output: &mut impl Write) -> Result<ExitCode, Failure> {
+    let exit = match command {
+        Command::Move {
+            item,
+            folder,
+            at,
+            appendix,
+        } => commands::arrange::move_to(item, folder, *at, *appendix, output)?,
+        Command::Rename { item, name } => commands::arrange::rename(item, name, output)?,
+        Command::Renumber { folder } => commands::arrange::renumber(folder, output)?,
+        Command::New {
+            path,
+            folder,
+            at,
+            appendix,
+        } => commands::arrange::new(path, *folder, *at, *appendix, output)?,
+        Command::Trash { item } => commands::arrange::trash(item, output)?,
+        _ => ExitCode::SUCCESS,
+    };
+
+    Ok(exit)
+}
+
 /// `beresta sync`, in its forms.
 fn sync_action(command: &Command, output: &mut impl Write) -> Result<ExitCode, Failure> {
     let exit = match command {
@@ -424,20 +470,11 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
 
             Ok(status)
         }
-        Command::Move {
-            item,
-            folder,
-            at,
-            appendix,
-        } => Ok(commands::arrange::move_to(
-            item,
-            folder,
-            *at,
-            *appendix,
-            &mut output,
-        )?),
-        Command::Rename { item, name } => Ok(commands::arrange::rename(item, name, &mut output)?),
-        Command::Renumber { folder } => Ok(commands::arrange::renumber(folder, &mut output)?),
+        Command::Move { .. }
+        | Command::Rename { .. }
+        | Command::Renumber { .. }
+        | Command::New { .. }
+        | Command::Trash { .. } => Ok(arrange_action(command, &mut output)?),
         Command::Format { target } => {
             let mut status = ExitCode::SUCCESS;
             for (project, path) in target.documents()? {

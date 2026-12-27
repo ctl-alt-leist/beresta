@@ -38,6 +38,10 @@ usvg = { version = "0.47", default-features = false, features = ["text", "system
 deunicode = "1.6.2"
 unicode-normalization = "0.1"
 
+# The system's Trash; the iPad keeps none an app can reach.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+trash = "5"
+
 [features]
 screen = ["dep:vello", "dep:image", "dep:resvg"]
 
