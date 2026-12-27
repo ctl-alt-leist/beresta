@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use beresta::defaults::Shelf;
-use beresta::project::{ProfileSource, Project, ProjectError, find_root};
+use beresta::project::{Document, ProfileSource, ProjectError, find_root};
 use toml::Value;
 
 fn repository() -> PathBuf {
@@ -21,8 +21,8 @@ fn structure() -> PathBuf {
     repository().join("tests/projects/structure")
 }
 
-fn note_paths(project: &Project) -> Vec<String> {
-    project
+fn note_paths(document: &Document) -> Vec<String> {
+    document
         .notes
         .iter()
         .map(|place| place.relative.to_string_lossy().into_owned())
@@ -31,7 +31,7 @@ fn note_paths(project: &Project) -> Vec<String> {
 
 #[test]
 fn the_sample_compiles_its_sections_then_its_appendices() {
-    let project = Project::open(&sample(), None).unwrap();
+    let document = Document::open(&sample(), None).unwrap();
     let chapter = "The Pendulum";
     let expected: Vec<String> = [
         "1. The Simple Pendulum.md",
@@ -44,14 +44,14 @@ fn the_sample_compiles_its_sections_then_its_appendices() {
     .map(|name| format!("{chapter}/{name}"))
     .collect();
 
-    assert_eq!(note_paths(&project), expected);
-    assert_eq!(project.title(), "The Pendulum");
+    assert_eq!(note_paths(&document), expected);
+    assert_eq!(document.title(), "The Pendulum");
 }
 
 #[test]
 fn the_samples_notes_sit_in_a_plain_directory_and_its_appendices_are_lettered() {
-    let project = Project::open(&sample(), None).unwrap();
-    let places: Vec<(usize, u32, Option<char>)> = project
+    let document = Document::open(&sample(), None).unwrap();
+    let places: Vec<(usize, u32, Option<char>)> = document
         .notes
         .iter()
         .map(|place| (place.heading_offset, place.first_section, place.appendix))
@@ -81,7 +81,7 @@ fn a_project_is_found_from_any_path_inside_it() {
 
 #[test]
 fn parts_chapters_sub_chapters_front_matter_and_appendices_take_their_places() {
-    let project = Project::open(&structure(), None).unwrap();
+    let document = Document::open(&structure(), None).unwrap();
     let expected = [
         "i. Preface.md",
         "I. Foundations/1. Introduction/1. Historical Context.md",
@@ -94,26 +94,26 @@ fn parts_chapters_sub_chapters_front_matter_and_appendices_take_their_places() {
         "A. Mathematical Reference/1. Useful Integrals.md",
     ];
 
-    assert_eq!(note_paths(&project), expected);
+    assert_eq!(note_paths(&document), expected);
 }
 
 #[test]
 fn parts_add_no_heading_level_and_chapters_sub_chapters_and_appendices_do() {
-    let project = Project::open(&structure(), None).unwrap();
-    let offsets: Vec<usize> = project
+    let document = Document::open(&structure(), None).unwrap();
+    let offsets: Vec<usize> = document
         .notes
         .iter()
         .map(|place| place.heading_offset)
         .collect();
 
     assert_eq!(offsets, [0, 1, 1, 1, 1, 1, 1, 2, 1]);
-    assert_eq!(project.notes[8].appendix, Some('A'));
+    assert_eq!(document.notes[8].appendix, Some('A'));
 }
 
 #[test]
 fn auxiliary_documents_and_companion_files_stay_out_of_the_document() {
-    let project = Project::open(&structure(), None).unwrap();
-    let paths = note_paths(&project);
+    let document = Document::open(&structure(), None).unwrap();
+    let paths = note_paths(&document);
 
     assert!(
         paths
@@ -124,10 +124,10 @@ fn auxiliary_documents_and_companion_files_stay_out_of_the_document() {
 
 #[test]
 fn the_profile_comes_from_the_document_and_as_overrides_it() {
-    let book = Project::open(&structure(), None).unwrap();
-    let article = Project::open(&structure(), Some("article")).unwrap();
-    let base_size = |project: &Project| {
-        project
+    let book = Document::open(&structure(), None).unwrap();
+    let article = Document::open(&structure(), Some("article")).unwrap();
+    let base_size = |document: &Document| {
+        document
             .profile
             .setting("typography.base_size")
             .and_then(Value::as_str)
@@ -144,8 +144,8 @@ fn the_profile_comes_from_the_document_and_as_overrides_it() {
 
 #[test]
 fn the_bibliography_is_read_from_the_project_root() {
-    let project = Project::open(&structure(), None).unwrap();
-    let bibliography = project.bibliography.unwrap();
+    let document = Document::open(&structure(), None).unwrap();
+    let bibliography = document.bibliography.unwrap();
 
     assert_eq!(bibliography.references.len(), 5);
     assert_eq!(
@@ -164,19 +164,19 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
     std::fs::create_dir_all(root.join(".beresta/profiles")).unwrap();
     std::fs::write(&library, "[[papers]]\nhandle = \"page-1993\"\n").unwrap();
     std::fs::write(root.join("1. One.md"), "Text.\n").unwrap();
-    let document = |text: &str| {
+    let text = |text: &str| {
         std::fs::write(root.join("+document.toml"), text).unwrap();
-        Project::open(&root, None).unwrap()
+        Document::open(&root, None).unwrap()
     };
 
-    let project = document(&format!(
+    let document = text(&format!(
         "[document]\nprofile = \"article\"\nreferences = \"{}\"\n\n\
          [style.typography]\nbase_size = \"13pt\"\n",
         library.display()
     ));
-    assert_eq!(project.profile.name, "beresta:article");
+    assert_eq!(document.profile.name, "beresta:article");
     assert_eq!(
-        project.profile.sources,
+        document.profile.sources,
         [
             ProfileSource::Base,
             ProfileSource::Builtin(Shelf::Beresta, "article".to_owned()),
@@ -184,28 +184,32 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
         ]
     );
     assert_eq!(
-        project
+        document
             .profile
             .setting("typography.base_size")
             .and_then(Value::as_str),
         Some("13pt")
     );
-    assert_eq!(project.bibliography.map(|works| works.path), Some(library));
-    assert_eq!(project.issues, []);
+    assert_eq!(document.bibliography.map(|works| works.path), Some(library));
+    assert_eq!(document.issues, []);
 
-    let project = document("[document]\ntype = \"book\"\nreferences = \"\"\n");
-    let messages: Vec<&str> = project
+    let document = text("[document]\ntype = \"book\"\nreferences = \"\"\n");
+    let messages: Vec<&str> = document
         .issues
         .iter()
         .map(|issue| issue.message.as_str())
         .collect();
     assert_eq!(messages, ["document.type is now document.profile"]);
-    assert!(project.bibliography.is_none());
+    assert!(document.bibliography.is_none());
     std::fs::write(root.join(".beresta/book.toml"), "").unwrap();
-    let project = document("[document]\nreferences = \"../library.toml\"\n");
-    assert_eq!(project.issues.len(), 1, "a profile left loose in .beresta/");
+    let document = text("[document]\nreferences = \"../library.toml\"\n");
+    assert_eq!(
+        document.issues.len(),
+        1,
+        "a profile left loose in .beresta/"
+    );
     assert!(
-        project.bibliography.is_some(),
+        document.bibliography.is_some(),
         "a path from the project root"
     );
 }
@@ -214,12 +218,12 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
 fn every_sample_note_reads_whole() {
     use beresta::document::model::{BlockKind, read_note};
 
-    let project = Project::open(&sample(), None).unwrap();
+    let document = Document::open(&sample(), None).unwrap();
     let mut headings = [0; 6];
     let (mut equations, mut figures, mut tables, mut rules) = (0, 0, 0, 0);
 
-    for place in &project.notes {
-        let source = std::fs::read_to_string(project.root.join(&place.relative)).unwrap();
+    for place in &document.notes {
+        let source = std::fs::read_to_string(document.project.root.join(&place.relative)).unwrap();
         for block in read_note(&source).each_block() {
             match &block.kind {
                 BlockKind::Heading { level, .. } => headings[usize::from(*level) - 1] += 1,
@@ -241,12 +245,12 @@ fn every_sample_note_reads_whole() {
 
 #[test]
 fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
-    use beresta::document::model::Document;
+    use beresta::document::model::Text;
 
-    let project = Project::open(&sample(), None).unwrap();
-    let document = Document::read(&project).unwrap();
+    let document = Document::open(&sample(), None).unwrap();
+    let text = Text::read(&document).unwrap();
     let first_label = |name: &str| {
-        let note = document
+        let note = text
             .notes
             .iter()
             .find(|note| note.place.relative.ends_with(name))
@@ -262,8 +266,8 @@ fn the_sample_numbers_its_equations_within_each_note_and_by_letter() {
         first_label("b. A Gallery of Notation.md").as_deref(),
         Some("(B.1)")
     );
-    assert_eq!(document.reference_text("fig:phase-plane"), Some("Fig. 2"));
-    assert!(document.issues.is_empty(), "{:?}", document.issues);
+    assert_eq!(text.reference_text("fig:phase-plane"), Some("Fig. 2"));
+    assert!(text.issues.is_empty(), "{:?}", text.issues);
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -308,7 +312,7 @@ fn an_author_is_a_name_or_a_name_and_an_affiliation() {
             format!("[document]\nauthors = {written}\n"),
         )
         .unwrap();
-        Project::open(root.path(), None).unwrap().document.authors
+        Document::open(root.path(), None).unwrap().info.authors
     };
     let named = Author::named("Ada Byron");
     let placed = Author {
@@ -350,21 +354,21 @@ fn references_that_cannot_be_read_leave_citations_unresolved_and_say_so() {
         .join("\n");
     std::fs::write(&information, elsewhere).expect("written");
 
-    let project = Project::open(copy.path(), None).expect("it opens all the same");
-    assert!(project.bibliography.is_none());
+    let document = Document::open(copy.path(), None).expect("it opens all the same");
+    assert!(document.bibliography.is_none());
     assert!(
-        project
+        document
             .issues
             .iter()
             .any(|issue| issue.message.contains("/nowhere/on/this/device")),
         "{:?}",
-        project.issues
+        document.issues
     );
 }
 
 #[test]
 fn a_paper_in_several_notes_sets_each_note_as_a_section_and_numbers_them_through() {
-    use beresta::document::model::Document;
+    use beresta::document::model::Text;
 
     let root = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
@@ -377,17 +381,17 @@ fn a_paper_in_several_notes_sets_each_note_as_a_section_and_numbers_them_through
     write("1. Introduction.md", "# Introduction\n\n## Background\n");
     write("2. Methods.md", "## Methods\n\n### Detail\n");
     write("a. Notation.md", "# Notation\n\n$$\na = b\n$$\n");
-    let project = Project::open(root.path(), None).unwrap();
-    let document = Document::read(&project).unwrap();
+    let document = Document::open(root.path(), None).unwrap();
+    let text = Text::read(&document).unwrap();
     let headings = |name: &str| -> Vec<String> {
-        let note = document
+        let note = text
             .notes
             .iter()
             .find(|note| note.place.relative.ends_with(name))
             .unwrap();
         note.numbers.headings.values().cloned().collect()
     };
-    let offsets: Vec<usize> = document
+    let offsets: Vec<usize> = text
         .notes
         .iter()
         .map(|note| note.place.heading_offset)
@@ -494,11 +498,11 @@ fn a_project_holds_a_document_in_each_folder_with_a_document_file() {
     );
 
     // The root's document holds what no other document does.
-    let whole = Project::open(root.path(), None).expect("it is there");
+    let whole = Document::open(root.path(), None).expect("it is there");
     assert_eq!(note_paths(&whole), ["Notebook/1. Ideas.md"]);
 
     // A note opens the document around it, its paths still from the root.
-    let first = Project::open(
+    let first = Document::open(
         &root.path().join("Papers/1. First/1. Introduction.md"),
         None,
     )
@@ -506,7 +510,7 @@ fn a_project_holds_a_document_in_each_folder_with_a_document_file() {
     assert_eq!(first.base, PathBuf::from("Papers/1. First"));
     assert_eq!(note_paths(&first), ["Papers/1. First/1. Introduction.md"]);
     assert_eq!(first.title(), "The First");
-    let second = Project::open(&root.path().join("Papers/2. Second"), None).expect("it is there");
+    let second = Document::open(&root.path().join("Papers/2. Second"), None).expect("it is there");
     assert_eq!(
         second.title(),
         "Second",
@@ -514,12 +518,12 @@ fn a_project_holds_a_document_in_each_folder_with_a_document_file() {
     );
     assert_eq!(
         find_root(&root.path().join("Papers/2. Second/1. Start.md")).expect("it is there"),
-        first.root
+        first.project.root
     );
 
     // The project within keeps its own notes.
     let apart =
-        Project::open(&root.path().join("Elsewhere/1. Apart.md"), None).expect("it is there");
+        Document::open(&root.path().join("Elsewhere/1. Apart.md"), None).expect("it is there");
     assert_eq!(note_paths(&apart), ["1. Apart.md"]);
 }
 

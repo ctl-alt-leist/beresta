@@ -6,9 +6,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use beresta::document::model::Document;
+use beresta::document::model::Text;
 use beresta::history::History;
-use beresta::project::{Project, ProjectError};
+use beresta::project::{Document, ProjectError};
 use clap::{Args, Parser, Subcommand};
 
 /// Organizes, compiles, versions, and syncs beresta projects.
@@ -237,14 +237,14 @@ struct Target {
 }
 
 impl Target {
-    fn open(&self) -> Result<Project, ProjectError> {
-        Project::open(&self.path, self.profile.as_deref())
+    fn open(&self) -> Result<Document, ProjectError> {
+        Document::open(&self.path, self.profile.as_deref())
     }
 
     /// What the target reaches, each opened as its document: every
     /// document of the project when it is the project's root, else the
     /// document it is in.
-    fn documents(&self) -> Result<Vec<(Project, PathBuf)>, ProjectError> {
+    fn documents(&self) -> Result<Vec<(Document, PathBuf)>, ProjectError> {
         let root = beresta::project::find_root(&self.path)?;
         let is_root = std::path::absolute(&self.path)
             .ok()
@@ -263,7 +263,7 @@ impl Target {
         targets
             .into_iter()
             .map(|target| {
-                Project::open(&target, self.profile.as_deref()).map(|project| (project, target))
+                Document::open(&target, self.profile.as_deref()).map(|project| (project, target))
             })
             .collect()
     }
@@ -348,7 +348,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
         Command::Check { target } => {
             let mut status = ExitCode::SUCCESS;
             for (project, _) in target.documents()? {
-                let document = Document::read(&project)?;
+                let document = Text::read(&project)?;
                 if commands::check::run(&project, &document, &mut output)? != ExitCode::SUCCESS {
                     status = ExitCode::FAILURE;
                 }

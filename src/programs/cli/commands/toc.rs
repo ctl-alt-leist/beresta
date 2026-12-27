@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use beresta::project::roles::Role;
-use beresta::project::{Entry, EntryKind, Project};
+use beresta::project::{Document, Entry, EntryKind};
 
 /// The column the roles are written in.
 const ROLE_COLUMN: usize = 56;
@@ -12,16 +12,16 @@ const ROLE_COLUMN: usize = 56;
 /// Prints the document's title and its contents as an indented outline,
 /// each entry with its role. `depth` limits how deep directories open.
 pub fn run(
-    project: &Project,
+    document: &Document,
     depth: Option<usize>,
     output: &mut impl Write,
 ) -> io::Result<ExitCode> {
-    writeln!(output, "{}", project.title())?;
-    if let Some(subtitle) = &project.document.subtitle {
+    writeln!(output, "{}", document.title())?;
+    if let Some(subtitle) = &document.info.subtitle {
         writeln!(output, "{subtitle}")?;
     }
     writeln!(output)?;
-    write_entries(&project.contents, 0, false, depth, output)?;
+    write_entries(&document.contents, 0, false, depth, output)?;
 
     Ok(ExitCode::SUCCESS)
 }

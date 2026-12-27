@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use beresta::build::lay_out;
-use beresta::project::Project;
+use beresta::project::Document;
 use winit::event_loop::EventLoop;
 
 use app::{App, Mode};
@@ -173,7 +173,11 @@ fn vault_for(note: &Path, remembered: Option<&Path>) -> PathBuf {
     remembered
         .filter(|vault| note.starts_with(vault))
         .map(Path::to_owned)
-        .or_else(|| Project::open(note, None).ok().map(|project| project.root))
+        .or_else(|| {
+            Document::open(note, None)
+                .ok()
+                .map(|project| project.project.root)
+        })
         .unwrap_or(folder)
 }
 

@@ -529,7 +529,7 @@ fn citing_in_a_document_adds_to_the_nearest_references_of_its_project() {
         "[document]\n",
         "nor names one"
     );
-    let found = crate::project::Project::open(&paper, None).expect("opened");
+    let found = crate::project::Document::open(&paper, None).expect("opened");
     assert!(
         found
             .bibliography

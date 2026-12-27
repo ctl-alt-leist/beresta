@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
-use crate::document::model::{CitationStyle, Document, citation_keys};
+use crate::document::model::{CitationStyle, Text, citation_keys};
 use crate::editor::follow::key_at;
 use crate::project::Bibliography;
 
@@ -16,7 +16,7 @@ pub struct Sources<'a> {
     /// The works the project cites from.
     pub bibliography: Option<&'a Bibliography>,
     /// The project read as one document, which numbers its citations.
-    pub document: Option<&'a Document>,
+    pub document: Option<&'a Text>,
 }
 
 /// What a mark shows beside the text.

@@ -7,25 +7,21 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use beresta::document::model::Document;
+use beresta::document::model::Text;
 use beresta::issues::Issue;
-use beresta::project::Project;
+use beresta::project::Document;
 
 /// Prints the problems in the project's configuration and in its document,
 /// such as a reference that names nothing, and fails when there are any.
-pub fn run(
-    project: &Project,
-    document: &Document,
-    output: &mut impl Write,
-) -> io::Result<ExitCode> {
-    let problems = beresta::problems::of(project, document);
+pub fn run(document: &Document, text: &Text, output: &mut impl Write) -> io::Result<ExitCode> {
+    let problems = beresta::problems::of(document, text);
     let issues: Vec<&Issue> = problems.iter().collect();
     let status = if issues.is_empty() {
-        writeln!(output, "no problems in {}", project.folder().display())?;
+        writeln!(output, "no problems in {}", document.folder().display())?;
 
         ExitCode::SUCCESS
     } else {
-        write_issues(&issues, &project.root, output)?;
+        write_issues(&issues, &document.project.root, output)?;
 
         ExitCode::FAILURE
     };
@@ -64,10 +60,10 @@ mod tests {
             "Text.\n\n<figure>\n<img src=\"a.svg\">\n</figure>\n\n<div>kept</div>\n",
         )
         .expect("the note");
-        let project = Project::open(root.path(), None).expect("it opens");
-        let document = Document::read(&project).expect("it reads");
+        let document = Document::open(root.path(), None).expect("it opens");
+        let text = Text::read(&document).expect("it reads");
         let mut output = Vec::new();
-        let status = run(&project, &document, &mut output).expect("it runs");
+        let status = run(&document, &text, &mut output).expect("it runs");
         let printed = String::from_utf8(output).expect("text");
         assert!(printed.contains("1 problems"), "{printed}");
         assert!(

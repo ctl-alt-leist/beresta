@@ -13,11 +13,11 @@ use crate::document::layout::fonts::FontBook;
 use crate::document::layout::kept::Kept;
 use crate::document::layout::pages::Page;
 use crate::document::layout::style::Style;
-use crate::document::model::Document;
+use crate::document::model::Text;
 use crate::document::render::pdf::{PdfError, PdfInfo, write_pdf};
 use crate::issues::Issue;
 use crate::project::paths::normalize;
-use crate::project::{Entry, EntryKind, Project, ProjectError};
+use crate::project::{Document, Entry, EntryKind, ProjectError};
 
 /// Why a build failed.
 #[derive(Debug, thiserror::Error)]
@@ -133,15 +133,15 @@ pub fn lay_out_as(
     profile: Option<&str>,
     standing: Standing,
 ) -> Result<LaidOut, BuildError> {
-    let mut project = Project::open(target, profile)?;
+    let mut document = Document::open(target, profile)?;
     let absolute =
         std::path::absolute(target).map_or_else(|_| target.to_path_buf(), |path| normalize(&path));
     let relative = absolute
-        .strip_prefix(&project.root)
+        .strip_prefix(&document.project.root)
         .map_or_default(Path::to_path_buf);
-    let is_part = relative != project.base;
+    let is_part = relative != document.base;
     let entry = if is_part {
-        find_entry(&project.contents, &relative)
+        find_entry(&document.contents, &relative)
             .cloned()
             .map(Some)
             .ok_or_else(|| BuildError::NotInDocument(relative.clone()))?
@@ -158,40 +158,34 @@ pub fn lay_out_as(
     // A part set alone is the whole of a document of its own: the project
     // pruned to it, titled by its name unless it opens with its own title.
     if let (true, Some(entry)) = (is_alone, &entry) {
-        project.contents = vec![entry.clone()];
-        project
+        document.contents = vec![entry.clone()];
+        document
             .notes
             .retain(|place| place.relative.starts_with(&relative));
-        project.document.title = Some(name.clone());
+        document.info.title = Some(name.clone());
     }
-    let document = Document::read(&project)?;
+    let text = Text::read(&document)?;
     let scope: Vec<Entry> = entry
         .filter(|_| !is_alone)
-        .map_or_else(|| project.contents.clone(), |entry| vec![entry]);
+        .map_or_else(|| document.contents.clone(), |entry| vec![entry]);
     let is_whole = !is_part || is_alone;
 
-    let (style, mut issues) = Style::from_profile(&project.profile);
-    issues.extend(project.issues.iter().cloned());
+    let (style, mut issues) = Style::from_profile(&document.profile);
     issues.extend(document.issues.iter().cloned());
-    let mut book = FontBook::for_project(&project.root);
+    issues.extend(text.issues.iter().cloned());
+    let mut book = FontBook::for_project(&document.project.root);
     book.set_ligatures(style.text.has_ligatures);
     let mut kept = Kept::default();
     let first_page = if is_whole {
         1
     } else {
-        first_page_of(
-            &style,
-            (&mut book, &mut kept),
-            &project,
-            &document,
-            &relative,
-        )
+        first_page_of(&style, (&mut book, &mut kept), &document, &text, &relative)
     };
-    let (pages, flow_issues) = Flow::new(&style, &mut book, &mut kept, &project, &document)
+    let (pages, flow_issues) = Flow::new(&style, &mut book, &mut kept, &document, &text)
         .starting_at(first_page)
         .pages(&scope, is_whole);
     issues.extend(flow_issues);
-    let title = if is_whole { project.title() } else { name };
+    let title = if is_whole { document.title() } else { name };
 
     Ok(LaidOut {
         pages,
@@ -199,8 +193,8 @@ pub fn lay_out_as(
         book,
         style,
         title,
-        authors: project
-            .document
+        authors: document
+            .info
             .authors
             .iter()
             .map(|author| author.name.clone())
@@ -261,11 +255,11 @@ pub fn build_as(
 fn first_page_of(
     style: &Style,
     (book, kept): (&mut FontBook, &mut Kept),
-    project: &Project,
     document: &Document,
+    text: &Text,
     relative: &Path,
 ) -> usize {
-    let (pages, _) = Flow::new(style, book, kept, project, document).pages(&project.contents, true);
+    let (pages, _) = Flow::new(style, book, kept, document, text).pages(&document.contents, true);
     let found = pages.iter().position(|page| {
         page.marks
             .iter()

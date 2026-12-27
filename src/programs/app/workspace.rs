@@ -930,7 +930,7 @@ impl Workspace {
             // A figure the note draws may be one of the files changed.
             pane.kept.0.clear();
             if let Some(among) = pane.among.as_mut() {
-                among.document.measure_images_again();
+                among.text.measure_images_again();
             }
             let was_changed = paths.contains(&pane.path) && pane.take_in_disk();
             if profile_changed {
@@ -1384,15 +1384,15 @@ impl Workspace {
     /// project's root, or a folder holding `+document.toml`; none for any
     /// other folder, or a document with no notes.
     fn first_note_of(&self, folder: &Path) -> Option<PathBuf> {
-        let project = beresta::project::Project::open(folder, self.profile.as_deref()).ok();
+        let project = beresta::project::Document::open(folder, self.profile.as_deref()).ok();
 
         project
-            .filter(|project| project.root.join(&project.base) == folder)
+            .filter(|project| project.project.root.join(&project.base) == folder)
             .and_then(|project| {
                 project
                     .notes
                     .first()
-                    .map(|place| project.root.join(&place.relative))
+                    .map(|place| project.project.root.join(&place.relative))
             })
     }
 
@@ -1486,7 +1486,10 @@ impl Workspace {
         let height = self.visible_height();
         let written = self.note.as_mut().map(|pane| {
             pane.place_at(offset, height);
-            let root = pane.among.as_ref().map(|among| among.project.root.clone());
+            let root = pane
+                .among
+                .as_ref()
+                .map(|among| among.document.project.root.clone());
             root.and_then(|root| pane.path.strip_prefix(root).ok().map(Path::to_path_buf))
         });
         let paged = self
@@ -1583,16 +1586,16 @@ impl Workspace {
     pub fn show_pages(&mut self) {
         self.save();
         let target = self.note.as_ref().map(|pane| {
-            let project = pane.among.as_ref().map(|among| &among.project);
+            let project = pane.among.as_ref().map(|among| &among.document);
             let head = pane.editor.selection().main().head;
             let relative = project.and_then(|project| {
                 pane.path
-                    .strip_prefix(&project.root)
+                    .strip_prefix(&project.project.root)
                     .ok()
                     .map(Path::to_path_buf)
             });
             let folder =
-                project.map_or_else(|| pane.path.clone(), beresta::project::Project::folder);
+                project.map_or_else(|| pane.path.clone(), beresta::project::Document::folder);
             (folder, relative, head)
         });
         let laid_out = target.as_ref().map(|(path, _, _)| {
@@ -1957,13 +1960,13 @@ impl Workspace {
     fn spelling_sources(&self) -> Sources {
         let project = self.note.as_ref().and_then(|pane| pane.among.as_ref());
         let root = project
-            .map(|among| &among.project.root)
+            .map(|among| &among.document.project.root)
             .filter(|root| root.join(PROJECT_DIRECTORY).is_dir());
 
         Sources {
             project_lexicon: root.map(|root| root.join(PROJECT_DIRECTORY).join(LEXICON_DIRECTORY)),
             references: project
-                .and_then(|among| among.project.bibliography.as_ref())
+                .and_then(|among| among.document.bibliography.as_ref())
                 .map(|bibliography| bibliography.path.clone()),
         }
     }
@@ -2278,7 +2281,9 @@ impl Workspace {
             Some((path, offset)) => {
                 let on_pages = |workspace: &Self| {
                     let root = workspace.note.as_ref().and_then(|pane| {
-                        pane.among.as_ref().map(|among| among.project.root.clone())
+                        pane.among
+                            .as_ref()
+                            .map(|among| among.document.project.root.clone())
                     });
                     let relative =
                         root.and_then(|root| path.strip_prefix(&root).ok().map(Path::to_path_buf));
@@ -2668,10 +2673,10 @@ impl Workspace {
         let note = self.note.as_ref().map(|pane| pane.path.clone());
         self.work.start(move || {
             let found = note.and_then(|path| {
-                let project = beresta::project::Project::open(&path, None).ok()?;
-                let document = beresta::document::model::Document::read(&project).ok()?;
+                let project = beresta::project::Document::open(&path, None).ok()?;
+                let document = beresta::document::model::Text::read(&project).ok()?;
                 let problems = beresta::problems::of(&project, &document);
-                Some((problems, project.root))
+                Some((problems, project.project.root))
             });
             crate::work::Done::Problems {
                 asked,
@@ -3199,7 +3204,7 @@ impl Workspace {
         let document_root = self.note.as_ref().map(|pane| {
             pane.among
                 .as_ref()
-                .map_or_else(|| pane.path.clone(), |among| among.project.folder())
+                .map_or_else(|| pane.path.clone(), |among| among.document.folder())
         });
         let pages_changed = self.paged.is_some()
             && document_root.is_some_and(|root| {

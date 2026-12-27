@@ -12,15 +12,15 @@ use beresta::defaults;
 use beresta::document::layout::fonts::{self, FontBook, FontOrigin};
 use beresta::document::layout::style::Style;
 use beresta::project::profile::available;
-use beresta::project::{ProfileSource, Project};
+use beresta::project::{Document, ProfileSource};
 
 use super::shown;
 
 /// Prints how the project is configured.
-pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
-    let root = &project.root;
-    let profile = &project.profile;
-    let document = &project.document;
+pub fn run(document: &Document, output: &mut impl Write) -> io::Result<ExitCode> {
+    let root = &document.project.root;
+    let profile = &document.profile;
+    let text = &document.info;
     let profiles = available(root);
     // The defaults are read from beresta itself; one not written out is only
     // not there to read.
@@ -79,12 +79,12 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
     writeln!(
         output,
         "title         {}",
-        document.title.as_deref().unwrap_or("(none)")
+        text.title.as_deref().unwrap_or("(none)")
     )?;
-    if let Some(subtitle) = &document.subtitle {
+    if let Some(subtitle) = &text.subtitle {
         writeln!(output, "subtitle      {subtitle}")?;
     }
-    let authors: Vec<String> = document
+    let authors: Vec<String> = text
         .authors
         .iter()
         .map(|author| match &author.affiliation {
@@ -93,10 +93,10 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         })
         .collect();
     writeln!(output, "authors       {}", authors.join(", "))?;
-    if let Some(date) = &document.date {
+    if let Some(date) = &text.date {
         writeln!(output, "date          {date}")?;
     }
-    match &project.bibliography {
+    match &document.bibliography {
         Some(bibliography) => writeln!(
             output,
             "bibliography  {} ({} works)",
@@ -106,8 +106,8 @@ pub fn run(project: &Project, output: &mut impl Write) -> io::Result<ExitCode> {
         None => writeln!(output, "bibliography  (none)")?,
     }
     super::check::write_issues(
-        &project.issues.iter().collect::<Vec<_>>(),
-        &project.root,
+        &document.issues.iter().collect::<Vec<_>>(),
+        &document.project.root,
         output,
     )?;
 

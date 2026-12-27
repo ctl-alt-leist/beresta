@@ -20,14 +20,14 @@ use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
 use crate::document::model::{
-    Block, BlockKind, CitationStyle, Document, DocumentNote, Inline, InlineKind, lone_image,
+    Block, BlockKind, CitationStyle, DocumentNote, Inline, InlineKind, Text, lone_image,
 };
 use crate::document::tex::parse::parse;
 use crate::document::tex::passes::apply_row_gap;
 use crate::issues::Issue;
 use crate::project::images::Image;
 use crate::project::roles::{Role, title_of};
-use crate::project::{Author, Entry, EntryKind, Project};
+use crate::project::{Author, Document, Entry, EntryKind};
 
 /// The gap between a reference's label and its text, in ems: LaTeX's
 /// `\labelsep`. The editor's list of references keeps the same gap.
@@ -71,8 +71,8 @@ struct Frame {
 pub struct Flow<'a> {
     style: &'a Style,
     setter: Setter<'a>,
-    project: &'a Project,
     document: &'a Document,
+    text: &'a Text,
     slices: Vec<Slice>,
     pending_space: f32,
     /// Footnotes no line carries to the foot of a page, set at the end.
@@ -111,8 +111,8 @@ impl<'a> Flow<'a> {
         style: &'a Style,
         book: &'a mut FontBook,
         kept: &'a mut Kept,
-        project: &'a Project,
         document: &'a Document,
+        text: &'a Text,
     ) -> Self {
         let (math_font, missing) = math_font(style, book);
         let issues = missing.into_iter().collect();
@@ -124,8 +124,8 @@ impl<'a> Flow<'a> {
                 kept,
                 hyphenates: style.text.hyphenates,
             },
-            project,
             document,
+            text,
             slices: Vec::new(),
             pending_space: 0.0,
             footnotes: Vec::new(),
@@ -185,7 +185,7 @@ impl<'a> Flow<'a> {
         } else {
             self.byline_pending = true;
             if has_title_page && !self.opens_with_title() {
-                let title = self.project.title();
+                let title = self.document.title();
                 self.heading_text(&title, 1);
                 self.set_byline(self.column());
             }
@@ -250,7 +250,7 @@ impl<'a> Flow<'a> {
     }
 
     fn title_page(&mut self) {
-        let info = &self.project.document;
+        let info = &self.document.info;
         let headings = &self.style.headings;
         let look = |size: f32, font: &FontChoice| TextLook {
             font: font.clone(),
@@ -259,7 +259,7 @@ impl<'a> Flow<'a> {
             rise: 0.0,
             link: None,
         };
-        let title = self.project.title();
+        let title = self.document.title();
         let title_look = look(headings.title_size, &headings.font);
         let mut lines = vec![(words(&title, &title_look), headings.title_size)];
         if let Some(subtitle) = &info.subtitle {
@@ -278,7 +278,7 @@ impl<'a> Flow<'a> {
     /// Whether the first note opens with a title of its own, a heading of
     /// the first level, which the authors are set under.
     fn opens_with_title(&self) -> bool {
-        self.document.notes.first().is_some_and(|note| {
+        self.text.notes.first().is_some_and(|note| {
             note.note.blocks.first().is_some_and(|block| {
                 matches!(block.kind, BlockKind::Heading { level, .. }
                     if usize::from(level) + note.place.heading_offset == 1)
@@ -289,8 +289,8 @@ impl<'a> Flow<'a> {
     /// The authors and their affiliations, set in `frame` aligned as titles
     /// are, if they are still to be set.
     fn set_byline(&mut self, frame: Frame) {
-        let project = self.project;
-        if std::mem::take(&mut self.byline_pending) && !project.document.authors.is_empty() {
+        let document = self.document;
+        if std::mem::take(&mut self.byline_pending) && !document.info.authors.is_empty() {
             let name_look = self.body_look();
             let affiliation_look = TextLook {
                 font: name_look.font.italic(),
@@ -299,7 +299,7 @@ impl<'a> Flow<'a> {
             };
             let align = self.style.headings.levels[0].align;
             let line_height = self.style.text.line_height;
-            for line in byline(&project.document.authors, &name_look, &affiliation_look) {
+            for line in byline(&document.info.authors, &name_look, &affiliation_look) {
                 self.lines(&line, frame, 0.0, align, line_height, true);
             }
             self.space(self.style.headings.space_after);
@@ -400,7 +400,7 @@ impl<'a> Flow<'a> {
                 }
                 EntryKind::Note => {
                     let found = self
-                        .document
+                        .text
                         .notes
                         .iter()
                         .find(|note| note.place.relative == entry.relative);
@@ -419,7 +419,7 @@ impl<'a> Flow<'a> {
         }
         self.origin = note.place.relative.display().to_string();
         let directory = note.place.relative.parent().unwrap_or(Path::new(""));
-        let note_directory = self.project.root.join(directory);
+        let note_directory = self.document.project.root.join(directory);
         let frame = self.column();
         let indents_after_heading = self.style.text.indent_after_heading;
         let mut indents_next = false;
@@ -857,7 +857,7 @@ impl<'a> Flow<'a> {
     /// `frame` at `width` of it, or the profile's figure width, and no
     /// taller than three quarters of the text.
     fn image(&mut self, image: &str, width: Option<f64>, directory: &Path, frame: Frame) {
-        match self.document.images.get(image, directory).cloned() {
+        match self.text.images.get(image, directory).cloned() {
             Some(Image {
                 path,
                 size: dimensions,
@@ -1266,9 +1266,9 @@ impl<'a> Flow<'a> {
     /// where it was cited.
     fn references_section(&mut self) {
         let mut cited = std::mem::take(&mut self.cited);
-        match self.document.citation_style {
+        match self.text.citation_style {
             CitationStyle::Numbered => cited.sort_by_key(|key| {
-                self.document
+                self.text
                     .citation_numbers
                     .get(key)
                     .copied()
@@ -1277,7 +1277,7 @@ impl<'a> Flow<'a> {
             CitationStyle::Key => cited.sort(),
         }
         let listed: Vec<(String, String)> =
-            self.project
+            self.document
                 .bibliography
                 .as_ref()
                 .map_or_else(Vec::new, |bibliography| {
@@ -1286,14 +1286,14 @@ impl<'a> Flow<'a> {
                         .filter_map(|key| {
                             bibliography
                                 .get(key)
-                                .map(|work| (self.document.citation_label(key), work.describe()))
+                                .map(|work| (self.text.citation_label(key), work.describe()))
                         })
                         .collect()
                 });
 
         if !listed.is_empty() {
             let heading = self
-                .project
+                .document
                 .profile
                 .setting("bibliography.references_heading_text")
                 .and_then(toml::Value::as_str)
@@ -1346,8 +1346,8 @@ impl<'a> Flow<'a> {
 
     /// The number footnote `label` prints with, the document's.
     fn footnote_number(&mut self, label: &str) -> usize {
-        let numbered = self.document.footnote_numbers.len();
-        let known = self.document.footnote_numbers.get(label).copied();
+        let numbered = self.text.footnote_numbers.len();
+        let known = self.text.footnote_numbers.get(label).copied();
 
         known.unwrap_or_else(|| {
             let position = self.unnumbered.iter().position(|mark| mark == label);
@@ -1361,9 +1361,9 @@ impl<'a> Flow<'a> {
 
     /// The label of the footnote numbered `number`.
     fn footnote_label(&self, number: usize) -> Option<&String> {
-        let numbered = self.document.footnote_numbers.len();
+        let numbered = self.text.footnote_numbers.len();
         let known = self
-            .document
+            .text
             .footnote_numbers
             .iter()
             .find(|(_, n)| **n == number)
@@ -1383,7 +1383,7 @@ impl<'a> Flow<'a> {
     /// The pieces of a citation of `keys`, each key's words leading to it.
     fn cite_pieces(&mut self, keys: &[String], look: &TextLook) -> Vec<Piece> {
         let accent = self.accent_look(look);
-        let cited = words(&self.document.citation_text(keys), &accent);
+        let cited = words(&self.text.citation_text(keys), &accent);
         let n_words = cited
             .iter()
             .filter(|piece| matches!(piece, Piece::Text(..)))

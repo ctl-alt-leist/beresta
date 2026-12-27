@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use beresta::document::format::{lint, wrap};
-use beresta::project::Project;
+use beresta::project::Document;
 
 /// Wraps the paragraphs of every note at or under `target` to the
 /// project's line length and mends what the profile's checks can, writing
@@ -16,24 +16,24 @@ use beresta::project::Project;
 /// # Errors
 ///
 /// When a note cannot be read or written, or the output written to.
-pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Result<ExitCode> {
-    let width = project.line_length();
-    let rules = lint::Rules::from_profile(&project.profile);
+pub fn run(document: &Document, target: &Path, output: &mut impl Write) -> io::Result<ExitCode> {
+    let width = document.line_length();
+    let rules = lint::Rules::from_profile(&document.profile);
     let target = std::path::absolute(target)?;
     let mut changed = Vec::new();
     // A document of one note takes its title from whichever of its two
     // titles was edited last.
     let titled =
-        beresta::project::titles::settle(&project.folder(), None).map_err(io::Error::other)?;
+        beresta::project::titles::settle(&document.folder(), None).map_err(io::Error::other)?;
     changed.extend(titled.and_then(|path| {
-        path.strip_prefix(&project.root)
+        path.strip_prefix(&document.project.root)
             .ok()
             .map(|path| path.display().to_string())
     }));
 
-    for place in &project.notes {
-        let path = project.root.join(&place.relative);
-        if path.starts_with(&target) || target == project.root {
+    for place in &document.notes {
+        let path = document.project.root.join(&place.relative);
+        if path.starts_with(&target) || target == document.project.root {
             let source = std::fs::read_to_string(&path)?;
             let wrapped = lint::fix(&wrap::wrap(&source, width), &rules);
             if wrapped != source {
@@ -64,7 +64,7 @@ pub fn run(project: &Project, target: &Path, output: &mut impl Write) -> io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use beresta::document::model::Document;
+    use beresta::document::model::Text;
 
     #[test]
     fn format_wraps_what_check_reports_and_check_is_then_quiet() {
@@ -77,30 +77,29 @@ mod tests {
         .expect("the profile");
         let note = root.path().join("Note.md");
         std::fs::write(&note, "# Title\n\none two three four\n").expect("the note");
-        let check = |project: &Project| {
-            let document = Document::read(project).expect("it reads");
+        let check = |document: &Document| {
+            let text = Text::read(document).expect("it reads");
             let mut output = Vec::new();
-            let _status =
-                super::super::check::run(project, &document, &mut output).expect("it runs");
+            let _status = super::super::check::run(document, &text, &mut output).expect("it runs");
             String::from_utf8(output).expect("text")
         };
-        let project = Project::open(root.path(), None).expect("it opens");
+        let document = Document::open(root.path(), None).expect("it opens");
         assert!(
-            check(&project).contains("Note.md:3: the line runs past 12"),
+            check(&document).contains("Note.md:3: the line runs past 12"),
             "{}",
-            check(&project)
+            check(&document)
         );
 
         let mut output = Vec::new();
-        let _status = run(&project, root.path(), &mut output).expect("it runs");
+        let _status = run(&document, root.path(), &mut output).expect("it runs");
         assert_eq!(
             std::fs::read_to_string(&note).expect("read"),
             "# Title\n\none two\nthree four\n"
         );
         assert!(
-            check(&project).contains("no problems"),
+            check(&document).contains("no problems"),
             "{}",
-            check(&project)
+            check(&document)
         );
     }
 }

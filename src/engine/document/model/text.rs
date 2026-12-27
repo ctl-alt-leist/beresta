@@ -17,7 +17,7 @@ use crate::document::model::{
 };
 use crate::issues::Issue;
 use crate::project::images::Images;
-use crate::project::{NotePlace, Project, ProjectError};
+use crate::project::{Document, NotePlace, ProjectError};
 
 /// The prefixes of keys that refer into the document rather than to the bibliography.
 const DOCUMENT_REFERENCE_PREFIXES: [&str; 2] = ["eq:", "fig:"];
@@ -77,7 +77,7 @@ pub struct DocumentNote {
 
 /// The project's notes read as one document.
 #[derive(Clone, Debug)]
-pub struct Document {
+pub struct Text {
     /// The notes, in document order.
     pub notes: Vec<DocumentNote>,
     /// What each reference key prints, from every note: `eq:gauss` to "Eq. (2.3)".
@@ -134,7 +134,7 @@ fn settle_offset(note: &mut DocumentNote, is_alone: bool, first_level: usize) {
     };
 }
 
-impl Document {
+impl Text {
     /// How a citation of the work `key` prints, and the list of references
     /// labels it: its number or its key, in brackets.
     #[must_use]
@@ -155,15 +155,15 @@ impl Document {
     /// # Errors
     ///
     /// When a note cannot be read.
-    pub fn read(project: &Project) -> Result<Self, ProjectError> {
-        let numbering = NumberingSettings::from_profile(&project.profile);
-        let first_level = first_level(&project.profile);
-        let is_alone = project.notes.len() == 1;
+    pub fn read(document: &Document) -> Result<Self, ProjectError> {
+        let numbering = NumberingSettings::from_profile(&document.profile);
+        let first_level = first_level(&document.profile);
+        let is_alone = document.notes.len() == 1;
         let mut counts = Counts::default();
-        let mut notes = Vec::with_capacity(project.notes.len());
+        let mut notes = Vec::with_capacity(document.notes.len());
 
-        for place in &project.notes {
-            let path = project.root.join(&place.relative);
+        for place in &document.notes {
+            let path = document.project.root.join(&place.relative);
             let source = std::fs::read_to_string(&path)
                 .map_err(|source| ProjectError::Read { path, source })?;
             let mut document_note = DocumentNote {
@@ -188,24 +188,24 @@ impl Document {
         let citation_numbers = number_citations(&notes);
         let footnote_numbers =
             number_footnotes(notes.iter().map(|document_note| &document_note.note));
-        let mut document = Self {
+        let mut text = Self {
             notes,
             references,
             numbering,
-            citation_style: CitationStyle::from_profile(&project.profile),
+            citation_style: CitationStyle::from_profile(&document.profile),
             citation_numbers,
             footnote_numbers,
             first_level,
             issues: Vec::new(),
             images: Images::default(),
-            root: project.root.clone(),
+            root: document.project.root.clone(),
         };
-        document.issues = document.check_citations(project);
-        for index in 0..document.notes.len() {
-            document.find_images(index);
+        text.issues = text.check_citations(document);
+        for index in 0..text.notes.len() {
+            text.find_images(index);
         }
 
-        Ok(document)
+        Ok(text)
     }
 
     /// The place of the note at `relative`, within the project, among the
@@ -382,11 +382,12 @@ impl Document {
             })
     }
 
-    fn check_citations(&self, project: &Project) -> Vec<Issue> {
+    fn check_citations(&self, document: &Document) -> Vec<Issue> {
         let mut issues = Vec::new();
 
         for document_note in &self.notes {
-            let origin = project
+            let origin = document
+                .project
                 .root
                 .join(&document_note.place.relative)
                 .display()
@@ -398,7 +399,7 @@ impl Document {
                 let is_found = if is_document_reference {
                     self.reference_text(&key).is_some()
                 } else {
-                    project
+                    document
                         .bibliography
                         .as_ref()
                         .is_some_and(|bibliography| bibliography.references.contains_key(&key))
@@ -571,7 +572,7 @@ mod tests {
 
     /// A project holding `notes`, each a name and its text, numbered by
     /// the default profile.
-    fn project(notes: &[(&str, &str)]) -> (tempfile::TempDir, Project) {
+    fn document(notes: &[(&str, &str)]) -> (tempfile::TempDir, Document) {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
@@ -582,9 +583,9 @@ mod tests {
         for (name, text) in notes {
             std::fs::write(root.path().join(name), text).expect("the note is written");
         }
-        let project = Project::open(root.path(), None).expect("the project opens");
+        let document = Document::open(root.path(), None).expect("the project opens");
 
-        (root, project)
+        (root, document)
     }
 
     const EQUATION: &str = "$$\nx = 1\n$$\n";
@@ -605,72 +606,69 @@ mod tests {
 
     #[test]
     fn works_are_cited_by_key_or_numbered_in_the_order_first_cited() {
-        let (_root, project) = project(&[
+        let (_root, document) = document(&[
             ("1. One.md", "See [@b-2000], then [@a-1999; @b-2000].\n"),
             ("2. Two.md", "Later [@c-2001] and [@a-1999].\n"),
         ]);
-        let mut document = Document::read(&project).expect("it reads");
+        let mut text = Text::read(&document).expect("it reads");
         let keys =
             |keys: &[&str]| -> Vec<String> { keys.iter().map(|key| (*key).to_owned()).collect() };
-        assert_eq!(document.citation_style, CitationStyle::Key);
+        assert_eq!(text.citation_style, CitationStyle::Key);
         assert_eq!(
-            document.citation_text(&keys(&["a-1999", "b-2000"])),
+            text.citation_text(&keys(&["a-1999", "b-2000"])),
             "[a-1999; b-2000]"
         );
-        document.citation_style = CitationStyle::Numbered;
-        assert_eq!(document.citation_numbers["b-2000"], 1);
-        assert_eq!(document.citation_numbers["a-1999"], 2);
-        assert_eq!(document.citation_numbers["c-2001"], 3);
-        assert_eq!(
-            document.citation_text(&keys(&["c-2001", "a-1999"])),
-            "[2, 3]"
-        );
-        document.take_source(0, "First [@a-1999].\n");
-        assert_eq!(document.citation_numbers["a-1999"], 1);
-        assert_eq!(document.citation_numbers["c-2001"], 2);
-        assert!(!document.citation_numbers.contains_key("b-2000"));
+        text.citation_style = CitationStyle::Numbered;
+        assert_eq!(text.citation_numbers["b-2000"], 1);
+        assert_eq!(text.citation_numbers["a-1999"], 2);
+        assert_eq!(text.citation_numbers["c-2001"], 3);
+        assert_eq!(text.citation_text(&keys(&["c-2001", "a-1999"])), "[2, 3]");
+        text.take_source(0, "First [@a-1999].\n");
+        assert_eq!(text.citation_numbers["a-1999"], 1);
+        assert_eq!(text.citation_numbers["c-2001"], 2);
+        assert!(!text.citation_numbers.contains_key("b-2000"));
     }
 
     #[test]
     fn a_reference_finds_the_note_and_the_place_its_figure_or_equation_is_written() {
         let two = "Words.\n\n$$\ny = 2\n$$\n{#later}\n\n::: figure ray.svg\n\nA ray.\n\n:::\n";
-        let (_root, project) = project(&[("1. One.md", "First.\n"), ("2. Two.md", two)]);
-        let document = Document::read(&project).expect("it reads");
+        let (_root, document) = document(&[("1. One.md", "First.\n"), ("2. Two.md", two)]);
+        let text = Text::read(&document).expect("it reads");
         assert_eq!(
-            document.reference_place("eq:later"),
+            text.reference_place("eq:later"),
             Some((1, two.find("$$").expect("the display")))
         );
         let figure = Some((1, two.find(":::").expect("the figure")));
-        assert_eq!(document.reference_place("fig:ray"), figure);
-        assert_eq!(document.reference_place("fig:ray.svg"), figure);
-        assert_eq!(document.reference_place("eq:nowhere"), None);
+        assert_eq!(text.reference_place("fig:ray"), figure);
+        assert_eq!(text.reference_place("fig:ray.svg"), figure);
+        assert_eq!(text.reference_place("eq:nowhere"), None);
     }
 
     #[test]
     fn a_note_read_from_its_edited_source_numbers_the_notes_after_it_again() {
-        let (_root, project) = project(&[
+        let (_root, document) = document(&[
             ("1. One.md", EQUATION),
             ("2. Two.md", "$$\ny = 2\n$$\n{#later}\n"),
         ]);
-        let mut document = Document::read(&project).expect("it reads");
-        let before = document.reference_text("eq:later").map(str::to_owned);
-        let index = document
+        let mut text = Text::read(&document).expect("it reads");
+        let before = text.reference_text("eq:later").map(str::to_owned);
+        let index = text
             .index_of(std::path::Path::new("1. One.md"))
             .expect("the note");
         assert_eq!(index, 0);
-        document.take_source(index, &format!("{EQUATION}\n{EQUATION}"));
-        let after = document.reference_text("eq:later").map(str::to_owned);
+        text.take_source(index, &format!("{EQUATION}\n{EQUATION}"));
+        let after = text.reference_text("eq:later").map(str::to_owned);
         assert!(before.is_some() && after.is_some());
         assert_ne!(before, after);
-        assert_eq!(document.notes[0].source, format!("{EQUATION}\n{EQUATION}"));
+        assert_eq!(text.notes[0].source, format!("{EQUATION}\n{EQUATION}"));
         let fresh = {
             std::fs::write(
-                project.root.join("1. One.md"),
+                document.project.root.join("1. One.md"),
                 format!("{EQUATION}\n{EQUATION}"),
             )
             .expect("written");
-            Document::read(&project).expect("it reads")
+            Text::read(&document).expect("it reads")
         };
-        assert_eq!(document.references, fresh.references);
+        assert_eq!(text.references, fresh.references);
     }
 }

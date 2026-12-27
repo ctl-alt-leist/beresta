@@ -19,7 +19,7 @@ use beresta::document::layout::kept::Kept;
 use beresta::document::layout::pages::Item;
 use beresta::document::layout::style::Style;
 use beresta::document::layout::units::Color;
-use beresta::document::model::{CitationStyle, Document};
+use beresta::document::model::{CitationStyle, Text};
 use beresta::editor::asides::{self, Aside, Sources};
 use beresta::editor::completion::Names;
 use beresta::editor::follow::{self, Destination};
@@ -29,7 +29,7 @@ use beresta::editor::{Command, Editor, Unit, text};
 use beresta::project::images::reachable_images;
 
 use crate::completing::Completing;
-use beresta::project::Project;
+use beresta::project::Document;
 use beresta::project::profile::{self, Listed, Profile};
 use beresta::project::titles;
 
@@ -175,10 +175,10 @@ fn profiles_of(path: &Path) -> Vec<Listed> {
 /// What a note is set among: its project, the project read as one
 /// document, and the note's place in it.
 pub struct Among {
-    /// The project.
-    pub project: Project,
-    /// The project read as one document, the open note as it is edited.
+    /// The document the note belongs to, read from its files.
     pub document: Document,
+    /// The document's text, the open note as it is edited.
+    pub text: Text,
     /// The note's place among the document's notes.
     pub index: usize,
 }
@@ -194,23 +194,23 @@ fn style_for(path: &Path, chosen: Option<&str>) -> (Style, String, Option<Among>
         chosen.is_some_and(|name| profiles_of(path).iter().any(|each| each.name == name));
     // A note in no project is set as a project of its own, in the
     // default profile, so its figures and tables still print.
-    let project = Project::open(path, chosen.filter(|_| is_chosen))
-        .or_else(|_| Project::of_note(path))
+    let project = Document::open(path, chosen.filter(|_| is_chosen))
+        .or_else(|_| Document::of_note(path))
         .ok();
     let defaults = Profile::defaults();
     let profile = project
         .as_ref()
         .map_or(&defaults, |project| &project.profile);
     let (style, name) = (Style::from_profile(profile).0, profile.name.clone());
-    let among = project.and_then(|project| {
-        let document = Document::read(&project).ok()?;
+    let among = project.and_then(|document| {
+        let text = Text::read(&document).ok()?;
         // A note named from the command line may come with a relative path.
         let absolute = std::path::absolute(path).ok()?;
-        let relative = absolute.strip_prefix(&project.root).ok()?;
-        let index = document.index_of(relative)?;
+        let relative = absolute.strip_prefix(&document.project.root).ok()?;
+        let index = text.index_of(relative)?;
         Some(Among {
-            project,
             document,
+            text,
             index,
         })
     });
@@ -378,7 +378,7 @@ impl NotePane {
         let saved = text;
         let width = measure(&style);
         let book = among.as_ref().map_or_else(FontBook::new, |among| {
-            FontBook::for_project(&among.project.root)
+            FontBook::for_project(&among.document.project.root)
         });
         let mut pane = Self {
             path,
@@ -423,10 +423,10 @@ impl NotePane {
                 among.index.checked_sub(1)
             }?;
             among
-                .document
+                .text
                 .notes
                 .get(index)
-                .map(|entry| among.project.root.join(&entry.place.relative))
+                .map(|entry| among.document.project.root.join(&entry.place.relative))
         });
 
         found
@@ -624,10 +624,10 @@ impl NotePane {
         let root = self
             .among
             .as_ref()
-            .map_or(directory, |among| among.project.root.as_path());
+            .map_or(directory, |among| among.document.project.root.as_path());
         let references = self.among.as_ref().map_or_else(Vec::new, |among| {
             among
-                .document
+                .text
                 .references
                 .iter()
                 .map(|(label, printed)| (label.clone(), printed.clone()))
@@ -636,7 +636,7 @@ impl NotePane {
         let library = self
             .among
             .as_ref()
-            .and_then(|among| among.project.bibliography.as_ref())
+            .and_then(|among| among.document.bibliography.as_ref())
             .map_or_else(Vec::new, |bibliography| {
                 bibliography
                     .references
@@ -665,7 +665,7 @@ impl NotePane {
     pub fn line_length(&self) -> usize {
         self.among
             .as_ref()
-            .map_or(DEFAULT_LINE_LENGTH, |among| among.project.line_length())
+            .map_or(DEFAULT_LINE_LENGTH, |among| among.document.line_length())
     }
 
     /// Moves the cursor to the line above or below as the note is laid
@@ -797,7 +797,7 @@ impl NotePane {
         let style = self.citations.unwrap_or_else(|| {
             self.among
                 .as_ref()
-                .map_or_default(|among| CitationStyle::from_profile(&among.project.profile))
+                .map_or_default(|among| CitationStyle::from_profile(&among.document.profile))
         });
 
         style
@@ -826,22 +826,22 @@ impl NotePane {
         let text = self.editor.text();
         if let Some(among) = self.among.as_mut() {
             let is_stale = among
-                .document
+                .text
                 .notes
                 .get(among.index)
                 .is_some_and(|note| note.source != text);
             if is_stale {
                 among
-                    .document
+                    .text
                     .take_parsed_source(among.index, text, self.editor.tree());
             }
-            among.document.citation_style = self
+            among.text.citation_style = self
                 .citations
-                .unwrap_or_else(|| CitationStyle::from_profile(&among.project.profile));
+                .unwrap_or_else(|| CitationStyle::from_profile(&among.document.profile));
         }
         let setting = self.among.as_ref().map(|among| Setting {
-            project: &among.project,
             document: &among.document,
+            text: &among.text,
             index: among.index,
         });
         self.view = self.editor.lay_out_kept(
@@ -857,7 +857,7 @@ impl NotePane {
             .as_ref()
             .and_then(|among| {
                 among
-                    .project
+                    .document
                     .profile
                     .setting("bibliography.references_heading_text")
                     .and_then(toml::Value::as_str)
@@ -887,8 +887,8 @@ impl NotePane {
             bibliography: self
                 .among
                 .as_ref()
-                .and_then(|among| among.project.bibliography.as_ref()),
-            document: self.among.as_ref().map(|among| &among.document),
+                .and_then(|among| among.document.bibliography.as_ref()),
+            document: self.among.as_ref().map(|among| &among.text),
         }
     }
 
@@ -958,8 +958,8 @@ impl NotePane {
                 &self.style,
                 &mut self.book,
                 &mut self.set,
-                &among.project,
                 &among.document,
+                &among.text,
                 place,
                 inner,
             )
@@ -1102,14 +1102,14 @@ impl NotePane {
         let width = self.width;
         let views = if let Some(among) = &self.among {
             among
-                .document
+                .text
                 .notes
                 .iter()
                 .enumerate()
                 .map(|(n, entry)| {
                     let setting = Setting {
-                        project: &among.project,
                         document: &among.document,
+                        text: &among.text,
                         index: n,
                     };
                     let view = Editor::new(&entry.source).lay_out_in(
@@ -1119,7 +1119,10 @@ impl NotePane {
                         Some(&setting),
                         width,
                     );
-                    (among.project.root.join(&entry.place.relative), view)
+                    (
+                        among.document.project.root.join(&entry.place.relative),
+                        view,
+                    )
                 })
                 .collect()
         } else {
@@ -1135,7 +1138,7 @@ impl NotePane {
         let title = self
             .among
             .as_ref()
-            .and_then(|among| among.project.document.title.clone())
+            .and_then(|among| among.document.info.title.clone())
             .unwrap_or_else(|| self.name());
 
         Reading::new(title, views, self.style.text.size)
@@ -1176,9 +1179,9 @@ impl NotePane {
     #[must_use]
     pub fn reference_place(&self, key: &str) -> Option<(PathBuf, usize)> {
         self.among.as_ref().and_then(|among| {
-            among.document.reference_place(key).map(|(n, offset)| {
-                let place = &among.document.notes[n].place.relative;
-                (among.project.root.join(place), offset)
+            among.text.reference_place(key).map(|(n, offset)| {
+                let place = &among.text.notes[n].place.relative;
+                (among.document.project.root.join(place), offset)
             })
         })
     }
@@ -1190,7 +1193,7 @@ impl NotePane {
         let bibliography = self
             .among
             .as_ref()
-            .and_then(|among| among.project.bibliography.as_ref())?;
+            .and_then(|among| among.document.bibliography.as_ref())?;
 
         bibliography
             .paper(key)
@@ -2172,7 +2175,7 @@ mod tests {
         pane.relayout();
         assert_eq!(numbers(&pane), 2);
         let among = pane.among.as_ref().expect("the note is in its project");
-        assert_eq!(among.document.notes[0].source, pane.editor.text());
+        assert_eq!(among.text.notes[0].source, pane.editor.text());
     }
 
     #[test]
