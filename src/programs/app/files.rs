@@ -5,6 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
+use beresta::ops::arrange::{self, Place};
+use beresta::project::paths::Prefix;
+use beresta::project::roles::Role;
+
 /// What can be done to a file or folder of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileAction {
@@ -147,6 +151,85 @@ pub fn make(path: &Path, is_folder: bool) -> Result<(), String> {
     };
 
     made.map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The folder `moving` goes into, and its place there, landed as `landing`
+/// says: into a folder, after the names of its role; beside a row, taking
+/// that row's role and its place above or below it, so a note let go just
+/// below the last chapter is the next chapter and one let go just above the
+/// first appendix is the first appendix. A name numbering does not count,
+/// or one beside such a name, keeps or takes no numeral.
+#[must_use]
+pub fn landing_place(moving: &Path, landing: &crate::sidebar::Landing) -> Option<(PathBuf, Place)> {
+    use crate::sidebar::Landing;
+    let moving_role = arrange::role_of(moving).ok()?;
+    let is_counted = moving
+        .file_name()
+        .is_some_and(|name| Prefix::of(&name.to_string_lossy()) == Prefix::Plain);
+    let at_end = |role: Role| {
+        if is_counted && role != Role::Plain {
+            Place::Among {
+                role,
+                position: usize::MAX,
+            }
+        } else {
+            Place::Unnumbered
+        }
+    };
+    let landed = match landing {
+        Landing::Into(folder) => Some((folder.clone(), at_end(moving_role))),
+        Landing::Beside { path, is_below } => {
+            let folder = path.parent()?.to_path_buf();
+            let beside = arrange::role_of(path).ok()?;
+            let place = if is_counted && beside != Role::Plain {
+                let run: Vec<PathBuf> = arrange::run_of(&folder, beside)
+                    .ok()?
+                    .into_iter()
+                    .filter(|sibling| sibling != moving)
+                    .collect();
+                let position =
+                    run.iter().position(|sibling| sibling == path)? + usize::from(*is_below);
+                Place::Among {
+                    role: beside,
+                    position,
+                }
+            } else {
+                at_end(moving_role)
+            };
+            Some((folder, place))
+        }
+    };
+
+    landed
+}
+
+/// The name `moving` would take, gone to `place` in `folder`, as the row
+/// shows it: a note's without its `.md`.
+#[must_use]
+pub fn landed_name(moving: &Path, folder: &Path, place: Place) -> String {
+    let name = moving
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let title = if Prefix::of(&name) == Prefix::Plain {
+        beresta::project::roles::title_of(&name).to_owned()
+    } else {
+        name.strip_suffix(".md").unwrap_or(&name).to_owned()
+    };
+    let shown = match place {
+        Place::Among { role, position } => {
+            let others = arrange::run_of(folder, role).map_or(0, |run| {
+                run.iter().filter(|sibling| *sibling != moving).count()
+            });
+            let number = u32::try_from(position.min(others) + 1).unwrap_or(u32::MAX);
+            format!(
+                "{}. {title}",
+                beresta::project::roles::numeral(role, number, false)
+            )
+        }
+        Place::Unnumbered => title,
+    };
+
+    shown
 }
 
 /// Moves `path` to the Trash.

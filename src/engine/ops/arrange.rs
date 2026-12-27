@@ -194,20 +194,53 @@ pub fn rename(item: &Path, name: &str, links_root: &Path) -> Result<Change, Arra
     result
 }
 
-/// The role `item`'s name gives it among its siblings.
+/// The names of `folder` that are `role`'s, in the order of their numbers.
+///
+/// # Errors
+///
+/// When the folder cannot be read.
+pub fn run_of(folder: &Path, role: Role) -> Result<Vec<PathBuf>, ArrangeError> {
+    let mut run: Vec<Sibling> = siblings(folder)?
+        .into_iter()
+        .filter(|sibling| sibling.division.role == role)
+        .collect();
+    run.sort_by_key(|sibling| sibling.division.number);
+
+    Ok(run.into_iter().map(|sibling| sibling.path).collect())
+}
+
+/// The role `item`'s name gives it among its siblings: none of a name
+/// numbering does not count, such as `+figures` or `_drafts`.
 ///
 /// # Errors
 ///
 /// When its folder cannot be read, or it is not there.
 pub fn role_of(item: &Path) -> Result<Role, ArrangeError> {
-    let folder = item.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let role = siblings(&folder)?
-        .into_iter()
-        .find(|sibling| sibling.path == item)
-        .map(|sibling| sibling.division.role)
-        .ok_or_else(|| ArrangeError::Missing(item.to_path_buf()))?;
+    Ok(sibling_of(item)?.division.role)
+}
 
-    Ok(role)
+/// `item` as a sibling of the names in its folder; one numbering does not
+/// count is plain.
+fn sibling_of(item: &Path) -> Result<Sibling, ArrangeError> {
+    let folder = item.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let counted = siblings(&folder)?
+        .into_iter()
+        .find(|sibling| sibling.path == item);
+    let sibling = match counted {
+        Some(sibling) => Some(sibling),
+        None if item.exists() => {
+            let name = file_name(item);
+            Some(Sibling {
+                path: item.to_path_buf(),
+                title: name.strip_suffix(".md").unwrap_or(&name).to_owned(),
+                division: Division::of("", &[]),
+                is_dir: item.is_dir(),
+            })
+        }
+        None => None,
+    };
+
+    sibling.ok_or_else(|| ArrangeError::Missing(item.to_path_buf()))
 }
 
 /// Moves `item` into `folder` at `place`, renumbering the run it leaves and
@@ -255,10 +288,7 @@ fn arrange(
     if item.is_dir() && folder.starts_with(item) {
         Err(ArrangeError::IntoItself(item.to_path_buf()))?;
     }
-    let moving = siblings(&source)?
-        .into_iter()
-        .find(|sibling| sibling.path == item)
-        .ok_or_else(|| ArrangeError::Missing(item.to_path_buf()))?;
+    let moving = sibling_of(item)?;
     let before = notes_under(item);
 
     // Set aside under a hidden name, so neither run counts it.

@@ -346,6 +346,17 @@ struct Clicks {
     offset: usize,
 }
 
+/// The last arrangement of the tree, and the open note as it left it: ⌘Z
+/// takes the arrangement back while the note is as it left it, as it takes
+/// back typing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arranged {
+    /// What it did.
+    pub change: beresta::ops::arrange::Change,
+    /// The open note after it, and its text.
+    note: Option<(PathBuf, String)>,
+}
+
 /// Where a press began, so a drag goes on where it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {
@@ -453,6 +464,11 @@ pub struct Workspace {
     is_dragging: bool,
     /// Whether the press held now landed on the note's text.
     is_pressing_note: bool,
+    /// The row of the tree the press held now landed on, where, and whether
+    /// the press opened or closed it, a folder.
+    tree_pressed: Option<(PathBuf, (f32, f32), bool)>,
+    /// What the last arrangement of the tree did, so that it can be undone.
+    pub arranged: Option<Arranged>,
     /// The theme and where along its slider the window rests.
     pub appearance: crate::appearance::Appearance,
     /// The appearance card, while it is open.
@@ -666,6 +682,8 @@ impl Workspace {
             clicks: None,
             is_dragging: false,
             is_pressing_note: false,
+            tree_pressed: None,
+            arranged: None,
             appearance: crate::appearance::Appearance::default(),
             appearance_card: None,
         };
@@ -1731,6 +1749,11 @@ impl Workspace {
             .folder_at(&self.vault, point.1)
             .filter(|_| is_double)
             .and_then(|folder| self.first_note_of(&folder).map(|note| (folder, note)));
+        let pressed = self
+            .sidebar
+            .row_at(&self.vault, point.1)
+            .map(|row| (row.node.path.clone(), point, row.node.is_dir));
+        self.tree_pressed = pressed;
         let file = self.sidebar.click(&self.vault, point.1);
         if let Some((folder, _)) = &first_note {
             self.sidebar.expanded.insert(folder.clone());
@@ -2976,9 +2999,130 @@ impl Workspace {
         if let Some(card) = self.appearance_card.filter(|_| self.appearance.is_sliding) {
             self.appearance.set_place(card.place_at(point.0));
             true
+        } else if self.tree_pressed.is_some() {
+            self.drag_tree(point)
         } else {
             self.drag_note(point)
         }
+    }
+
+    /// The pointer moved with the button held, from a row of the tree: past
+    /// the drag distance the row is dragged, and a folder the press opened
+    /// or closed is as it was.
+    fn drag_tree(&mut self, point: (f32, f32)) -> bool {
+        if let Some((path, start, toggled)) = self.tree_pressed.clone() {
+            let moved = (start.0 - point.0).hypot(start.1 - point.1) >= DRAG_DISTANCE;
+            let starts = moved && self.sidebar.dragging.is_none();
+            if starts && toggled && !self.sidebar.expanded.remove(&path) {
+                self.sidebar.expanded.insert(path.clone());
+            }
+            if moved || self.sidebar.dragging.is_some() {
+                let landed = self
+                    .sidebar
+                    .landing(&self.vault, &path, point)
+                    .and_then(|landing| files::landing_place(&path, &landing))
+                    .map(|(folder, place)| files::landed_name(&path, &folder, place));
+                let own = path.file_name().map_or_else(String::new, |name| {
+                    let name = name.to_string_lossy();
+                    name.strip_suffix(".md").unwrap_or(&name).to_owned()
+                });
+                let shown = landed.unwrap_or(own);
+                self.sidebar.dragging = Some(crate::sidebar::Dragging { path, point, shown });
+            }
+        }
+
+        self.sidebar.dragging.is_some()
+    }
+
+    /// Shows `path`'s row dragged to `point`, as a snapshot draws it.
+    pub fn drag_row_to(&mut self, path: &Path, point: (f32, f32)) {
+        self.tree_pressed = Some((path.to_path_buf(), (0.0, -1000.0), false));
+        self.drag_tree(point);
+        self.tree_pressed = None;
+    }
+
+    /// The row dragged was let go at `point`: it moves where it landed, the
+    /// names around renumbered and the links to it mended, and the open
+    /// note follows its file.
+    fn land_row(&mut self, dragging: &crate::sidebar::Dragging) {
+        let landing = self
+            .sidebar
+            .landing(&self.vault, &dragging.path, dragging.point);
+        let place = landing
+            .as_ref()
+            .and_then(|landing| files::landing_place(&dragging.path, landing));
+        if let Some((folder, place)) = place {
+            self.save();
+            let moving = &dragging.path;
+            let links_root =
+                beresta::project::find_root(moving).unwrap_or_else(|_| self.vault.root.clone());
+            match beresta::ops::arrange::move_to(moving, &folder, place, &links_root) {
+                Ok(change) => {
+                    self.follow_change(&change);
+                    self.arranged = Some(Arranged {
+                        change,
+                        note: self.open_note_text(),
+                    });
+                }
+                Err(error) => self.say(format!("Move failed: {error}")),
+            }
+        }
+    }
+
+    /// The open note and its text.
+    fn open_note_text(&self) -> Option<(PathBuf, String)> {
+        self.note
+            .as_ref()
+            .map(|pane| (pane.path.clone(), pane.editor.text().to_owned()))
+    }
+
+    /// Takes back the last arrangement of the tree, when nothing was typed
+    /// since; true when it did.
+    pub fn undo_arrangement(&mut self) -> bool {
+        let is_last = self
+            .arranged
+            .as_ref()
+            .is_some_and(|arranged| arranged.note == self.open_note_text());
+        let arranged = self.arranged.take().filter(|_| is_last);
+        if let Some(arranged) = &arranged {
+            self.save();
+            match beresta::ops::arrange::undo(&arranged.change) {
+                Ok(undone) => self.follow_change(&undone),
+                Err(error) => self.say(format!("Undo failed: {error}")),
+            }
+        }
+
+        arranged.is_some()
+    }
+
+    /// The vault after an arrangement: the folders open and the open note
+    /// follow every rename it made.
+    pub fn follow_change(&mut self, change: &beresta::ops::arrange::Change) {
+        self.reread_vault();
+        self.sidebar.expanded = self
+            .sidebar
+            .expanded
+            .iter()
+            .map(|folder| change.new_place(folder))
+            .collect();
+        self.vault.read_opened(&self.sidebar.expanded);
+        let moved = self
+            .note_path()
+            .map(|path| change.new_place(&path))
+            .filter(|path| Some(path) != self.note_path().as_ref());
+        if let Some(path) = moved {
+            let height = self.visible_height();
+            let (head, scroll) = self.note.as_ref().map_or((0, 0.0), |pane| {
+                (pane.editor.selection().main().head, pane.scroll)
+            });
+            self.open_note(&path);
+            if let Some(pane) = self.note.as_mut() {
+                pane.go_to(head, height);
+                pane.scroll_to(scroll, height);
+            }
+        }
+        self.sidebar
+            .set_active(&self.vault.root, self.note_path().as_deref());
     }
 
     /// The pointer moved with the button held, on the note.
@@ -3082,6 +3226,10 @@ impl Workspace {
         if let Some(pane) = self.note.as_mut().filter(|_| self.is_pressing_note) {
             pane.release();
         }
+        if let Some(dragging) = self.sidebar.dragging.take() {
+            self.land_row(&dragging);
+        }
+        self.tree_pressed = None;
         self.pressed = None;
         self.is_dragging = false;
         self.is_pressing_note = false;
@@ -3728,6 +3876,200 @@ mod tests {
             .expect("a row by that name");
 
         (40.0, workspace.sidebar.row_top(n) + 0.5 * ROW)
+    }
+
+    /// The names in `folder`, sorted.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .expect("read")
+            .filter_map(Result::ok)
+            .map(|item| item.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+
+        names
+    }
+
+    /// Drags the row named `name` from its middle to `to`, and lets go.
+    fn drag_row(workspace: &mut Workspace, name: &str, to: (f32, f32)) {
+        let from = row_named(workspace, name);
+        workspace.press(from, false);
+        workspace.drag((from.0, from.1 + 1.0));
+        assert!(workspace.sidebar.dragging.is_none(), "a shake is no drag");
+        workspace.drag(to);
+        assert!(workspace.sidebar.dragging.is_some(), "it is dragged");
+        workspace.release();
+        assert!(workspace.sidebar.dragging.is_none());
+    }
+
+    #[test]
+    fn the_page_dragged_shows_the_name_it_would_take() {
+        let (root, mut workspace) =
+            workspace(&["1. One.md", "2. Two.md", "a. Notes.md", "+figures/x.svg"]);
+        let shown = |workspace: &mut Workspace, name: &str, toward: &str, below: bool| {
+            let path = root.path().join(name);
+            let (x, y) = row_named(workspace, toward);
+            let y = y + if below { 0.4 } else { -0.4 } * ROW;
+            workspace.drag_row_to(&path, (x, y));
+            workspace
+                .sidebar
+                .dragging
+                .take()
+                .map(|dragging| dragging.shown)
+        };
+        assert_eq!(
+            shown(&mut workspace, "1. One.md", "2. Two", true).as_deref(),
+            Some("2. One")
+        );
+        assert_eq!(
+            shown(&mut workspace, "1. One.md", "a. Notes", false).as_deref(),
+            Some("a. One")
+        );
+        assert_eq!(
+            shown(&mut workspace, "1. One.md", "a. Notes", true).as_deref(),
+            Some("b. One")
+        );
+        assert_eq!(
+            shown(&mut workspace, "+figures", "2. Two", true).as_deref(),
+            Some("+figures")
+        );
+    }
+
+    #[test]
+    fn typing_after_a_drag_is_undone_before_the_drag() {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md"]);
+        let (x, y) = row_named(&workspace, "1. One");
+        drag_row(&mut workspace, "2. Two", (x, y - 0.4 * ROW));
+        assert_eq!(names_in(root.path()), ["1. Two.md", "2. One.md"]);
+        let mut clipboard = crate::input::tests::Held::default();
+        workspace.focus = Focus::Note;
+        assert!(workspace.key(&Press::typed("x"), &mut clipboard));
+        let undo = Press::of("z", crate::menus::COMMAND);
+        assert!(workspace.key(&undo, &mut clipboard));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. Two.md", "2. One.md"],
+            "the typing went first"
+        );
+        assert!(workspace.arranged.is_none());
+    }
+
+    #[test]
+    fn a_folder_dragged_stays_open_or_closed_as_it_was() {
+        let (root, mut workspace) = workspace(&["Part/One.md", "Two.md", "Three.md"]);
+        let (x, y) = row_named(&workspace, "Three");
+        drag_row(&mut workspace, "Part", (x, y + 0.4 * ROW));
+        assert!(root.path().join("Part/One.md").is_file());
+        assert!(
+            workspace.sidebar.expanded.is_empty(),
+            "{:?}",
+            workspace.sidebar.expanded
+        );
+        // Let go nowhere, nothing moves.
+        drag_row(&mut workspace, "Two", (x, 2000.0));
+        assert!(root.path().join("Two.md").is_file());
+    }
+
+    #[test]
+    fn a_row_dragged_in_the_tree_moves_its_file_and_renumbers_around_it() {
+        let (root, mut workspace) = workspace(&[
+            "1. One.md",
+            "2. Two.md",
+            "3. Three.md",
+            "a. Notes.md",
+            "Part/1. Inner.md",
+        ]);
+        std::fs::write(root.path().join("1. One.md"), "See [[3. Three]].\n").expect("written");
+        workspace.open(&root.path().join("3. Three.md"));
+
+        // Let go on the upper edge of the first row: the first chapter.
+        let (x, y) = row_named(&workspace, "1. One");
+        drag_row(&mut workspace, "3. Three", (x, y - 0.4 * ROW));
+        assert_eq!(
+            names_in(root.path()),
+            [
+                "1. Three.md",
+                "2. One.md",
+                "3. Two.md",
+                "Part",
+                "a. Notes.md"
+            ]
+        );
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("1. Three.md")),
+            "the note follows"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("2. One.md")).expect("read"),
+            "See [[1. Three]].\n"
+        );
+
+        // Just above the first appendix: the first appendix.
+        let (x, y) = row_named(&workspace, "a. Notes");
+        drag_row(&mut workspace, "2. One", (x, y - 0.4 * ROW));
+        assert_eq!(
+            names_in(root.path()),
+            [
+                "1. Three.md",
+                "2. Two.md",
+                "Part",
+                "a. One.md",
+                "b. Notes.md"
+            ]
+        );
+
+        // Over the middle of a folder: into it, after what it holds.
+        let part = row_named(&workspace, "Part");
+        drag_row(&mut workspace, "2. Two", part);
+        assert_eq!(
+            names_in(&root.path().join("Part")),
+            ["1. Inner.md", "2. Two.md"]
+        );
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("Part/2. Two.md")),
+            "pressed, it opened"
+        );
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("Part")),
+            "open to the note"
+        );
+
+        // A folder dragged is left open as it was, and beside a chapter is one.
+        let (x, y) = row_named(&workspace, "1. Three");
+        drag_row(&mut workspace, "Part", (x, y + 0.4 * ROW));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. Three.md", "2. Part", "a. One.md", "b. Notes.md"]
+        );
+        assert!(
+            workspace
+                .sidebar
+                .expanded
+                .contains(&root.path().join("2. Part"))
+        );
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("2. Part/2. Two.md"))
+        );
+
+        // Undone, the tree is as it was before the last move.
+        let mut clipboard = crate::input::tests::Held::default();
+        assert!(workspace.key(&Press::of("z", crate::menus::COMMAND), &mut clipboard));
+        assert_eq!(
+            workspace.note_path(),
+            Some(root.path().join("Part/2. Two.md")),
+            "the note follows back"
+        );
+        assert_eq!(
+            names_in(root.path()),
+            ["1. Three.md", "Part", "a. One.md", "b. Notes.md"]
+        );
     }
 
     #[test]
@@ -5646,8 +5988,23 @@ mod tests {
             .selection()
             .main();
         assert!(!range.is_empty());
+        // A drag from a row of the tree drags the row, and selects nothing.
         workspace.press(row(0), false);
-        assert!(!workspace.drag((start + 90.0, top)));
+        workspace.drag((start + 90.0, top));
+        assert!(workspace.sidebar.dragging.is_some());
+        let after = workspace
+            .note
+            .as_ref()
+            .expect("a note")
+            .editor
+            .selection()
+            .main();
+        assert_eq!(after, range);
+        workspace.release();
+        assert!(
+            root.path().join("One.md").is_file(),
+            "let go off the tree, nothing moves"
+        );
     }
 
     #[test]

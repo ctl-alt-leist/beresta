@@ -74,6 +74,13 @@ impl Workspace {
         {
             library_key(self, press, command);
             true
+        } else if command
+            && !modifiers.shift
+            && press.key == Key::Character("z".into())
+            && self.undo_arrangement()
+        {
+            // ⌘Z takes back a drag in the tree made since the last typing.
+            true
         } else if self.reading.is_some() {
             reading_key(self, &press.key, command)
         } else if let Some(paged) = self.paged.as_mut() {
