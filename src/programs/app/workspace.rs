@@ -382,6 +382,15 @@ pub enum Effect {
     Reveal(PathBuf),
     /// Text to put on the clipboard.
     Copy(String),
+    /// What of a note to build to a PDF, through which profile.
+    Export {
+        /// The note.
+        note: PathBuf,
+        /// What of it.
+        scope: crate::export::Scope,
+        /// The profile, when not its project's own.
+        profile: Option<String>,
+    },
 }
 
 /// A vault open in the window.
@@ -499,6 +508,8 @@ pub enum Overlay {
     Devices(crate::devices::Devices),
     /// The menu a right click opened, on a row of the file tree, a misspelled word, or a work.
     ContextMenu(ContextMenu),
+    /// The card that asks what of a note to export.
+    Export(crate::export::Card),
 }
 
 impl Overlay {
@@ -508,6 +519,7 @@ impl Overlay {
             Self::QuickOpen(panel) => panel.items(ui, size),
             Self::Devices(card) => card.items(ui, size),
             Self::ContextMenu(menu) => menu.items(ui),
+            Self::Export(card) => card.items(ui, size),
         }
     }
 }
@@ -587,6 +599,46 @@ impl Workspace {
         match &self.overlay {
             Some(Overlay::Devices(card)) => Some(card),
             _ => None,
+        }
+    }
+
+    /// The export card, while it stands over the workspace.
+    #[must_use]
+    pub fn export_card(&self) -> Option<&crate::export::Card> {
+        match &self.overlay {
+            Some(Overlay::Export(card)) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// Opens the export card for `note`, or for the open note; says why not
+    /// when there is none. The open note's profile in force is the one it is
+    /// built through.
+    pub fn show_export(&mut self, note: Option<&Path>) {
+        let open = self.note_path();
+        let chosen = note.map(Path::to_path_buf).or_else(|| open.clone());
+        match chosen {
+            Some(path) => {
+                let profile = self
+                    .note
+                    .as_ref()
+                    .filter(|_| open.as_ref() == Some(&path))
+                    .and_then(|pane| pane.profile_in_force().map(str::to_owned));
+                self.overlay = Some(Overlay::Export(crate::export::Card::of(&path, profile)));
+            }
+            None => self.say("Open a note to export it, or its document".to_owned()),
+        }
+    }
+
+    /// Asks the shell to export what the card chose, and closes it.
+    pub fn export_chosen(&mut self) {
+        if let Some(Overlay::Export(card)) = self.overlay.take() {
+            self.save();
+            self.effects.push(Effect::Export {
+                note: card.note,
+                scope: card.scope,
+                profile: card.profile,
+            });
         }
     }
 
@@ -1834,7 +1886,23 @@ impl Workspace {
         if is_on_devices == Some(false) {
             self.overlay = None;
         }
-        let is_taken = menu.is_some() || is_on_renaming || is_on_devices.is_some();
+        // The export card takes every press too: a choice, its buttons, or
+        // one beside it, which closes it.
+        let export_hit = self
+            .export_card()
+            .map(|_| crate::export::Card::hit(point, self.size));
+        match export_hit {
+            Some(crate::export::Hit::Scope(scope)) => {
+                if let Some(Overlay::Export(card)) = self.overlay.as_mut() {
+                    card.scope = scope;
+                }
+            }
+            Some(crate::export::Hit::Export) => self.export_chosen(),
+            Some(crate::export::Hit::Cancel | crate::export::Hit::Outside) => self.overlay = None,
+            Some(crate::export::Hit::Card) | None => {}
+        }
+        let is_taken =
+            menu.is_some() || is_on_renaming || is_on_devices.is_some() || export_hit.is_some();
         let panel = self.quick_open().map(|panel| panel.hit(point, self.size));
         match panel {
             Some(quick_open::Hit::Row(n)) => self.choose_quick_open(n),
@@ -2027,7 +2095,8 @@ impl Workspace {
             FileAction::Rename if !is_root => self.start_rename(path),
             FileAction::Trash if !is_root => self.trash(path),
             FileAction::Reveal => self.effects.push(Effect::Reveal(path.to_owned())),
-            FileAction::Rename | FileAction::Trash => {}
+            FileAction::Export if !path.is_dir() => self.show_export(Some(path)),
+            FileAction::Rename | FileAction::Trash | FileAction::Export => {}
         }
     }
 
@@ -3847,6 +3916,7 @@ fn is_profile(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::Scope;
     use crate::keys::{Key, NamedKey};
     use crate::library::SideRow;
     use crate::menus::Press;
@@ -5862,6 +5932,88 @@ mod tests {
         // Opened again, it takes back the editor it closed with.
         workspace.open(&note);
         assert_eq!(workspace.kept.len(), 0);
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "points are scanned across a card a few hundred points wide"
+    )]
+    fn export_asks_what_of_the_note_and_hands_the_choice_to_the_shell() {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md"]);
+        let one = root.path().join("1. One.md");
+        let key = |key: Key, modifiers| Press {
+            key,
+            text: None,
+            modifiers,
+        };
+        let held = &mut crate::input::tests::Held::default();
+
+        // With no note open there is nothing to export.
+        workspace.key(
+            &key(Key::Character("e".into()), crate::menus::COMMAND),
+            held,
+        );
+        assert!(workspace.export_card().is_none());
+        workspace.open(&one);
+        workspace.key(
+            &key(Key::Character("e".into()), crate::menus::COMMAND),
+            held,
+        );
+        let card = workspace.export_card().expect("the card");
+        assert_eq!(
+            (card.note.as_path(), card.scope),
+            (one.as_path(), Scope::Document)
+        );
+
+        // The arrows choose, Escape closes, and a press on Export exports.
+        let none = crate::keys::Modifiers::NONE;
+        workspace.key(&key(Key::Named(NamedKey::ArrowDown), none), held);
+        assert_eq!(
+            workspace.export_card().map(|card| card.scope),
+            Some(Scope::Note)
+        );
+        workspace.key(&key(Key::Named(NamedKey::Escape), none), held);
+        assert!(workspace.export_card().is_none());
+        assert_eq!(workspace.take_effects(), []);
+        workspace.show_export(Some(&root.path().join("2. Two.md")));
+        let size = workspace.size;
+        let (left, top, width, height) = crate::export::Card::frame(size);
+        let (width, height) = (width as usize, height as usize);
+        let third = (0..height)
+            .map(|y| (left + 0.5 * width as f32, top + y as f32))
+            .find(|point| {
+                crate::export::Card::hit(*point, size)
+                    == crate::export::Hit::Scope(Scope::NoteAlone)
+            })
+            .expect("the third choice");
+        workspace.press(third, false);
+        let button = (0..width)
+            .flat_map(|x| (0..height).map(move |y| (left + x as f32, top + y as f32)))
+            .find(|point| crate::export::Card::hit(*point, size) == crate::export::Hit::Export)
+            .expect("the button");
+        workspace.press(button, false);
+        assert!(workspace.export_card().is_none());
+        assert_eq!(
+            workspace.take_effects(),
+            [Effect::Export {
+                note: root.path().join("2. Two.md"),
+                scope: Scope::NoteAlone,
+                profile: None,
+            }]
+        );
+        // Return exports too.
+        workspace.show_export(None);
+        workspace.key(&key(Key::Named(NamedKey::Enter), none), held);
+        assert!(matches!(
+            workspace.take_effects().as_slice(),
+            [Effect::Export {
+                scope: Scope::Document,
+                ..
+            }]
+        ));
     }
 
     #[test]

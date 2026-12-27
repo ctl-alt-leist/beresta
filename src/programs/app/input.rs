@@ -10,7 +10,9 @@ use crate::keys::{Key, NamedKey};
 use crate::menus::{Choice, Deed, Press};
 use crate::note::{self, Action, NotePane};
 use crate::view::{LINE, PageView};
-use crate::workspace::{DEFAULT_ZOOM, Desk, FieldChange, Focus, Panel, Workspace, ZOOM_STEPS};
+use crate::workspace::{
+    DEFAULT_ZOOM, Desk, FieldChange, Focus, Overlay, Panel, Workspace, ZOOM_STEPS,
+};
 
 /// The system's clipboard, as the shell reaches it.
 pub trait Clipboard {
@@ -45,6 +47,9 @@ impl Workspace {
         } else if let Some(choice @ (Choice::Lighter | Choice::Darker)) = choice {
             // The appearance steps whatever else is open, the devices card too.
             self.perform(choice)
+        } else if self.export_card().is_some() {
+            export_key(self, press);
+            true
         } else if self.devices().is_some() {
             // The card takes every key; Escape closes it.
             if press.key == Key::Named(NamedKey::Escape) {
@@ -105,6 +110,10 @@ impl Workspace {
             }
             Choice::QuickOpen => {
                 self.show_quick_open();
+                true
+            }
+            Choice::Export => {
+                self.show_export(None);
                 true
             }
             Choice::Close => {
@@ -232,12 +241,25 @@ impl Workspace {
                 }
                 Chosen::Done(true)
             }
-            deed @ (Deed::Fit { .. }
-            | Deed::Export(_)
-            | Deed::SyncNow
-            | Deed::Sync(_)
-            | Deed::Quit) => Chosen::Shell(deed),
+            deed @ (Deed::Fit { .. } | Deed::SyncNow | Deed::Sync(_) | Deed::Quit) => {
+                Chosen::Shell(deed)
+            }
         }
+    }
+}
+
+/// A key while the export card is open, which takes every key: the arrows
+/// choose, Return exports, and Escape closes it.
+fn export_key(workspace: &mut Workspace, press: &Press) {
+    match &press.key {
+        Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
+            if let Some(Overlay::Export(card)) = workspace.overlay.as_mut() {
+                card.step(press.key == Key::Named(NamedKey::ArrowDown));
+            }
+        }
+        Key::Named(NamedKey::Enter) => workspace.export_chosen(),
+        Key::Named(NamedKey::Escape) => workspace.overlay = None,
+        _ => {}
     }
 }
 

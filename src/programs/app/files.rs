@@ -18,6 +18,8 @@ pub enum FileAction {
     NewFolder,
     /// The name changed, written in place in its row.
     Rename,
+    /// Exported, through the card that asks what of it and how; a note's.
+    Export,
     /// Moved to the Trash.
     Trash,
     /// Shown in the Finder.
@@ -26,10 +28,11 @@ pub enum FileAction {
 
 impl FileAction {
     /// What a row's context menu offers, in order.
-    pub const OFFERED: [Self; 5] = [
+    pub const OFFERED: [Self; 6] = [
         Self::NewNote,
         Self::NewFolder,
         Self::Rename,
+        Self::Export,
         Self::Trash,
         Self::Reveal,
     ];
@@ -41,6 +44,7 @@ impl FileAction {
             Self::NewNote => "New Note",
             Self::NewFolder => "New Folder",
             Self::Rename => "Rename",
+            Self::Export => "Export…",
             Self::Trash => "Move to Trash",
             Self::Reveal => beresta::platform::System::THIS.show_in().0,
         }

@@ -192,12 +192,6 @@ final class ShellView: UIView, UIKeyInput {
             switch shell.choose(choice: choice) {
             case .syncNow:
                 syncing?.syncNow(isAsked: true)
-            case .exportDocument:
-                export(scope: .document)
-            case .exportNote:
-                export(scope: .note)
-            case .exportNoteAlone:
-                export(scope: .noteAlone)
             case .nothing:
                 break
             }
@@ -251,7 +245,7 @@ final class ShellView: UIView, UIKeyInput {
     }
 
     /// Does what the workspace asked of the shell: a folder chosen, an
-    /// address opened, text copied, a file shown in Files.
+    /// address opened, text copied, a file shown in Files, a PDF exported.
     private func answer() {
         if let wants = shell?.wants() {
             if wants.vault {
@@ -263,6 +257,9 @@ final class ShellView: UIView, UIKeyInput {
             if let copy = wants.copy {
                 UIPasteboard.general.string = copy
             }
+            if let wanted = wants.export {
+                export(wanted)
+            }
             if let reveal = wants.reveal {
                 let folder = URL(fileURLWithPath: reveal).deletingLastPathComponent().path
                 let encoded = folder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder
@@ -273,12 +270,12 @@ final class ShellView: UIView, UIKeyInput {
         }
     }
 
-    /// Builds the open note's document, or the note in place or alone, to a
-    /// PDF away from the main thread, and offers it to share or save.
-    private func export(scope: ExportScope) {
+    /// Builds what the export card chose to a PDF away from the main
+    /// thread, and offers it to share or save.
+    private func export(_ wanted: ExportWanted) {
         if let shell {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let result = Result { try shell.export(scope: scope) }
+                let result = Result { try shell.export(wanted: wanted) }
                 DispatchQueue.main.async {
                     self?.offer(result)
                 }
