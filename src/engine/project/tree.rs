@@ -55,13 +55,21 @@ pub struct NotePlace {
     pub appendix: Option<char>,
 }
 
-/// Reads the content of the directory `relative` within `root`: the
-/// directories and notes the path rule counts as content, in document order.
+/// Reads the content of the directory `relative` within `root`, a document's
+/// folder: the directories and notes the path rule counts as content, in
+/// document order. The rule is read from the document's folder down, so a
+/// document kept in an auxiliary folder, as `+samples/` keeps one, holds
+/// its notes as any other does.
 ///
 /// # Errors
 ///
 /// When a directory cannot be read.
 pub fn read_contents(root: &Path, relative: &Path) -> Result<Vec<Entry>, ProjectError> {
+    contents_below(root, relative, relative)
+}
+
+/// The content of `relative`, within the document whose folder is `base`.
+fn contents_below(root: &Path, base: &Path, relative: &Path) -> Result<Vec<Entry>, ProjectError> {
     let directory = root.join(relative);
     let read_error = |source| ProjectError::Read {
         path: directory.clone(),
@@ -77,7 +85,9 @@ pub fn read_contents(root: &Path, relative: &Path) -> Result<Vec<Entry>, Project
         // A folder that is a document of its own, or a project of its own,
         // is set apart from the document around it.
         let is_apart = is_directory && is_apart(&item.path());
-        let is_content = Membership::of(&relative.join(&name)) == Membership::Content && !is_apart;
+        let within = relative.join(&name);
+        let within = within.strip_prefix(base).unwrap_or(&within);
+        let is_content = Membership::of(within) == Membership::Content && !is_apart;
 
         if is_content && (is_directory || is_note_name(&name)) {
             found.push((name, is_directory));
@@ -91,7 +101,7 @@ pub fn read_contents(root: &Path, relative: &Path) -> Result<Vec<Entry>, Project
         .map(|(name, is_directory)| {
             let entry_relative = relative.join(name);
             let kind = if *is_directory {
-                EntryKind::Directory(read_contents(root, &entry_relative)?)
+                EntryKind::Directory(contents_below(root, base, &entry_relative)?)
             } else {
                 EntryKind::Note
             };
