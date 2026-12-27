@@ -116,6 +116,21 @@ pub fn is_apart(directory: &Path) -> bool {
     directory.join(DOCUMENT_FILE).is_file() || directory.join(PROJECT_DIRECTORY).is_dir()
 }
 
+/// The entry at `relative` among `contents`, or within one of them, as it
+/// stands there.
+#[must_use]
+pub fn entry_at(contents: &[Entry], relative: &Path) -> Option<Entry> {
+    contents.iter().find_map(|entry| {
+        if entry.relative == relative {
+            Some(entry.clone())
+        } else if let EntryKind::Directory(children) = &entry.kind {
+            entry_at(children, relative).filter(|_| relative.starts_with(&entry.relative))
+        } else {
+            None
+        }
+    })
+}
+
 /// The notes of `contents`, in document order, each with its place.
 #[must_use]
 pub fn note_places(contents: &[Entry]) -> Vec<NotePlace> {

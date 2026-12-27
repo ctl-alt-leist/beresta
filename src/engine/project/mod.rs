@@ -126,6 +126,9 @@ pub struct Document {
     pub contents: Vec<Entry>,
     /// The notes, in the order they compile, each with its place.
     pub notes: Vec<NotePlace>,
+    /// The note a notebook was opened at, from the root: a notebook's note
+    /// is a document of its own, so the document holds that note alone.
+    pub alone: Option<PathBuf>,
     /// Problems found while reading that do not stop the work.
     pub issues: Vec<Issue>,
 }
@@ -165,8 +168,22 @@ impl Document {
                     }
                 },
             );
-        let contents = tree::read_contents(&root, &base)?;
-        let notes = tree::note_places(&contents);
+        let mut contents = tree::read_contents(&root, &base)?;
+        let mut notes = tree::note_places(&contents);
+        let absolute = std::path::absolute(start)
+            .map_or_else(|_| start.to_path_buf(), |path| normalize(&path));
+        let relative = absolute
+            .strip_prefix(&root)
+            .map_or_default(Path::to_path_buf);
+        let alone = notes
+            .iter()
+            .any(|place| place.relative == relative)
+            .then_some(relative)
+            .filter(|_| info.notebook);
+        if let Some(note) = &alone {
+            contents = tree::entry_at(&contents, note).into_iter().collect();
+            notes.retain(|place| &place.relative == note);
+        }
 
         Ok(Self {
             project,
@@ -176,8 +193,18 @@ impl Document {
             bibliography,
             contents,
             notes,
+            alone,
             issues,
         })
+    }
+
+    /// What builds as this document: its folder, or the note a notebook was
+    /// opened at.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.alone
+            .as_ref()
+            .map_or_else(|| self.folder(), |note| self.project.root.join(note))
     }
 
     /// The longest a paragraph's source line runs, from `[source]
@@ -228,6 +255,7 @@ impl Document {
             bibliography: None,
             contents,
             notes,
+            alone: None,
             issues: Vec::new(),
         };
 
@@ -282,6 +310,25 @@ pub fn find_document(start: &Path) -> Result<PathBuf, ProjectError> {
         .map_or(root.clone(), Path::to_path_buf);
 
     Ok(folder)
+}
+
+/// What builds as the document `note` belongs to: its document's folder, or
+/// the note itself when that document is a notebook, whose notes are each a
+/// document of their own.
+///
+/// # Errors
+///
+/// As [`find_document`].
+pub fn document_target(note: &Path) -> Result<PathBuf, ProjectError> {
+    let folder = find_document(note)?;
+    let is_notebook = DocumentInfo::read(&folder, &mut Vec::new()).is_ok_and(|info| info.notebook);
+    let target = if is_notebook && note.is_file() {
+        note.to_path_buf()
+    } else {
+        folder
+    };
+
+    Ok(target)
 }
 
 /// The documents of the project at `root`, each by its folder from the

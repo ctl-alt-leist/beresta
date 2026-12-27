@@ -33,6 +33,11 @@ pub struct DocumentInfo {
     /// The file of the document's references, from the document's folder;
     /// when none is named, the nearest `+references.toml`.
     pub references: Option<String>,
+    /// Whether the document is a notebook: notes that are each a document of
+    /// their own, in no order and needing no numbers, each built, shown in the
+    /// pages, and numbered alone.
+    #[serde(default)]
+    pub notebook: bool,
     /// The document's own departures from its profile, the `[style]` table,
     /// laid over the profile last.
     #[serde(skip)]

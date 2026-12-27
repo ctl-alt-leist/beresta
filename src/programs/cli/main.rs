@@ -341,9 +341,12 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             } else {
                 beresta::build::Standing::InDocument
             };
-            let build =
-                beresta::build::build_as(&target.path, target.profile.as_deref(), standing)?;
-            commands::build::report(&build, &mut output)
+            let builds =
+                beresta::build::build_each(&target.path, target.profile.as_deref(), standing)?;
+            builds
+                .iter()
+                .try_for_each(|build| commands::build::report(build, &mut output).map(drop))?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Check { target } => {
             let mut status = ExitCode::SUCCESS;
