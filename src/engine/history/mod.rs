@@ -340,6 +340,17 @@ pub(super) fn differences(before: &Snapshot, after: &Snapshot) -> Vec<Difference
         .collect()
 }
 
+/// The time now in milliseconds, for a move, which another device follows
+/// only when it is later than its own last move: in seconds, two moves made
+/// within one second would read as made at once.
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
