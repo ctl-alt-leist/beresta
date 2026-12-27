@@ -155,7 +155,7 @@ impl Ink {
                 let crossing = |y: f32| {
                     let is_crossed =
                         (y1.min(y2)..=y1.max(y2)).contains(&y) && (y2 - y1).abs() > f32::EPSILON;
-                    is_crossed.then(|| x1 + (x2 - x1) * (y - y1) / (y2 - y1))
+                    is_crossed.then_some(x1 + (x2 - x1) * (y - y1) / (y2 - y1))
                 };
                 [
                     inside(y1).then_some(x1),

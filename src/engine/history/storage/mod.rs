@@ -157,35 +157,18 @@ impl Storage for FolderStorage {
     }
 }
 
-/// The error Apple's systems give a process reading a file that iCloud
-/// Drive keeps only in the cloud, when the process may not bring it down
-/// itself, as the background sync may not: `EDEADLK`.
-const OFFLOADED: i32 = 11;
-
 /// The bytes a read of `path` gave, or none when the file is offloaded to
 /// the cloud: then the provider is asked to bring it down, which changes
 /// the folder and so wakes the next sync, which reads it.
 fn arrived(read: std::io::Result<Vec<u8>>, path: &Path) -> Result<Option<Vec<u8>>, HistoryError> {
     match read {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if cfg!(target_vendor = "apple") && error.raw_os_error() == Some(OFFLOADED) => {
-            bring_down(path);
+        Err(error) if crate::platform::is_offloaded(&error) => {
+            crate::platform::bring_down(path);
             Ok(None)
         }
         Err(source) => Err(HistoryError::io(path, source)),
     }
-}
-
-/// Asks iCloud Drive to download `path`; on a device without `brctl`, such
-/// as an iPad, whose app may bring files down itself, nothing is asked.
-fn bring_down(path: &Path) {
-    // Whether it starts or not, the file is read again at the next sync.
-    let _ = std::process::Command::new("/usr/bin/brctl")
-        .arg("download")
-        .arg(path)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
 }
 
 #[cfg(test)]
@@ -213,7 +196,7 @@ mod tests {
     #[test]
     fn an_offloaded_file_has_not_arrived_and_any_other_failure_is_one() {
         let path = Path::new("/nowhere/logs/device");
-        let offloaded = std::io::Error::from_raw_os_error(OFFLOADED);
+        let offloaded = std::io::Error::from_raw_os_error(crate::platform::OFFLOADED);
         let expected = if cfg!(target_vendor = "apple") {
             Some(None)
         } else {

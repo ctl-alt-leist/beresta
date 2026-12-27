@@ -214,7 +214,7 @@ fn report(
 pub fn background(is_on: bool, output: &mut impl Write) -> Result<ExitCode, HistoryError> {
     let program =
         std::env::current_exe().map_err(|source| HistoryError::io(Path::new("beresta"), source))?;
-    let message = sync::set_background(is_on, &program)?;
+    let message = beresta::platform::background::set_background(is_on, &program)?;
     writeln!(output, "{message}").map_err(write_error)?;
 
     Ok(ExitCode::SUCCESS)

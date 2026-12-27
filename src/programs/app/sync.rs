@@ -205,7 +205,7 @@ impl Syncs {
                 && roots
                     .iter()
                     .all(|root| beresta::history::identity::project_syncs(root)),
-            is_in_background: beresta::ops::sync::is_in_background(),
+            is_in_background: beresta::platform::background::is_in_background(),
         }
     }
 
@@ -276,7 +276,7 @@ pub fn set_in_background(is_on: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .with_file_name("beresta");
 
-    beresta::ops::sync::set_background(is_on, &command)
+    beresta::platform::background::set_background(is_on, &command)
         .map(drop)
         .map_err(|error| error.to_string())
 }

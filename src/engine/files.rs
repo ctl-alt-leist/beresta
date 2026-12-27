@@ -265,6 +265,8 @@ mod tests {
         assert_eq!(left.len(), 1, "no temporary file is left behind");
     }
 
+    // Unix permissions and links; Windows has its own.
+    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_an_error_not_an_empty_file() {
         use std::os::unix::fs::PermissionsExt;

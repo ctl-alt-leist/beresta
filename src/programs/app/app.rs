@@ -37,6 +37,13 @@ pub enum Wake {
     /// Files changed on disk.
     Changed(Vec<PathBuf>),
     /// A menu item was chosen.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            dead_code,
+            reason = "only the Mac's menu bar sends choices until the drawn bar is built"
+        )
+    )]
     Chose(Choice),
     /// An export finished, with what to say of it.
     Exported(Result<String, String>),
@@ -284,7 +291,7 @@ impl App {
     fn choose_vault(&mut self) {
         let start = match &self.mode {
             Mode::Workspace(workspace) => Some(workspace.vault.root.clone()),
-            _ => std::env::var_os("HOME").map(PathBuf::from),
+            _ => beresta::platform::home(),
         };
         let mut dialog = rfd::FileDialog::new().set_title("Open a Vault");
         if let Some(start) = start {
@@ -374,6 +381,13 @@ impl App {
     /// Marks in the menus what the workspace shows, and fills the menu of
     /// profiles with the open note's project's; the menus change only when
     /// what they mark has.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            clippy::unused_self,
+            reason = "only the Mac's menu bar is marked until the drawn bar is built"
+        )
+    )]
     fn mark_menus(&mut self) {
         #[cfg(target_os = "macos")]
         if let (Mode::Workspace(workspace), Some(menus)) = (&self.mode, &mut self.menus) {
@@ -670,8 +684,8 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::ChooseVault => self.choose_vault(),
-                Effect::Open(address) => open_address(&address),
-                Effect::Reveal(path) => reveal_in_finder(&path),
+                Effect::Open(address) => beresta::platform::open(&address),
+                Effect::Reveal(path) => beresta::platform::reveal(&path),
                 Effect::Copy(text) => {
                     self.clipboard.set_text(text);
                 }
@@ -741,27 +755,6 @@ impl App {
             _ => {}
         }
     }
-}
-
-/// Shows `path` selected in the Finder.
-fn reveal_in_finder(path: &Path) {
-    // Nothing more is done when it cannot be shown.
-    let _ = std::process::Command::new("open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
-}
-
-/// Opens `address` in the system's own handler for it: a web page in the
-/// browser, a mail address in the mail program.
-fn open_address(address: &str) {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // The browser reports its own failures; the app has nothing to add.
-    drop(std::process::Command::new(opener).arg(address).spawn());
 }
 
 /// The welcome screen's button, in a window `window_size` big: its

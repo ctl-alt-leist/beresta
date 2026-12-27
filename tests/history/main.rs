@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use beresta::history::identity::{project_id, project_syncs, set_project_id, set_project_syncs};
 use beresta::history::merge::ConflictKind;
 use beresta::history::projects::{
-    Outcome, Synced, is_synced, join, place_of, start, stop, sync_all, sync_project,
+    Outcome, Synced, is_synced, join, start, stop, sync_all, sync_project,
 };
 use beresta::history::storage::{FolderStorage, Storage};
 use beresta::history::{Change, History, Settings};
@@ -1015,8 +1015,12 @@ fn a_synced_project_moved_anywhere_is_followed() {
     }
 }
 
+// Unix permissions and links; Windows has its own.
+#[cfg(unix)]
 #[test]
 fn a_place_is_read_within_the_projects_folder_however_it_is_named() {
+    use beresta::history::projects::place_of;
+
     let place = tempfile::tempdir().expect("a temporary directory");
     let real = fs::canonicalize(place.path()).expect("real");
     let book = real.join("Projects/Physics/Book");
