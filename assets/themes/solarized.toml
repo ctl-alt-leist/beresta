@@ -1,0 +1,26 @@
+# Solarized, Ethan Schoonover's palette (MIT): base03 and base1 for the
+# dark, base3 and base01 for the light, its blue the accent.
+name = "Solarized"
+warmth = 0.0
+
+[window]
+accent = "#268bd2"
+mark = "#b58900"
+misspelled = "#dc322f"
+
+[[stops]]
+name = "Dark"
+paper = "#002b36"
+ink = "#93a1a1"
+chroma = 0.85
+
+[stops.window]
+chrome = "#073642"
+
+[[stops]]
+name = "Light"
+paper = "#fdf6e3"
+ink = "#586e75"
+
+[stops.window]
+chrome = "#eee8d5"

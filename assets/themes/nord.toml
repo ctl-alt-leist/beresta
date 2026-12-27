@@ -1,0 +1,26 @@
+# Nord, Arctic Ice Studio's palette (MIT): Polar Night for the dark, Snow
+# Storm for the light, a Frost blue the accent.
+name = "Nord"
+warmth = 0.0
+
+[window]
+accent = "#5e81ac"
+mark = "#ebcb8b"
+misspelled = "#bf616a"
+
+[[stops]]
+name = "Dark"
+paper = "#2e3440"
+ink = "#d8dee9"
+chroma = 0.85
+
+[stops.window]
+chrome = "#3b4252"
+
+[[stops]]
+name = "Light"
+paper = "#eceff4"
+ink = "#2e3440"
+
+[stops.window]
+chrome = "#e5e9f0"

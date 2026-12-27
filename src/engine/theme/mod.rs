@@ -15,8 +15,10 @@
 
 pub(crate) mod color;
 pub(crate) mod tone;
+pub mod window;
 
 use crate::files::THEMES_FOLDER;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -25,9 +27,25 @@ use thiserror::Error;
 use crate::document::layout::units::Color;
 use crate::theme::color::{Lab, Lch, contrast};
 pub use crate::theme::tone::{Scheme, Table};
+pub use crate::theme::window::{Role, Window};
 
 /// beresta's own theme, as written in `assets/themes/`.
 pub const BERESTA: &str = include_str!("../../../assets/themes/beresta.toml");
+
+/// The classic schemes built in beside beresta's own, each a theme file in
+/// `assets/themes/`, listed after it.
+pub const CLASSICS: [(&str, &str); 4] = [
+    (
+        "gruvbox",
+        include_str!("../../../assets/themes/gruvbox.toml"),
+    ),
+    ("nord", include_str!("../../../assets/themes/nord.toml")),
+    ("sepia", include_str!("../../../assets/themes/sepia.toml")),
+    (
+        "solarized",
+        include_str!("../../../assets/themes/solarized.toml"),
+    ),
+];
 
 /// Chroma below which a color has no hue worth keeping.
 const GRAY: f64 = 0.004;
@@ -41,6 +59,8 @@ pub struct Stop {
     pub place: f64,
     /// Its paper and ink.
     pub scheme: Scheme,
+    /// The window's colors set exactly at this stop.
+    pub window: Window,
 }
 
 /// Why a theme could not be read.
@@ -55,6 +75,9 @@ pub enum ThemeError {
     /// A color is not a color.
     #[error("{0}: {1} is not a color")]
     Color(String, String),
+    /// A window table names a role there is not.
+    #[error("{0}: the window has no part called {1}")]
+    Role(String, String),
     /// The file lists no stop.
     #[error("{0}: a theme lists at least one stop, under [[stops]]")]
     NoStops(String),
@@ -69,6 +92,8 @@ struct StopFile {
     ink: String,
     #[serde(default = "one")]
     chroma: f64,
+    #[serde(default)]
+    window: BTreeMap<String, String>,
 }
 
 /// A theme as its file writes it.
@@ -80,6 +105,8 @@ struct ThemeFile {
     warmth: f64,
     #[serde(default = "floor")]
     floor: f64,
+    #[serde(default)]
+    window: BTreeMap<String, String>,
     #[serde(default)]
     stops: Vec<StopFile>,
 }
@@ -114,6 +141,8 @@ pub struct Theme {
     pub floor: f64,
     /// Its stops, from dark to light.
     pub stops: Vec<Stop>,
+    /// The window's colors it sets for every stop, as print colors toned with the page.
+    pub window: Window,
     /// The path's keyframes, in runs of one polarity: the stops, and the two sides of each
     /// seam.
     runs: Vec<Vec<Keyframe>>,
@@ -160,10 +189,22 @@ impl Theme {
             })
             .collect::<Result<Vec<_>, ThemeError>>()?;
 
+        let window = Window::parse(&file.window, origin)?;
+        let stop_windows = file
+            .stops
+            .iter()
+            .map(|stop| Window::parse(&stop.window, origin))
+            .collect::<Result<Vec<_>, ThemeError>>()?;
+
         if stops.is_empty() {
             Err(ThemeError::NoStops(origin.to_owned()))
         } else {
-            Ok(Self::from_stops(&file.name, stops, file.warmth, file.floor))
+            let mut theme = Self::from_stops(&file.name, stops, file.warmth, file.floor);
+            theme.window = window;
+            for (stop, window) in theme.stops.iter_mut().zip(stop_windows) {
+                stop.window = window;
+            }
+            Ok(theme)
         }
     }
 
@@ -196,6 +237,7 @@ impl Theme {
                     name,
                     place,
                     scheme,
+                    window: Window::default(),
                 }
             })
             .collect();
@@ -204,6 +246,7 @@ impl Theme {
             warmth,
             floor,
             stops,
+            window: Window::default(),
             runs: Vec::new(),
         };
         theme.runs = theme.keyframes();
@@ -407,11 +450,15 @@ fn hermite(x: &[f64], y: &[f64], at: f64) -> f64 {
         + (u.powi(3) - u.powi(2)) * width * tangents[n + 1]
 }
 
-/// The themes the writer has: beresta's own, then those in the configuration folder's
-/// `themes/`, by name, skipping any that cannot be read.
+/// The themes the writer has: beresta's own, then the classic schemes and those in the
+/// configuration folder's `themes/`, by name, one of the writer's standing in place of a
+/// classic of its name, skipping any that cannot be read.
 #[must_use]
 pub fn available(config: Option<&Path>) -> Vec<Theme> {
     let mut themes = vec![Theme::beresta()];
+    let classics = CLASSICS
+        .iter()
+        .filter_map(|(origin, text)| Theme::parse(text, origin).ok());
     let mut found: Vec<Theme> = config
         .map(|folder| folder.join(THEMES_FOLDER))
         .and_then(|folder| std::fs::read_dir(folder).ok())
@@ -424,9 +471,12 @@ pub fn available(config: Option<&Path>) -> Vec<Theme> {
                 .is_some_and(|extension| extension == "toml")
         })
         .filter_map(|path| Theme::read(&path).ok())
-        .filter(|theme| theme.name != themes[0].name)
+        .chain(classics)
         .collect();
     found.sort_by(|one, two| one.name.cmp(&two.name));
+    // The writer's own theme of a classic's name stands in its place.
+    found.dedup_by(|later, earlier| later.name == earlier.name);
+    found.retain(|theme| theme.name != themes[0].name);
     themes.extend(found);
 
     themes
@@ -435,6 +485,41 @@ pub fn available(config: Option<&Path>) -> Vec<Theme> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_classic_schemes_read_and_follow_berestas_own() {
+        for (origin, text) in CLASSICS {
+            assert!(Theme::parse(text, origin).is_ok(), "{origin}");
+        }
+        let config = tempfile::tempdir().expect("a folder");
+        let names = |config: &Path| -> Vec<String> {
+            available(Some(config))
+                .into_iter()
+                .map(|theme| theme.name)
+                .collect()
+        };
+        assert_eq!(
+            names(config.path()),
+            ["Beresta", "Gruvbox", "Nord", "Sepia", "Solarized"]
+        );
+        let folder = config.path().join(THEMES_FOLDER);
+        std::fs::create_dir_all(&folder).expect("made");
+        std::fs::write(
+            folder.join("nord.toml"),
+            "name = \"Nord\"\n[[stops]]\nname = \"Mine\"\npaper = \"#ffffff\"\nink = \"#000000\"\n",
+        )
+        .expect("written");
+        let themes = available(Some(config.path()));
+        let nord = themes
+            .iter()
+            .find(|theme| theme.name == "Nord")
+            .expect("listed");
+        assert_eq!(
+            nord.stops[0].name, "Mine",
+            "the writer's own stands in its place"
+        );
+        assert_eq!(themes.len(), 5);
+    }
 
     #[test]
     fn berestas_theme_reads_and_its_stops_are_its_files() {
@@ -604,6 +689,9 @@ mod tests {
             .into_iter()
             .map(|theme| theme.name)
             .collect();
-        assert_eq!(names, ["Beresta", "Sea"]);
+        assert_eq!(
+            names,
+            ["Beresta", "Gruvbox", "Nord", "Sea", "Sepia", "Solarized"]
+        );
     }
 }

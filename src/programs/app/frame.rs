@@ -27,6 +27,7 @@ pub fn draw_workspace(
     let window = Affine::scale(scale);
     // Pictures are toned once the slider rests.
     painter.set_scheme(workspace.scheme(), !workspace.appearance.is_sliding);
+    painter.set_dress(workspace.appearance.dress());
     let (left, top, width, _) = workspace.desk();
     let color = if workspace.paged.is_some() {
         view::DESK

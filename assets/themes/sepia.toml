@@ -1,0 +1,11 @@
+# Sepia: one warm page, brown ink on cream, for reading long.
+name = "Sepia"
+
+[window]
+accent = "#8a5a2b"
+
+[[stops]]
+name = "Sepia"
+paper = "#f4ecd8"
+ink = "#4a3a2a"
+chroma = 0.9
