@@ -28,3 +28,9 @@ New Computer Modern Math is by Antonis Tsolomitis, after Donald Knuth's Computer
 Gyre Pagella Math is by the GUST e-foundry, after Palatino; both are licensed under the GUST Font
 License, in `GUST-FONT-LICENSE.txt`. STIX Two Math is by the STIX Fonts Project and is licensed
 under the SIL Open Font License, in `STIX-OFL.txt`. All three come from CTAN.
+
+Beresta Symbols is a part of DejaVu Sans, its arrows, geometric shapes, miscellaneous symbols, and
+dingbats, renamed as its license asks of a changed copy. It sets a symbol the chosen font lacks
+before any font of one device's is tried, so the app's bars and a symbol in a note look the same on
+every device. DejaVu Sans is by the DejaVu fonts team after Bitstream Vera, and is licensed under
+the Bitstream Vera license, in `DEJAVU-LICENSE.txt`.
