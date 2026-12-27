@@ -18,6 +18,7 @@ pub(crate) mod error;
 pub mod images;
 pub mod order;
 pub mod paths;
+pub mod portable;
 pub mod profile;
 pub mod roles;
 pub mod structure;
