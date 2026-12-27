@@ -36,6 +36,32 @@ pub struct Row<'a> {
     pub is_open: bool,
 }
 
+/// A row being dragged to another place in the tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dragging {
+    /// The file or folder dragged.
+    pub path: PathBuf,
+    /// Where the pointer is.
+    pub point: (f32, f32),
+    /// The name it would take, let go there, as the page following the
+    /// pointer shows it; its own name when it would not move.
+    pub shown: String,
+}
+
+/// Where a dragged row would land, let go where the pointer is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// Into a folder, after what it holds of the row's role.
+    Into(PathBuf),
+    /// Beside a row: above it, or below it, among its siblings.
+    Beside {
+        /// The row beside which it lands.
+        path: PathBuf,
+        /// Whether below it.
+        is_below: bool,
+    },
+}
+
 /// The sidebar's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sidebar {
@@ -51,6 +77,8 @@ pub struct Sidebar {
     pub hovered: Option<usize>,
     /// The name being written for a row's file, in place of its label.
     pub renaming: Option<Renaming>,
+    /// The row being dragged.
+    pub dragging: Option<Dragging>,
 }
 
 impl Sidebar {
@@ -134,6 +162,41 @@ impl Sidebar {
             .and_then(|index| self.rows(vault).into_iter().nth(index))
     }
 
+    /// Where the row dragged would land, let go at `point`: into a folder
+    /// when over the middle of its row, otherwise above or below the row
+    /// under the pointer; never on itself or within itself, and nowhere off
+    /// the sidebar.
+    #[must_use]
+    pub fn landing(&self, vault: &Vault, dragged: &Path, point: (f32, f32)) -> Option<Landing> {
+        let index = self
+            .index_at(vault, point.1)
+            .filter(|_| point.0 < self.width());
+        let row = index.and_then(|index| {
+            self.rows(vault)
+                .into_iter()
+                .nth(index)
+                .map(|row| (index, row))
+        });
+        let landing = row.map(|(index, row)| {
+            let within = (point.1 - self.row_top(index)) / ROW;
+            if row.node.is_dir && (0.25..0.75).contains(&within) {
+                Landing::Into(row.node.path.clone())
+            } else {
+                Landing::Beside {
+                    path: row.node.path.clone(),
+                    is_below: within >= 0.5,
+                }
+            }
+        });
+
+        landing.filter(|landing| {
+            let onto = match landing {
+                Landing::Into(path) | Landing::Beside { path, .. } => path,
+            };
+            !onto.starts_with(dragged)
+        })
+    }
+
     /// The pointer is over `y`, or out of the sidebar; true when the row it
     /// is over changed.
     pub fn hover(&mut self, vault: &Vault, y: Option<f32>) -> bool {
@@ -201,6 +264,7 @@ impl Sidebar {
                 items.extend(self.row_items(ui, row, top, self.hovered == Some(n)));
             }
         }
+        items.extend(self.dragging_items(ui, vault, &rows, height));
         // The header is drawn over rows scrolled under it.
         let header_look = LabelLook::PLAIN.at_weight(600);
         items.push(ui::fill((0.0, 0.0), (WIDTH - 1.0, HEADER), CHROME));
@@ -212,6 +276,70 @@ impl Sidebar {
             WIDTH - 23.0 - Button::SIZE.0,
         ));
         items.extend(Self::vault_button().items(ui, is_button_hovered));
+
+        items
+    }
+
+    /// What a drag draws: the divider between each folder's chapters and
+    /// its appendices, where the row would land, a line between rows or the
+    /// folder marked, and a page with the row's name following the pointer.
+    fn dragging_items(&self, ui: &mut Ui, vault: &Vault, rows: &[Row], height: f32) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(dragging) = &self.dragging {
+            let accent = crate::note::CARET;
+            for (n, row) in rows.iter().enumerate() {
+                let top = self.row_top(n);
+                if is_first_appendix(vault, row.node) && top > HEADER && top < height {
+                    #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
+                    let left = PAD + 8.0 + row.depth as f32 * INDENT + LEAD;
+                    items.push(ui::fill(
+                        (left, top - 0.5),
+                        (WIDTH - PAD - left, 1.0),
+                        BORDER,
+                    ));
+                }
+            }
+            let index_of = |path: &Path| rows.iter().position(|row| row.node.path == path);
+            match self.landing(vault, &dragging.path, dragging.point) {
+                Some(Landing::Into(folder)) => {
+                    if let Some(n) = index_of(&folder) {
+                        let top = self.row_top(n);
+                        items.push(ui::fill((PAD, top), (WIDTH - 2.0 * PAD, ROW), ACTIVE));
+                        items.extend(self.row_items(ui, &rows[n], top, false));
+                    }
+                }
+                Some(Landing::Beside { path, is_below }) => {
+                    if let Some(n) = index_of(&path) {
+                        let top = self.row_top(n) + if is_below { ROW } else { 0.0 };
+                        #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
+                        let left = PAD + 8.0 + rows[n].depth as f32 * INDENT;
+                        items.push(ui::fill(
+                            (left, top - 1.0),
+                            (WIDTH - PAD - left, 2.0),
+                            accent,
+                        ));
+                    }
+                }
+                None => {}
+            }
+            let name = &dragging.shown;
+            let look = LabelLook::PLAIN;
+            let width = (ui.width(name, look) + 24.0).min(WIDTH - 2.0 * PAD);
+            let corner = (dragging.point.0 + 10.0, dragging.point.1 - 0.5 * ROW);
+            items.push(ui::fill(
+                (corner.0 - 1.0, corner.1 - 1.0),
+                (width + 2.0, ROW + 2.0),
+                BORDER,
+            ));
+            items.push(ui::fill(corner, (width, ROW), PAPER));
+            items.push(ui::fill(
+                (corner.0 + 7.0, corner.1 + 6.0),
+                (2.0, ROW - 12.0),
+                accent,
+            ));
+            let baseline = ui::baseline_in(corner.1, ROW, look);
+            items.extend(ui.label(name, look, (corner.0 + 14.0, baseline), width - 18.0));
+        }
 
         items
     }
@@ -272,6 +400,33 @@ impl Sidebar {
 
         items
     }
+}
+
+/// Whether `node` is the first appendix of its folder after a chapter, where
+/// the divider between the two is drawn.
+fn is_first_appendix(vault: &Vault, node: &Node) -> bool {
+    use beresta::project::roles::{Division, Role};
+    let siblings = node
+        .path
+        .parent()
+        .and_then(|parent| vault.find(parent).map(|folder| folder.children.as_slice()))
+        .unwrap_or(&vault.nodes);
+    let names: Vec<&str> = siblings
+        .iter()
+        .map(|sibling| sibling.name.as_str())
+        .collect();
+    let role = |node: &Node| {
+        let stem = node.name.strip_suffix(".md").unwrap_or(&node.name);
+        Division::of(stem, &names).role
+    };
+    let place = siblings
+        .iter()
+        .position(|sibling| sibling.path == node.path);
+    let before = place
+        .and_then(|place| place.checked_sub(1))
+        .and_then(|before| siblings.get(before));
+
+    role(node) == Role::Appendix && before.is_some_and(|before| role(before) == Role::Chapter)
 }
 
 #[cfg(test)]

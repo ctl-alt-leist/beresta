@@ -107,6 +107,8 @@ struct Request {
     /// Text in the note the pointer rests on first, and whether it was
     /// pressed with the right button, showing what a mark there shows.
     hover: Option<(String, bool)>,
+    /// The sidebar row, by its name, shown dragged to just below the next.
+    drag: Option<String>,
 }
 
 impl Request {
@@ -142,6 +144,10 @@ impl Request {
                 request.hover = arguments
                     .next()
                     .map(|value| (value.to_string_lossy().into_owned(), is_raw));
+            } else if argument == "--drag" {
+                request.drag = arguments
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned());
             } else if argument == "--type" {
                 request.typed = arguments
                     .next()
@@ -268,6 +274,18 @@ fn main() -> ExitCode {
                 }
             }
         }
+        if let (Mode::Workspace(workspace), Some(name)) = (&mut app.mode, &request.drag) {
+            let rows = workspace.sidebar.rows(&workspace.vault);
+            let dragged = rows
+                .iter()
+                .position(|row| row.node.shown_name() == name)
+                .map(|n| (rows[n].node.path.clone(), n));
+            if let Some((path, n)) = dragged {
+                let row = beresta_app::sidebar::ROW;
+                let point = (90.0, workspace.sidebar.row_top(n + 2) + 0.15 * row);
+                workspace.drag_row_to(&path, point);
+            }
+        }
         if let Some(path) = &request.snapshot {
             snapshot(&mut app, path)
         } else {
@@ -319,6 +337,8 @@ mod tests {
             "[@page",
             "--devices",
             "--profiles",
+            "--drag",
+            "1. Fibers",
             "-psn_0_1",
         ];
         let request = Request::parse(arguments.iter().map(std::ffi::OsString::from));
@@ -339,6 +359,7 @@ mod tests {
                 has_devices: true,
                 has_profiles: true,
                 hover: Some(("[@page".to_owned(), true)),
+                drag: Some("1. Fibers".to_owned()),
             }
         );
         let request = Request::parse(["--pages", "Book"].iter().map(std::ffi::OsString::from));
