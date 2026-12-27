@@ -22,14 +22,14 @@ use crate::document::layout::pages::Item;
 use crate::document::layout::style::{Align, FontChoice, RuleStyle, Style, SyntaxColors};
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::units::Color;
-use crate::document::model::Document;
-use crate::document::model::document::number_footnotes;
+use crate::document::model::Text;
 use crate::document::model::read_parsed_note;
+use crate::document::model::text::number_footnotes;
 use crate::editor::Editor;
 use crate::editor::highlight::{Language, Token};
 use crate::editor::preview::{Look, Preview};
 use crate::editor::text;
-use crate::project::Project;
+use crate::project::Document;
 
 /// The color of revealed markup and source.
 pub const SOURCE: Color = Color {
@@ -159,20 +159,20 @@ impl NoteView {
         style: &Style,
         book: &mut FontBook,
         kept: &mut Kept,
-        project: &Project,
         document: &Document,
+        text: &Text,
         (n, start): (usize, usize),
         width: f32,
     ) -> Option<NoteView> {
-        let entry = document.notes.get(n)?;
+        let entry = text.notes.get(n)?;
         let block = entry
             .note
             .each_block()
             .into_iter()
             .find(|block| block.span.start == start)?;
-        let path = project.root.join(&entry.place.relative);
-        let directory = path.parent().unwrap_or(&project.root);
-        let mut flow = Flow::new(style, book, kept, project, document);
+        let path = document.project.root.join(&entry.place.relative);
+        let directory = path.parent().unwrap_or(&document.project.root);
+        let mut flow = Flow::new(style, book, kept, document, text);
         let (items, height) = flow.block_alone(block, entry, directory, width);
 
         Some(NoteView {
@@ -494,9 +494,9 @@ struct Reached {
 /// The document's copy of the note must hold the text being edited.
 pub struct Setting<'a> {
     /// The project.
-    pub project: &'a Project,
-    /// The project read as one document.
     pub document: &'a Document,
+    /// The project read as one document.
+    pub text: &'a Text,
     /// The note's place among the document's notes.
     pub index: usize,
 }
@@ -615,17 +615,17 @@ impl Builder<'_> {
     fn answer(&self, query: &Query) -> Option<String> {
         let entry = self
             .setting
-            .and_then(|setting| setting.document.notes.get(setting.index));
+            .and_then(|setting| setting.text.notes.get(setting.index));
         match query {
             Query::Heading(start) => entry
                 .and_then(|entry| entry.numbers.headings.get(start))
                 .map(|number| number.trim_end().to_owned()),
             Query::Citation(from, to) => self.setting.and_then(|setting| {
                 setting
-                    .document
+                    .text
                     .citation_at(setting.index, *from)
                     .filter(|_| from < to)
-                    .map(|keys| setting.document.citation_text(&keys))
+                    .map(|keys| setting.text.citation_text(&keys))
             }),
             Query::Footnote(label) => self.footnotes.get(label).map(ToString::to_string),
             Query::Printed(from, to) => entry.map(|entry| {
@@ -1177,7 +1177,7 @@ impl Builder<'_> {
     fn printed_block(&mut self, node: &SyntaxNode, left: f32, width: f32) -> bool {
         let span = node.span;
         let found = self.setting.and_then(|setting| {
-            let entry = setting.document.notes.get(setting.index)?;
+            let entry = setting.text.notes.get(setting.index)?;
             let block = entry
                 .note
                 .each_block()
@@ -1188,14 +1188,14 @@ impl Builder<'_> {
         if let Some((setting, entry, block)) = found {
             self.ask(Query::Printed(span.start, span.end));
             ask_citations(self, node);
-            let path = setting.project.root.join(&entry.place.relative);
-            let directory = path.parent().unwrap_or(&setting.project.root);
+            let path = setting.document.project.root.join(&entry.place.relative);
+            let directory = path.parent().unwrap_or(&setting.document.project.root);
             let mut flow = Flow::new(
                 self.style,
                 self.setter.book,
                 self.setter.kept,
-                setting.project,
                 setting.document,
+                setting.text,
             );
             let (items, height) = flow.block_alone(block, entry, directory, width);
             self.items
@@ -1769,7 +1769,7 @@ fn footnote_numbers(
 ) -> BTreeMap<String, usize> {
     setting.map_or_else(
         || number_footnotes([&read_parsed_note(text, tree)]),
-        |setting| setting.document.footnote_numbers.clone(),
+        |setting| setting.text.footnote_numbers.clone(),
     )
 }
 
@@ -2038,16 +2038,16 @@ mod tests {
         .expect("written");
         let two = "# Two\n\n::: figure a.png\n\nA caption[^x].\n\n:::\n\n[^x]: Ex.\n";
         std::fs::write(root.path().join("2. Two.md"), two).expect("written");
-        let project = Project::open(root.path(), None).expect("the project opens");
-        let document = Document::read(&project).expect("it reads");
-        let style = Style::from_profile(&project.profile).0;
+        let document = Document::open(root.path(), None).expect("the project opens");
+        let text = Text::read(&document).expect("it reads");
+        let style = Style::from_profile(&document.profile).0;
         let start = two.find("::: figure").expect("the figure");
         let shown = NoteView::printed(
             &style,
             &mut FontBook::new(),
             &mut Kept::default(),
-            &project,
             &document,
+            &text,
             (1, start),
             300.0,
         )
@@ -2080,18 +2080,18 @@ mod tests {
         .expect("written");
         let note = "# Figures\n\n::: figure a.svg\n\nA caption.\n\n:::\n";
         std::fs::write(root.path().join("Figures.md"), note).expect("written");
-        let project = Project::open(root.path(), None).expect("the project opens");
-        let mut document = Document::read(&project).expect("it reads");
+        let document = Document::open(root.path(), None).expect("the project opens");
+        let mut text = Text::read(&document).expect("it reads");
         // Laying out reads no file: the image measured as the document was read is set.
         std::fs::remove_file(root.path().join("+figures/a.svg")).expect("removed");
-        let style = Style::from_profile(&project.profile).0;
+        let style = Style::from_profile(&document.profile).0;
         let start = note.find("::: figure").expect("the figure");
         let shown = NoteView::printed(
             &style,
             &mut FontBook::new(),
             &mut Kept::default(),
-            &project,
             &document,
+            &text,
             (0, start),
             300.0,
         )
@@ -2107,13 +2107,13 @@ mod tests {
         assert_eq!(sizes.len(), 1, "the figure's image is set");
         assert!((sizes[0].0 - 2.0 * sizes[0].1).abs() < 0.01, "{sizes:?}");
         // Measured again, as when a file the note shows changes, the image is gone.
-        document.measure_images_again();
+        text.measure_images_again();
         let shown = NoteView::printed(
             &style,
             &mut FontBook::new(),
             &mut Kept::default(),
-            &project,
             &document,
+            &text,
             (0, start),
             300.0,
         )
@@ -2538,7 +2538,7 @@ mod tests {
     }
 
     /// As `view_among`, with `files` written into the project first.
-    fn view_among_with(text: &str, cursor: Option<usize>, files: &[(&str, &str)]) -> NoteView {
+    fn view_among_with(source: &str, cursor: Option<usize>, files: &[(&str, &str)]) -> NoteView {
         let root = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("the anchor is made");
         std::fs::write(
@@ -2554,20 +2554,20 @@ mod tests {
             }
             std::fs::write(path, contents).expect("the file is written");
         }
-        std::fs::write(root.path().join("Note.md"), text).expect("the note is written");
-        let project = Project::open(root.path(), None).expect("the project opens");
-        let document = Document::read(&project).expect("it reads");
+        std::fs::write(root.path().join("Note.md"), source).expect("the note is written");
+        let document = Document::open(root.path(), None).expect("the project opens");
+        let text = Text::read(&document).expect("it reads");
         let setting = Setting {
-            project: &project,
             document: &document,
+            text: &text,
             // The note is the one whose source is its text.
-            index: document
+            index: text
                 .notes
                 .iter()
-                .position(|note| note.source == text)
+                .position(|note| note.source == source)
                 .unwrap_or(0),
         };
-        let mut editor = Editor::new(text);
+        let mut editor = Editor::new(source);
         if let Some(cursor) = cursor {
             editor.select(cursor, cursor);
             editor.set_has_cursor(true);
@@ -2586,24 +2586,24 @@ mod tests {
     /// cursor, typing, and taking back, and finds each layout from kept
     /// blocks the same as one set afresh.
     fn kept_layouts_match_fresh_ones(root: &std::path::Path, name: &str, step: usize) {
-        let project = Project::open(root, None).expect("the project opens");
-        let mut document = Document::read(&project).expect("it reads");
-        let index = document
+        let document = Document::open(root, None).expect("the project opens");
+        let mut text = Text::read(&document).expect("it reads");
+        let index = text
             .notes
             .iter()
             .position(|note| note.place.relative.to_string_lossy().ends_with(name))
             .expect("the note is in the document");
-        let style = Style::from_profile(&project.profile).0;
+        let style = Style::from_profile(&document.profile).0;
         let width = measure(&style);
         let mut book = FontBook::new();
         let mut kept = KeptBlocks::default();
         let mut set = Kept::default();
-        let mut editor = Editor::new(&document.notes[index].source.clone());
+        let mut editor = Editor::new(&text.notes[index].source.clone());
         editor.set_has_cursor(true);
-        let mut compare = |editor: &Editor, document: &Document, what: &str| {
+        let mut compare = |editor: &Editor, text: &Text, what: &str| {
             let setting = Setting {
-                project: &project,
-                document,
+                document: &document,
+                text,
                 index,
             };
             let fresh = editor.lay_out_in(
@@ -2633,13 +2633,13 @@ mod tests {
                 position += 1;
             }
             editor.select(position, position);
-            compare(&editor, &document, &format!("the cursor at {position}"));
+            compare(&editor, &text, &format!("the cursor at {position}"));
             editor.replace(position, position, "x");
-            document.take_source(index, editor.text());
-            compare(&editor, &document, &format!("x typed at {position}"));
+            text.take_source(index, editor.text());
+            compare(&editor, &text, &format!("x typed at {position}"));
             editor.replace(position, position + 1, "");
-            document.take_source(index, editor.text());
-            compare(&editor, &document, &format!("x taken back at {position}"));
+            text.take_source(index, editor.text());
+            compare(&editor, &text, &format!("x taken back at {position}"));
             position += step;
         }
         // A new paragraph and a heading change what follows them: the
@@ -2655,23 +2655,23 @@ mod tests {
                 .find("\n\n")
                 .map_or(length, |found| at + found);
             editor.replace(at, at, typed);
-            document.take_source(index, editor.text());
-            compare(&editor, &document, &format!("{typed:?} at {at}"));
+            text.take_source(index, editor.text());
+            compare(&editor, &text, &format!("{typed:?} at {at}"));
             editor.select(0, 0);
-            compare(&editor, &document, "the cursor at the start");
+            compare(&editor, &text, "the cursor at the start");
         }
         // A paragraph after a display comes to follow a paragraph, and is
         // indented, its text unchanged.
         if let Some(found) = editor.text().find("$$\n\n") {
             let at = found + 2;
             editor.replace(at, at, "\n\nA paragraph between.");
-            document.take_source(index, editor.text());
-            compare(&editor, &document, "a paragraph after a display");
+            text.take_source(index, editor.text());
+            compare(&editor, &text, "a paragraph after a display");
         }
         // The column narrows, and every block is set again.
         let setting = Setting {
-            project: &project,
             document: &document,
+            text: &text,
             index,
         };
         let narrow = 0.5 * width;

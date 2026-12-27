@@ -9,49 +9,48 @@ use crate::document::format::syntax::line_of;
 use crate::document::format::{lint, wrap};
 use crate::document::layout::fonts::{self, FontBook};
 use crate::document::layout::style::Style;
-use crate::document::model::{BlockKind, Document};
+use crate::document::model::{BlockKind, Text};
 use crate::files::SYNC_RULES_FILE;
 use crate::history::identity::project_syncs;
 use crate::history::scan;
 use crate::issues::Issue;
-use crate::project::Project;
+use crate::project::Document;
 use crate::project::unsynced::megabytes;
 
 /// Every problem of `document` and of `project`, the one holding it.
 #[must_use]
-pub fn of(project: &Project, document: &Document) -> Vec<Issue> {
-    let style = Style::from_profile(&project.profile).0;
+pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
+    let style = Style::from_profile(&document.profile).0;
     let device_fonts = fonts::device_only(&fonts::found(
-        &mut FontBook::for_project(&project.root),
+        &mut FontBook::for_project(&document.project.root),
         &style,
     ));
-    let problems = project
+    let problems = document
         .issues
         .iter()
         .cloned()
-        .chain(document.issues.iter().cloned())
-        .chain(long_lines(project, document))
-        .chain(html_figures(project, document))
-        .chain(layout(project, document))
-        .chain(crate::project::titles::issue(project))
+        .chain(text.issues.iter().cloned())
+        .chain(long_lines(document, text))
+        .chain(html_figures(document, text))
+        .chain(layout(document, text))
+        .chain(crate::project::titles::issue(document))
         .chain(device_fonts)
-        .chain(large_files(project))
+        .chain(large_files(document))
         .collect();
 
     problems
 }
 
 /// The path of a note of `document`, as a problem names it.
-fn origin(project: &Project, relative: &std::path::Path) -> String {
-    project.root.join(relative).display().to_string()
+fn origin(document: &Document, relative: &std::path::Path) -> String {
+    document.project.root.join(relative).display().to_string()
 }
 
 /// A problem for each note with paragraph lines longer than the project's
 /// line length, at the first of them, naming them all.
-fn long_lines(project: &Project, document: &Document) -> Vec<Issue> {
-    let width = project.line_length();
-    document
-        .notes
+fn long_lines(document: &Document, text: &Text) -> Vec<Issue> {
+    let width = document.line_length();
+    text.notes
         .iter()
         .filter_map(|note| {
             let lines = wrap::long_lines(&note.source, width);
@@ -66,7 +65,7 @@ fn long_lines(project: &Project, document: &Document) -> Vec<Issue> {
                     named.join(", ")
                 )),
             };
-            let origin = origin(project, &note.place.relative);
+            let origin = origin(document, &note.place.relative);
             message
                 .zip(lines.first())
                 .map(|(message, line)| Issue::at(origin, *line, message))
@@ -76,13 +75,12 @@ fn long_lines(project: &Project, document: &Document) -> Vec<Issue> {
 
 /// A problem for each place a note departs from the house layout its
 /// profile's `[source.checks]` holds.
-fn layout(project: &Project, document: &Document) -> Vec<Issue> {
-    let rules = lint::Rules::from_profile(&project.profile);
-    document
-        .notes
+fn layout(document: &Document, text: &Text) -> Vec<Issue> {
+    let rules = lint::Rules::from_profile(&document.profile);
+    text.notes
         .iter()
         .flat_map(|note| {
-            let origin = origin(project, &note.place.relative);
+            let origin = origin(document, &note.place.relative);
             lint::findings(&note.source, &rules)
                 .into_iter()
                 .map(move |finding| Issue::at(origin.clone(), finding.line, finding.message))
@@ -92,12 +90,11 @@ fn layout(project: &Project, document: &Document) -> Vec<Issue> {
 
 /// A problem for each figure written as an HTML `<figure>`, which is not
 /// drawn: it is to be written as a `::: figure`.
-fn html_figures(project: &Project, document: &Document) -> Vec<Issue> {
-    document
-        .notes
+fn html_figures(document: &Document, text: &Text) -> Vec<Issue> {
+    text.notes
         .iter()
         .flat_map(|note| {
-            let origin = origin(project, &note.place.relative);
+            let origin = origin(document, &note.place.relative);
             note.note
                 .each_block()
                 .into_iter()
@@ -119,9 +116,9 @@ fn html_figures(project: &Project, document: &Document) -> Vec<Issue> {
 
 /// A problem for each file of a project that syncs held back for its size,
 /// until the writer keeps it or leaves it out.
-fn large_files(project: &Project) -> Vec<Issue> {
-    let held = if project_syncs(&project.root) {
-        scan::held(&project.root).unwrap_or_default()
+fn large_files(document: &Document) -> Vec<Issue> {
+    let held = if project_syncs(&document.project.root) {
+        scan::held(&document.project.root).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -129,7 +126,7 @@ fn large_files(project: &Project) -> Vec<Issue> {
     held.into_iter()
         .map(|(path, size, limit)| {
             Issue::new(
-                project.root.join(&path).display().to_string(),
+                document.project.root.join(&path).display().to_string(),
                 format!(
                     "{} is over the {} a file may be to sync unasked, so it waits; \
                      keep or leave {path} in .beresta/{SYNC_RULES_FILE}",

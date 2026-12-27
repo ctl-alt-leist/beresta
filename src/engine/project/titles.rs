@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::issues::Issue;
-use crate::project::{Project, ProjectError};
+use crate::project::{Document, ProjectError};
 use crate::toml_edits::{self, Place, TomlError};
 
 /// Which of the two was edited last, and gives the title.
@@ -70,25 +70,25 @@ pub fn with_heading(text: &str, title: &str) -> String {
 ///
 /// The text is not TOML.
 pub fn with_title(text: &str, title: &str) -> Result<String, TomlError> {
-    let mut document = toml_edits::document(text)?;
-    if let Some(table) = toml_edits::table(&mut document, "document") {
+    let mut text = toml_edits::document(text)?;
+    if let Some(table) = toml_edits::table(&mut text, "document") {
         toml_edits::set(table, "title", title, &[], Place::First);
     }
 
-    Ok(document.to_string())
+    Ok(text.to_string())
 }
 
 /// The document `start` belongs to, when it is a document of one note
 /// with a `+document.toml`: the note's path and that file's.
-fn titled_twice(start: &Path) -> Result<Option<(Project, PathBuf, PathBuf)>, ProjectError> {
-    let project = Project::open(start, None)?;
-    let document_file = project.folder().join(DOCUMENT_FILE);
-    let note = match project.notes.as_slice() {
-        [place] if document_file.is_file() => Some(project.root.join(&place.relative)),
+fn titled_twice(start: &Path) -> Result<Option<(Document, PathBuf, PathBuf)>, ProjectError> {
+    let document = Document::open(start, None)?;
+    let document_file = document.folder().join(DOCUMENT_FILE);
+    let note = match document.notes.as_slice() {
+        [place] if document_file.is_file() => Some(document.project.root.join(&place.relative)),
         _ => None,
     };
 
-    Ok(note.map(|note| (project, note, document_file)))
+    Ok(note.map(|note| (document, note, document_file)))
 }
 
 /// Makes the two titles of the document `start` belongs to the same, when
@@ -111,10 +111,10 @@ pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, Pro
         crate::files::write_atomically(path, text.as_bytes()).map_err(ProjectError::from)
     };
     let mut rewritten = None;
-    if let Some((project, note, document_file)) = titled_twice(start)? {
+    if let Some((document, note, document_file)) = titled_twice(start)? {
         let text = read(&note)?;
         let heading = heading_of(&text).map(str::to_owned);
-        let title = project.document.title.clone();
+        let title = document.info.title.clone();
         let latest = latest.unwrap_or_else(|| {
             let changed = |path: &Path| {
                 fs::metadata(path)
@@ -155,16 +155,16 @@ pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, Pro
 /// A problem when the two titles of `project`'s document differ, or its
 /// one note has no heading.
 #[must_use]
-pub fn issue(project: &Project) -> Option<Issue> {
-    let note = match project.notes.as_slice() {
-        [place] if project.folder().join(DOCUMENT_FILE).is_file() => {
-            Some(project.root.join(&place.relative))
+pub fn issue(document: &Document) -> Option<Issue> {
+    let note = match document.notes.as_slice() {
+        [place] if document.folder().join(DOCUMENT_FILE).is_file() => {
+            Some(document.project.root.join(&place.relative))
         }
         _ => None,
     };
     let text = note.as_ref().and_then(|note| fs::read_to_string(note).ok());
     let heading = text.as_deref().and_then(heading_of);
-    let title = project.document.title.as_deref();
+    let title = document.info.title.as_deref();
     let message = match (&note, heading, title) {
         (Some(_), Some(heading), Some(title)) if heading != title => Some(
             "the note's heading and the title in +document.toml differ; beresta format gives \
@@ -236,35 +236,35 @@ mod tests {
         fs::create_dir_all(root.path().join(".beresta")).expect("the anchor");
         let folder = root.path().join("Paper");
         fs::create_dir_all(&folder).expect("the paper");
-        let document = folder.join(DOCUMENT_FILE);
+        let text = folder.join(DOCUMENT_FILE);
         fs::write(
-            &document,
+            &text,
             format!("[document]\nprofile = \"article\"\ntitle = \"{title}\"\n"),
         )
         .expect("written");
         let paper = folder.join("Paper.md");
         fs::write(&paper, note).expect("written");
 
-        (root, document, paper)
+        (root, text, paper)
     }
 
     #[test]
     fn the_side_edited_last_gives_the_title_to_the_other() {
-        let (_root, document, note) = paper("Old", "# New\n\nText.\n");
+        let (_root, text, note) = paper("Old", "# New\n\nText.\n");
         assert_eq!(
             settle(&note, Some(Side::Note)).expect("settled"),
-            Some(document.clone())
+            Some(text.clone())
         );
         assert!(
-            fs::read_to_string(&document)
+            fs::read_to_string(&text)
                 .expect("read")
                 .contains("title = \"New\"")
         );
         assert_eq!(settle(&note, Some(Side::Note)).expect("settled"), None);
 
-        fs::write(&document, "[document]\ntitle = \"Newer\"\n").expect("written");
+        fs::write(&text, "[document]\ntitle = \"Newer\"\n").expect("written");
         assert_eq!(
-            settle(&document, Some(Side::Document)).expect("settled"),
+            settle(&text, Some(Side::Document)).expect("settled"),
             Some(note.clone())
         );
         assert_eq!(
@@ -288,12 +288,12 @@ mod tests {
 
     #[test]
     fn a_document_of_several_notes_is_left_as_it_is() {
-        let (_root, document, note) = paper("Old", "# New\n");
+        let (_root, text, note) = paper("Old", "# New\n");
         let other = note.with_file_name("Other.md");
         fs::write(&other, "# Other\n").expect("written");
         assert_eq!(settle(&note, Some(Side::Note)).expect("settled"), None);
         assert!(
-            fs::read_to_string(&document)
+            fs::read_to_string(&text)
                 .expect("read")
                 .contains("title = \"Old\"")
         );

@@ -4,16 +4,16 @@
 //! resolution numbers sections, equations, and figures through the project
 //! and resolves references and citations.
 
-pub(crate) mod document;
 pub(crate) mod lower;
 pub(crate) mod numbering;
+pub(crate) mod text;
 
 use crate::document::format::directives::Fence;
 use crate::document::format::settings::Settings;
 use crate::document::format::syntax::Span;
 
-pub use document::{CitationStyle, Document, DocumentNote};
 pub use lower::{read_note, read_parsed_note};
+pub use text::{CitationStyle, DocumentNote, Text};
 
 /// A note's model: its blocks, in order.
 #[derive(Clone, Debug, PartialEq)]

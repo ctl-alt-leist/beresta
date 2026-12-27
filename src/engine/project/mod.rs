@@ -1,8 +1,11 @@
-//! Projects: a folder of notes read as one document.
+//! Projects and their documents.
 //!
-//! A project is a directory holding `.beresta/`, and it holds one document
-//! or more: its root's, and each folder's within it that holds
-//! `+document.toml`. A document's contents and their order
+//! Four things make up the writer's files. A *vault* is any folder opened,
+//! which may hold projects side by side at any depth. A [`Project`] is a
+//! folder holding `.beresta/`: one history, one sync, its profiles and fonts,
+//! and one [`Document`] or more, its root's and each folder's within it that
+//! holds `+document.toml`. A note belongs to the nearest document above it.
+//! A document read into the model is a [`crate::document::model::Text`]. A document's contents and their order
 //! come from the file tree ([`roles`], [`order`], [`tree`]) under the path rule
 //! ([`paths`]); what the document is comes from `+document.toml`
 //! ([`document_info`]); how it is set comes from its profile ([`profile`]);
@@ -35,17 +38,44 @@ pub use tree::{Entry, EntryKind, NotePlace};
 use crate::issues::Issue;
 use crate::project::paths::normalize;
 
-/// A project, read: its document's information, its profile, its
-/// bibliography, and its contents in document order.
-#[derive(Clone, Debug)]
+/// A project: a folder holding `.beresta/`, with one history, one sync, its
+/// profiles and fonts, and one document or more.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
-    /// The directory holding `.beresta/`.
+    /// The folder holding `.beresta/`.
     pub root: PathBuf,
+}
+
+impl Project {
+    /// The project `start`, a file or folder, belongs to: the nearest folder
+    /// from `start` upward that holds `.beresta/`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_root`].
+    pub fn find(start: &Path) -> Result<Self, ProjectError> {
+        find_root(start).map(|root| Self { root })
+    }
+
+    /// Its documents, each by its folder from the root: the root's own
+    /// first, then each folder holding `+document.toml`.
+    #[must_use]
+    pub fn documents(&self) -> Vec<PathBuf> {
+        documents(&self.root)
+    }
+}
+
+/// A document of a project, read from its files: its information, its
+/// profile, its bibliography, and its contents in document order.
+#[derive(Clone, Debug)]
+pub struct Document {
+    /// The project it belongs to.
+    pub project: Project,
     /// The document's folder, from the root: empty for the root's own
     /// document, or a folder holding `+document.toml`.
     pub base: PathBuf,
     /// What the document is, from `+document.toml`.
-    pub document: DocumentInfo,
+    pub info: DocumentInfo,
     /// How it is set.
     pub profile: Profile,
     /// What it cites from, when the profile names a bibliography.
@@ -58,7 +88,7 @@ pub struct Project {
     pub issues: Vec<Issue>,
 }
 
-impl Project {
+impl Document {
     /// Reads the document that `start`, a file or directory, belongs to,
     /// in its project, set with the profile called `profile`, or else the
     /// one its `+document.toml` names.
@@ -68,19 +98,19 @@ impl Project {
     /// When `start` is in no project, or the project's configuration or
     /// the document's contents cannot be read.
     pub fn open(start: &Path, profile: Option<&str>) -> Result<Self, ProjectError> {
-        let root = find_root(start)?;
+        let project = Project::find(start)?;
+        let root = project.root.clone();
         let folder = find_document(start)?;
         let base = folder.strip_prefix(&root).map_or_default(Path::to_path_buf);
         let mut issues = Vec::new();
-        let document = DocumentInfo::read(&folder, &mut issues)?;
-        let profile =
-            Profile::resolve(&root, profile.or(document.profile.as_deref()), &mut issues)?
-                .with_style(document.style.as_ref(), &mut issues);
+        let info = DocumentInfo::read(&folder, &mut issues)?;
+        let profile = Profile::resolve(&root, profile.or(info.profile.as_deref()), &mut issues)?
+            .with_style(info.style.as_ref(), &mut issues);
         issues.extend(profile::misplaced(&root));
         // A references file that cannot be had, such as one another device
         // keeps, leaves the citations unresolved rather than the document
         // unbuilt.
-        let references = references_of(&document, &root, &folder);
+        let references = references_of(&info, &root, &folder);
         let bibliography = references.and_then(
                 |file| match Bibliography::read(&file, &mut issues) {
                     Ok(bibliography) => Some(bibliography),
@@ -97,9 +127,9 @@ impl Project {
         let notes = tree::note_places(&contents);
 
         Ok(Self {
-            root,
+            project,
             base,
-            document,
+            info,
             profile,
             bibliography,
             contents,
@@ -149,9 +179,9 @@ impl Project {
             .collect();
         let notes = tree::note_places(&contents);
         let project = Self {
-            root,
+            project: Project { root },
             base: PathBuf::new(),
-            document: DocumentInfo::default(),
+            info: DocumentInfo::default(),
             profile: Profile::defaults(),
             bibliography: None,
             contents,
@@ -169,14 +199,14 @@ impl Project {
     /// The document's folder.
     #[must_use]
     pub fn folder(&self) -> PathBuf {
-        self.root.join(&self.base)
+        self.project.root.join(&self.base)
     }
 
     /// The document's title, or its folder's name when it has none, the
     /// order's prefix left off a document within the project.
     #[must_use]
     pub fn title(&self) -> String {
-        let title = self.document.title.clone().unwrap_or_else(|| {
+        let title = self.info.title.clone().unwrap_or_else(|| {
             let name = self
                 .folder()
                 .file_name()
@@ -346,8 +376,8 @@ mod tests {
         let note = make(folder.path(), " Field \"Notes\" ").expect("made");
         let root = folder.path().join("Field \"Notes\"");
         assert_eq!(note, root.join("Field \"Notes\".md"));
-        let project = Project::open(&note, None).expect("a project");
-        assert_eq!(project.document.title.as_deref(), Some("Field \"Notes\""));
+        let project = Document::open(&note, None).expect("a project");
+        assert_eq!(project.info.title.as_deref(), Some("Field \"Notes\""));
         assert_eq!(
             titles::heading_of(&std::fs::read_to_string(&note).expect("read")),
             Some("Field \"Notes\"")
