@@ -3,7 +3,7 @@
 //!
 //! ```bash
 //! cargo run --release -p beresta-app --example appearance -- \
-//!     <vault> <note> <folder> [--profile NAME] [--at TEXT] [--cursor TEXT] [--card] PLACE…
+//!     <vault> <note> <folder> [--profile NAME] [--theme NAME] [--at TEXT] [--cursor TEXT] [--card] PLACE…
 //! ```
 //!
 //! The note is opened in a window of 1152 by 648 points at twice the usual zoom, drawn at
@@ -33,7 +33,7 @@ fn option(arguments: &[String], flag: &str) -> Option<String> {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "appearance <vault> <note> <folder> [--profile NAME] [--at TEXT] [--cursor TEXT] [--card] PLACE…";
+    let usage = "appearance <vault> <note> <folder> [--profile NAME] [--theme NAME] [--at TEXT] [--cursor TEXT] [--card] PLACE…";
     let (vault, note, folder) = match arguments.as_slice() {
         [vault, note, folder, ..] => (
             PathBuf::from(vault),
@@ -42,7 +42,7 @@ fn main() {
         ),
         _ => panic!("{usage}"),
     };
-    let flags = ["--profile", "--at", "--cursor"];
+    let flags = ["--profile", "--theme", "--at", "--cursor"];
     let places: Vec<f64> = arguments[3..]
         .iter()
         .enumerate()
@@ -58,6 +58,9 @@ fn main() {
     workspace.zoom_to(workspace.zoom_step + 2);
     if let Some(profile) = option(&arguments, "--profile") {
         workspace.choose_profile(profile);
+    }
+    if let Some(theme) = option(&arguments, "--theme") {
+        workspace.appearance.choose_theme(&theme);
     }
     let height = workspace.visible_height();
     if let Some(pane) = workspace.note.as_mut() {

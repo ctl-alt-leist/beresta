@@ -52,6 +52,9 @@ pub struct Painter {
     toned_pictures: HashMap<PathBuf, ImageData>,
     /// Whether colors are drawn as they are, untoned, for the moment.
     is_as_is: bool,
+    /// The window's own colors the theme dresses, each with the color it is
+    /// drawn in, in place of its tone.
+    dress: HashMap<Color, Color>,
 }
 
 impl Default for Painter {
@@ -64,6 +67,7 @@ impl Default for Painter {
             picture_scheme: Scheme::PRINT,
             toned_pictures: HashMap::new(),
             is_as_is: false,
+            dress: HashMap::new(),
         }
     }
 }
@@ -101,11 +105,21 @@ impl Painter {
         self.scheme
     }
 
-    /// `color` as the scheme shows it.
+    /// Draws each of the window's own colors in `dress` in the color it is
+    /// paired with, as [`crate::theme::Theme::dress`] gives them, in place
+    /// of its tone.
+    pub fn set_dress(&mut self, dress: Vec<(Color, Color)>) {
+        self.dress = dress.into_iter().collect();
+    }
+
+    /// `color` as the scheme shows it, or as the theme dresses it.
     pub fn tone(&mut self, color: Color) -> Color {
         let scheme = self.scheme;
+        let dressed = self.dress.get(&color).copied();
         if self.is_as_is {
             color
+        } else if let Some(dressed) = dressed {
+            dressed
         } else {
             *self
                 .toned
@@ -387,6 +401,21 @@ fn raster(pixels: image::RgbaImage) -> ImageData {
 mod tests {
     use super::*;
     use crate::document::layout::style::FontChoice;
+
+    #[test]
+    fn a_dressed_color_is_drawn_as_the_theme_says_and_the_rest_toned() {
+        let mut painter = Painter::new();
+        let theme = crate::theme::Theme::beresta();
+        painter.set_scheme(theme.scheme_at(0.0), false);
+        let own = Color::parse("#f4f2ee").expect("a color");
+        let other = Color::parse("#3d3935").expect("a color");
+        let dressed = Color::parse("#073642").expect("a color");
+        painter.set_dress(vec![(own, dressed)]);
+        assert_eq!(painter.tone(own), dressed);
+        assert_eq!(painter.tone(other), theme.scheme_at(0.0).tone(other));
+        painter.set_dress(Vec::new());
+        assert_eq!(painter.tone(own), theme.scheme_at(0.0).tone(own));
+    }
 
     fn book_with(family: &str) -> (FontBook, Option<FontId>) {
         let mut book = FontBook::new();

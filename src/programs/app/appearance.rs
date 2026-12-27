@@ -4,10 +4,28 @@
 //! menu holds the same choices and steps the slider by keys.
 
 use beresta::document::layout::pages::Item;
+use beresta::document::layout::units::Color;
 use beresta::document::render::screen::PAPER;
-use beresta::theme::{Scheme, Theme};
+use beresta::theme::{Role, Scheme, Theme};
 
 use crate::ui::{self, BORDER, LabelLook, MUTED, Ui};
+
+/// The window's own color for each role a theme may set: what it is drawn
+/// in, toned, when the theme leaves the role alone, and what the painter
+/// knows the role by.
+pub const ROLES: [(Role, Color); 11] = [
+    (Role::Chrome, ui::CHROME),
+    (Role::Hover, ui::HOVER),
+    (Role::Active, ui::ACTIVE),
+    (Role::Border, ui::BORDER),
+    (Role::Faint, ui::FAINT),
+    (Role::Text, ui::TEXT),
+    (Role::Muted, ui::MUTED),
+    (Role::Accent, crate::note::CARET),
+    (Role::Selection, crate::note::SELECTED),
+    (Role::Mark, crate::find::MARK),
+    (Role::Misspelled, crate::note::MISSPELLED),
+];
 
 /// The theme and the place along its slider.
 #[derive(Clone, Debug)]
@@ -72,6 +90,13 @@ impl Appearance {
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.theme().scheme_at(self.place)
+    }
+
+    /// The window's own colors the theme dresses at the slider's place,
+    /// each with the color it is drawn in.
+    #[must_use]
+    pub fn dress(&self) -> Vec<(Color, Color)> {
+        self.theme().dress(self.place, &ROLES)
     }
 
     /// The stop the slider rests on, by its place among the theme's stops, if it rests on one.

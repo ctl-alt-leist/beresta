@@ -114,6 +114,11 @@ pub struct App {
     /// The scheme the welcome screen is shown in: the appearance last
     /// chosen.
     welcome_scheme: beresta::theme::Scheme,
+    /// The window's colors the theme dresses on the welcome screen.
+    welcome_dress: Vec<(
+        beresta::document::layout::units::Color,
+        beresta::document::layout::units::Color,
+    )>,
     /// The recent project under the pointer on the welcome screen.
     welcome_hover: Option<usize>,
 }
@@ -140,8 +145,10 @@ impl App {
             .as_deref()
             .map_or_else(Remembered::default, Remembered::load);
 
-        let remembered_theme = remembered.theme.clone();
-        let remembered_place = remembered.appearance;
+        let appearance = beresta_app::appearance::Appearance::of_writer(
+            remembered.theme.as_deref(),
+            remembered.appearance,
+        );
         Self {
             title,
             mode,
@@ -164,11 +171,8 @@ impl App {
             menus: None,
             watcher: None,
             failure: None,
-            welcome_scheme: beresta_app::appearance::Appearance::of_writer(
-                remembered_theme.as_deref(),
-                remembered_place,
-            )
-            .scheme(),
+            welcome_scheme: appearance.scheme(),
+            welcome_dress: appearance.dress(),
             welcome_hover: None,
         }
     }
@@ -530,6 +534,7 @@ impl App {
         match &mut self.mode {
             Mode::Welcome(ui) => {
                 self.painter.set_scheme(self.welcome_scheme, true);
+                self.painter.set_dress(self.welcome_dress.clone());
                 let recent = self.remembered.recent.clone();
                 let items = beresta_app::welcome::items(
                     ui,

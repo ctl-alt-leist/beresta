@@ -1,0 +1,26 @@
+# Gruvbox, Pavel Pertsev's palette (MIT): its dark and light grounds and
+# foregrounds, its blue the accent.
+name = "Gruvbox"
+warmth = 0.0
+
+[window]
+accent = "#458588"
+mark = "#d79921"
+misspelled = "#cc241d"
+
+[[stops]]
+name = "Dark"
+paper = "#282828"
+ink = "#ebdbb2"
+chroma = 0.85
+
+[stops.window]
+chrome = "#3c3836"
+
+[[stops]]
+name = "Light"
+paper = "#fbf1c7"
+ink = "#3c3836"
+
+[stops.window]
+chrome = "#ebdbb2"
