@@ -234,6 +234,29 @@ pub struct StopLine {
     pub is_marked: bool,
 }
 
+/// What a quick action on the app's icon starts with, once the vault is
+/// open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Start {
+    /// A new note beside the last one open, its name being written.
+    NewNote,
+    /// The quick open panel, to find a note by its name.
+    OpenNote,
+}
+
+/// A project worked in lately, as the app's icon offers it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RecentProject {
+    /// The name it goes by.
+    pub name: String,
+    /// Its folder.
+    pub project: String,
+    /// The vault to open it in.
+    pub vault: String,
+    /// The note last open in it, when it is still there.
+    pub note: Option<String>,
+}
+
 /// What a menu choice leaves to the shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Errand {
@@ -473,6 +496,19 @@ impl Shell {
 
         self.choice(choice)
             .and_then(|choice| choice.is_marked(shown))
+    }
+
+    /// Starts as a quick action on the app's icon asked: a new note, or the
+    /// quick open panel.
+    pub fn begin(&self, start: Start) {
+        {
+            let workspace = &mut self.lock().workspace;
+            match start {
+                Start::NewNote => workspace.make_new_here(false),
+                Start::OpenNote => workspace.show_quick_open(),
+            }
+        }
+        self.remember();
     }
 
     /// Does what the menu item that makes choice `choice` asks, and says
@@ -870,7 +906,10 @@ impl Shell {
         let mut remembered = inner.remembered.clone();
         // A vault left with nothing open opens with nothing open.
         match workspace.note_path() {
-            Some(note) => remembered.notes.insert(root.clone(), note),
+            Some(note) => {
+                remembered.worked_in(&root, &note);
+                remembered.notes.insert(root.clone(), note)
+            }
             None => remembered.notes.remove(&root),
         };
         remembered.vault = Some(root);
@@ -1113,6 +1152,28 @@ pub fn make_project(
     };
 
     synced.map(|note| note.to_string_lossy().into_owned())
+}
+
+/// The projects worked in lately, the latest first, each with the vault to
+/// open it in; those no longer there are left out.
+#[uniffi::export]
+#[must_use]
+pub fn recent_projects() -> Vec<RecentProject> {
+    let remembered =
+        state::folder().map_or_else(Remembered::default, |folder| Remembered::load(&folder));
+
+    remembered
+        .recent
+        .iter()
+        .filter_map(|recent| {
+            recent.reopened().map(|(vault, note)| RecentProject {
+                name: recent.name(),
+                project: recent.project.to_string_lossy().into_owned(),
+                vault: vault.to_string_lossy().into_owned(),
+                note: note.map(|note| note.to_string_lossy().into_owned()),
+            })
+        })
+        .collect()
 }
 
 /// Writes `line` to the device's log, `log.txt` in its state folder, for
@@ -1559,6 +1620,40 @@ mod tests {
         assert!(shell.key(close));
         drop(shell);
         assert_eq!(open().note(), None, "and a closed one forgotten");
+    }
+
+    #[test]
+    fn a_quick_action_starts_a_new_note_or_the_quick_open_and_the_project_is_recent() {
+        let vault = tempfile::tempdir().expect("a folder");
+        let state = tempfile::tempdir().expect("a folder");
+        let root = vault.path().canonicalize().expect("real");
+        std::fs::create_dir_all(root.join("Book/.beresta")).expect("made");
+        let note = root.join("Book/1. One.md");
+        std::fs::write(&note, "Text.\n").expect("written");
+        let path = root.to_string_lossy();
+        let shell = Shell::with_state(
+            &path,
+            &path,
+            (1200.0, 800.0),
+            2.0,
+            Arc::new(Held::default()),
+            Some(state.path().to_owned()),
+        );
+        shell.open(&note.to_string_lossy());
+        shell.begin(Start::NewNote);
+        assert_eq!(
+            shell.note(),
+            Some(root.join("Book/Untitled.md").to_string_lossy().into_owned())
+        );
+        shell.begin(Start::OpenNote);
+        assert!(shell.lock().workspace.quick_open().is_some());
+        let remembered = Remembered::load(state.path());
+        let projects: Vec<&Path> = remembered
+            .recent
+            .iter()
+            .map(|recent| recent.project.as_path())
+            .collect();
+        assert_eq!(projects, [root.join("Book").as_path()]);
     }
 
     #[test]
