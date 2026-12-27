@@ -20,6 +20,42 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
+fn move_renumbers_what_it_leaves_and_joins_and_mends_the_links() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    std::fs::create_dir_all(root.join(".beresta")).expect("made");
+    std::fs::write(root.join("1. One.md"), "See [[3. Three]].\n").expect("written");
+    std::fs::write(root.join("2. Two.md"), "Two.\n").expect("written");
+    std::fs::write(root.join("3. Three.md"), "Three.\n").expect("written");
+    let run = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_beresta"))
+            .args(arguments)
+            .current_dir(root)
+            .output()
+            .expect("the beresta command runs")
+    };
+
+    let moved = run(&["move", "3. Three.md", ".", "--at", "1"]);
+    assert!(
+        moved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    assert_eq!(
+        stdout(&moved),
+        "1. One.md → 2. One.md\n2. Two.md → 3. Two.md\n3. Three.md → 1. Three.md\n\
+         mended the links in 2. One.md\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("2. One.md")).expect("read"),
+        "See [[1. Three]].\n"
+    );
+    std::fs::rename(root.join("3. Two.md"), root.join("5. Two.md")).expect("renamed");
+    let renumbered = run(&["renumber"]);
+    assert_eq!(stdout(&renumbered), "5. Two.md → 3. Two.md\n");
+}
+
+#[test]
 fn toc_prints_the_outline_with_roles() {
     let output = beresta(&["toc", "tests/projects/structure"]);
     let expected = "\

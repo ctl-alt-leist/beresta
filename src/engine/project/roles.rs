@@ -252,6 +252,62 @@ fn roman_digit(character: char) -> Option<u32> {
     value
 }
 
+/// `number` written as `role` numbers a name: `IV` for a Part, `iv` for
+/// front matter, `4` for a chapter, and `d` for an appendix, or `D` when
+/// `is_upper`; nothing for a plain name.
+#[must_use]
+pub fn numeral(role: Role, number: u32, is_upper: bool) -> String {
+    let letter = || {
+        char::from_u32(u32::from('a') + number.saturating_sub(1))
+            .map(|letter| {
+                if is_upper {
+                    letter.to_ascii_uppercase()
+                } else {
+                    letter
+                }
+            })
+            .map_or_else(|| number.to_string(), String::from)
+    };
+    let written = match role {
+        Role::Part => roman(number),
+        Role::FrontMatter => roman(number).to_lowercase(),
+        Role::Chapter => number.to_string(),
+        Role::Appendix => letter(),
+        Role::Plain => String::new(),
+    };
+
+    written
+}
+
+/// `number` in uppercase Roman numerals.
+fn roman(number: u32) -> String {
+    const NUMERALS: [(u32, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut left = number;
+    let mut written = String::new();
+    for (value, numeral) in NUMERALS {
+        while left >= value {
+            written.push_str(numeral);
+            left -= value;
+        }
+    }
+
+    written
+}
+
 /// A name as a title: without its numeral and without a note's extension,
 /// so `3. Black Holes` reads "Black Holes".
 #[must_use]
@@ -273,6 +329,16 @@ mod tests {
 
     fn role(name: &str, siblings: &[&str]) -> Role {
         Division::of(name, siblings).role
+    }
+
+    #[test]
+    fn numbers_are_written_as_their_roles_write_them() {
+        assert_eq!(numeral(Role::Part, 4, true), "IV");
+        assert_eq!(numeral(Role::FrontMatter, 9, false), "ix");
+        assert_eq!(numeral(Role::Chapter, 12, false), "12");
+        assert_eq!(numeral(Role::Appendix, 3, false), "c");
+        assert_eq!(numeral(Role::Appendix, 3, true), "C");
+        assert_eq!(numeral(Role::Part, 1994, true), "MCMXCIV");
     }
 
     #[test]
