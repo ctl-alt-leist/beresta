@@ -241,12 +241,17 @@ pub enum Errand {
     Nothing,
     /// Sync now.
     SyncNow,
-    /// Export the open note's whole document as a PDF.
-    ExportDocument,
-    /// Export the open note as it falls in its document as a PDF.
-    ExportNote,
-    /// Export the open note as a document of its own as a PDF.
-    ExportNoteAlone,
+}
+
+/// What of a note the writer chose to export, from the export card.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ExportWanted {
+    /// The note.
+    pub note: String,
+    /// What of it.
+    pub scope: ExportScope,
+    /// The profile it is built through, when not its project's own.
+    pub profile: Option<String>,
 }
 
 /// How much of the open note's document an export builds.
@@ -271,6 +276,8 @@ pub struct Wants {
     pub reveal: Option<String>,
     /// Text to put on the pasteboard.
     pub copy: Option<String>,
+    /// A PDF to build and offer to share or save.
+    pub export: Option<ExportWanted>,
 }
 
 /// A rectangle in the view, in points from its top-left corner.
@@ -480,9 +487,6 @@ impl Shell {
 
         match chosen {
             Some(Chosen::Shell(Deed::SyncNow)) => Errand::SyncNow,
-            Some(Chosen::Shell(Deed::Export(Scope::Document))) => Errand::ExportDocument,
-            Some(Chosen::Shell(Deed::Export(Scope::Note))) => Errand::ExportNote,
-            Some(Chosen::Shell(Deed::Export(Scope::NoteAlone))) => Errand::ExportNoteAlone,
             _ => Errand::Nothing,
         }
     }
@@ -578,6 +582,22 @@ impl Shell {
                         wants.reveal = Some(path.to_string_lossy().into_owned());
                     }
                     Effect::Copy(text) => wants.copy = Some(text),
+                    Effect::Export {
+                        note,
+                        scope,
+                        profile,
+                    } => {
+                        let scope = match scope {
+                            Scope::Document => ExportScope::Document,
+                            Scope::Note => ExportScope::Note,
+                            Scope::NoteAlone => ExportScope::NoteAlone,
+                        };
+                        wants.export = Some(ExportWanted {
+                            note: note.to_string_lossy().into_owned(),
+                            scope,
+                            profile,
+                        });
+                    }
                 }
                 wants
             })
@@ -606,33 +626,26 @@ impl Shell {
         self.remember();
     }
 
-    /// Builds the open note's whole document, or the note in place or
-    /// alone, to a PDF beside it, through the profile in force, and gives
-    /// the PDF's path. The workspace is not held while it builds.
+    /// Builds what the export card chose of a note, its whole document or
+    /// the note in place or alone, to a PDF beside it, and gives the PDF's
+    /// path. The workspace is not held while it builds.
     ///
     /// # Errors
     ///
-    /// No note is open, the note is in no project, or the build fails.
-    pub fn export(&self, scope: ExportScope) -> Result<String, ShellError> {
-        let scope = match scope {
+    /// The note is in no project, or the build fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "the shell's bindings hand a record over whole"
+    )]
+    pub fn export(&self, wanted: ExportWanted) -> Result<String, ShellError> {
+        let scope = match wanted.scope {
             ExportScope::Document => Scope::Document,
             ExportScope::Note => Scope::Note,
             ExportScope::NoteAlone => Scope::NoteAlone,
         };
-        let mut inner = self.lock();
-        inner.workspace.save();
-        let note = inner.workspace.note_path();
-        let profile = inner
-            .workspace
-            .note
-            .as_ref()
-            .and_then(|pane| pane.profile_in_force().map(str::to_owned));
-        drop(inner);
         let failed = |reason: String| ShellError::Export { reason };
-        let note =
-            note.ok_or_else(|| failed("Open a note to export it, or its document".to_owned()))?;
-        let target = export::target(&note, scope).map_err(failed)?;
-        let built = beresta::build::build_as(&target, profile.as_deref(), scope.standing())
+        let target = export::target(Path::new(&wanted.note), scope).map_err(failed)?;
+        let built = beresta::build::build_as(&target, wanted.profile.as_deref(), scope.standing())
             .map_err(|error| failed(format!("Export failed: {error}")))?;
 
         Ok(built.output.to_string_lossy().into_owned())

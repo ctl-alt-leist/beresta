@@ -519,27 +519,20 @@ impl App {
         })
     }
 
-    /// Saves the open note and builds `scope` of it to a PDF on a thread of
+    /// Builds `scope` of `note` through `profile` to a PDF on a thread of
     /// its own, its result coming back as a wake; one export at a time.
-    fn export(&mut self, scope: Scope) {
+    fn export(&mut self, note: &Path, scope: Scope, profile: Option<String>) {
         if let Mode::Workspace(workspace) = &mut self.mode {
-            workspace.save();
-            let note = workspace.note_path();
-            let profile = workspace
-                .note
-                .as_ref()
-                .and_then(|pane| pane.profile_in_force().map(str::to_owned));
-            let started = match (note, &self.proxy) {
+            let started = match &self.proxy {
                 _ if self.is_exporting => Err("An export is already being built".to_owned()),
-                (None, _) => Err("Open a note to export it, or its document".to_owned()),
-                (Some(path), Some(proxy)) => export::target(&path, scope).map(|target| {
+                Some(proxy) => export::target(note, scope).map(|target| {
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
                         let said = export::run(&target, profile.as_deref(), scope.standing());
                         drop(proxy.send_event(Wake::Exported(said)));
                     });
                 }),
-                (Some(_), None) => Err("Export is not available here".to_owned()),
+                None => Err("Export is not available here".to_owned()),
             };
             self.is_exporting = started.is_ok();
             workspace.message =
@@ -689,6 +682,11 @@ impl App {
                 Effect::Copy(text) => {
                     self.clipboard.set_text(text);
                 }
+                Effect::Export {
+                    note,
+                    scope,
+                    profile,
+                } => self.export(&note, scope, profile),
             }
         }
     }
@@ -705,10 +703,6 @@ impl App {
             Chosen::Done(changed) => changed,
             Chosen::Shell(Deed::Fit { fit, .. }) => {
                 self.fit_window(fit);
-                true
-            }
-            Chosen::Shell(Deed::Export(scope)) => {
-                self.export(scope);
                 true
             }
             Chosen::Shell(Deed::SyncNow) => {

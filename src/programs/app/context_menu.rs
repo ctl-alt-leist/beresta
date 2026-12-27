@@ -82,8 +82,11 @@ impl ContextMenu {
     /// The menu of a row of the file tree, acting on `path`.
     #[must_use]
     pub fn of_file(path: &std::path::Path, point: (f32, f32), size: (f32, f32)) -> Self {
+        // Only a note is exported; a folder's document is, from a note in it.
+        let is_note = path.extension().is_some_and(|extension| extension == "md");
         let entries = FileAction::OFFERED
             .iter()
+            .filter(|action| is_note || **action != FileAction::Export)
             .map(|action| {
                 (
                     action.label().to_owned(),
@@ -305,9 +308,21 @@ mod tests {
         );
         assert_eq!(
             at(3.0),
+            Some(Offer::File(FileAction::Export, path.to_owned()))
+        );
+        assert_eq!(
+            at(4.0),
             Some(Offer::File(FileAction::Trash, path.to_owned()))
         );
-        assert_eq!(at(5.0), None);
+        assert_eq!(at(6.0), None);
+        // A folder is exported from a note in it, so its menu offers no export.
+        let folder = std::path::Path::new("Part");
+        let menu = ContextMenu::of_file(folder, (10.0, 10.0), (1000.0, 800.0));
+        assert!(
+            menu.entries.iter().all(
+                |(_, offer)| *offer != Some(Offer::File(FileAction::Export, folder.to_owned()))
+            )
+        );
         assert_eq!(
             menu.offer_at((menu.origin.0 - 1.0, menu.origin.1 + 10.0)),
             None

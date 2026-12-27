@@ -10,7 +10,6 @@ use beresta::document::model::CitationStyle;
 use beresta::editor::Command;
 use beresta::editor::jumps::Landmark;
 
-use crate::export::Scope;
 use crate::files::FileAction;
 use crate::keys::{Key, Modifiers};
 use crate::sync::When;
@@ -91,8 +90,6 @@ pub enum Deed {
     },
     /// Does something to the open note's file.
     File(FileAction),
-    /// Builds the open note's document, or the note alone, to a PDF.
-    Export(Scope),
     /// Syncs the vault's projects now.
     SyncNow,
     /// Has the vault's projects sync when the choice says.
@@ -134,10 +131,11 @@ pub enum Fit {
 /// The choices the workspace answers by key, whatever has focus: the keyboard finds what a
 /// press does among the keys these items show, so a key is written once, here, for the menus
 /// and the keyboard alike.
-const WORKSPACE_KEYS: [Choice; 21] = [
+const WORKSPACE_KEYS: [Choice; 22] = [
     Choice::OpenVault,
     Choice::QuickOpen,
     Choice::Close,
+    Choice::Export,
     Choice::NewNote,
     Choice::NewFolder,
     Choice::Find,
@@ -196,8 +194,8 @@ pub enum Choice {
     NewFolder,
     /// Does something to the open note's file.
     File(FileAction),
-    /// Builds the open note's document, or the note alone, to a PDF.
-    Export(Scope),
+    /// Opens the card that asks what of the open note to export.
+    Export,
     /// Syncs the vault's projects now.
     SyncNow,
     /// Has the vault's projects sync when the choice says.
@@ -313,7 +311,7 @@ impl Choice {
             Self::NewNote => press("n", COMMAND),
             Self::NewFolder => press("n", COMMAND | shift),
             Self::File(action) => Deed::File(action),
-            Self::Export(scope) => Deed::Export(scope),
+            Self::Export => press("e", COMMAND),
             Self::SyncNow => Deed::SyncNow,
             Self::Sync(when) => Deed::Sync(when),
             Self::ViewDevices => Deed::ViewDevices,
@@ -462,14 +460,7 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Close Note", Choice::Close),
                 Separator,
                 Item("Save", Choice::Save),
-                Menu(
-                    "Export",
-                    vec![
-                        Item("Document as PDF", Choice::Export(Scope::Document)),
-                        Item("Note in Place as PDF", Choice::Export(Scope::Note)),
-                        Item("Note Alone as PDF", Choice::Export(Scope::NoteAlone)),
-                    ],
-                ),
+                Item("Export…", Choice::Export),
                 Menu(
                     "Sync",
                     vec![
