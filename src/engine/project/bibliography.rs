@@ -89,10 +89,7 @@ impl Bibliography {
     /// When the file cannot be read or is not in the library's format.
     pub fn read(path: &Path, issues: &mut Vec<Issue>) -> Result<Self, ProjectError> {
         let origin = path.display().to_string();
-        let text = std::fs::read_to_string(path).map_err(|source| ProjectError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        let text = crate::files::read_text(path).map_err(ProjectError::from)?;
         let file: LibraryFile = toml::from_str(&text).map_err(|source| ProjectError::Toml {
             origin: origin.clone(),
             source: Box::new(source),
@@ -156,7 +153,7 @@ impl Bibliography {
     /// no such entry.
     #[must_use]
     pub fn entry_source(&self, handle: &str) -> Option<String> {
-        let text = std::fs::read_to_string(&self.path).ok()?;
+        let text = crate::files::read_text(&self.path).ok()?;
         let names = |line: &str| {
             line.trim()
                 .strip_prefix("handle")

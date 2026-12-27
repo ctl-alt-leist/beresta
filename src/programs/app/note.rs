@@ -363,7 +363,7 @@ impl NotePane {
     ///
     /// When the note cannot be read.
     pub fn open_as(path: PathBuf, chosen: Option<&str>) -> Result<Self, String> {
-        let file = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let file = beresta::files::read_text(&path).map_err(|error| error.to_string())?;
         let (style, profile, among) = style_for(&path, chosen);
         let profiles = profiles_of(&path);
         let text = shown_text(&file, style.final_empty_line).to_owned();
@@ -720,7 +720,7 @@ impl NotePane {
     /// the writer's typing is never lost; true when the text changed.
     pub fn take_in_disk(&mut self) -> bool {
         let shows_final_line = self.style.final_empty_line;
-        let on_disk = std::fs::read_to_string(&self.path)
+        let on_disk = beresta::files::read_text(&self.path)
             .ok()
             .map(|file| shown_text(&file, shows_final_line).to_owned());
         let changed = on_disk.filter(|text| *text != self.saved);

@@ -180,7 +180,7 @@ impl Index {
                     && entry.modified != 0
                     && nanoseconds(&metadata) == entry.modified;
                 is_unchanged || {
-                    let bytes = fs::read(file).map_err(|source| HistoryError::io(file, source))?;
+                    let bytes = crate::files::kept_bytes(file)?;
                     ObjectName::of(&bytes) == entry.blob
                 }
             }
@@ -218,7 +218,7 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
             IndexEntry {
                 size: metadata.len(),
                 modified: trusted_time(&metadata),
-                blob: store.put_file(&file)?,
+                blob: store_kept(store, &file)?,
             }
         };
         found.insert(path, entry);
@@ -231,6 +231,18 @@ pub fn scan(root: &Path, store: &Store, index: &mut Index) -> Result<Snapshot, H
     });
 
     Ok(index.snapshot())
+}
+
+/// Stores the file at `file` as the history keeps it: an owned text file in
+/// the one form, any other copied as it is.
+fn store_kept(store: &Store, file: &Path) -> Result<ObjectName, HistoryError> {
+    let stored = if crate::files::is_owned_text(file) {
+        store.put(&crate::files::kept_bytes(file)?)?
+    } else {
+        store.put_file(file)?
+    };
+
+    Ok(stored)
 }
 
 /// Every file of the project the path rule shares and its sync rules do not

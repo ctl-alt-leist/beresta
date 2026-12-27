@@ -101,12 +101,7 @@ fn titled_twice(start: &Path) -> Result<Option<(Document, PathBuf, PathBuf)>, Pr
 ///
 /// When the document cannot be read, or the file rewritten.
 pub fn settle(start: &Path, latest: Option<Side>) -> Result<Option<PathBuf>, ProjectError> {
-    let read = |path: &Path| {
-        fs::read_to_string(path).map_err(|source| ProjectError::Read {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
+    let read = |path: &Path| crate::files::read_text(path).map_err(ProjectError::from);
     let write = |path: &Path, text: &str| {
         crate::files::write_atomically(path, text.as_bytes()).map_err(ProjectError::from)
     };
@@ -162,7 +157,9 @@ pub fn issue(document: &Document) -> Option<Issue> {
         }
         _ => None,
     };
-    let text = note.as_ref().and_then(|note| fs::read_to_string(note).ok());
+    let text = note
+        .as_ref()
+        .and_then(|note| crate::files::read_text(note).ok());
     let heading = text.as_deref().and_then(heading_of);
     let title = document.info.title.as_deref();
     let message = match (&note, heading, title) {

@@ -222,9 +222,133 @@ pub fn read_if_there(file: &Path) -> Result<Option<Vec<u8>>, FileError> {
     }
 }
 
+// ============================================================================
+// The one form of text
+// ============================================================================
+
+/// The extensions of the text files beresta owns: notes and TOML files.
+const OWNED_TEXT: [&str; 2] = ["md", "toml"];
+
+/// Whether beresta keeps the file at `path` in the one form of text it
+/// writes on every system: UTF-8, lines ending in LF, no byte-order mark.
+/// Any other file, code among them, is kept byte for byte.
+#[must_use]
+pub fn is_owned_text(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        OWNED_TEXT
+            .iter()
+            .any(|owned| extension.eq_ignore_ascii_case(owned))
+    })
+}
+
+/// `bytes` as text in the one form, read whatever form a system wrote:
+/// UTF-8 with or without a byte-order mark, or UTF-16 with one, with lines
+/// ending in CR LF or a lone CR taken as LF. None when they are not text.
+#[must_use]
+pub fn canonical_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |bytes: &[u8], little: bool| {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| {
+                if little {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                }
+            })
+            .collect();
+        String::from_utf16(&units).ok()
+    };
+    let decoded = match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    };
+
+    decoded.map(|text| {
+        if text.contains('\r') {
+            text.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            text
+        }
+    })
+}
+
+/// The text of the file at `path`, in the one form.
+///
+/// A file that is not text fails as a read does, with
+/// [`std::io::ErrorKind::InvalidData`].
+///
+/// # Errors
+///
+/// The file cannot be read, or is not text.
+pub fn read_text(path: &Path) -> Result<String, FileError> {
+    let bytes = fs::read(path).map_err(|source| FileError::new(path, source))?;
+    let invalid = || {
+        let source = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "it is not text in UTF-8 or UTF-16",
+        );
+        FileError::new(path, source)
+    };
+
+    canonical_text(&bytes).ok_or_else(invalid)
+}
+
+/// The bytes the history keeps of the file at `path`: an owned text file
+/// in the one form, so a line ending one system wrote never reaches
+/// another, and any other file as it is.
+///
+/// # Errors
+///
+/// The file cannot be read.
+pub fn kept_bytes(path: &Path) -> Result<Vec<u8>, FileError> {
+    let bytes = fs::read(path).map_err(|source| FileError::new(path, source))?;
+    let kept = if is_owned_text(path) {
+        canonical_text(&bytes).map_or(bytes, String::into_bytes)
+    } else {
+        bytes
+    };
+
+    Ok(kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_from_any_system_is_read_in_the_one_form() {
+        assert_eq!(canonical_text(b"a\r\nb\rc\n").as_deref(), Some("a\nb\nc\n"));
+        assert_eq!(
+            canonical_text(b"\xEF\xBB\xBFTitle\r\n").as_deref(),
+            Some("Title\n")
+        );
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("\u{3c8}\r\n".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        assert_eq!(canonical_text(&utf16).as_deref(), Some("\u{3c8}\n"));
+        assert_eq!(canonical_text(b"\xFF\x00\xC3"), None);
+        assert!(is_owned_text(Path::new("1. Note.md")));
+        assert!(is_owned_text(Path::new("+document.toml")));
+        assert!(!is_owned_text(Path::new("+code/fit.py")));
+    }
+
+    #[test]
+    fn the_history_keeps_owned_text_in_the_one_form_and_code_as_it_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let note = folder.path().join("Note.md");
+        let code = folder.path().join("fit.py");
+        fs::write(&note, b"One.\r\n").expect("written");
+        fs::write(&code, b"x = 1\r\n").expect("written");
+
+        assert_eq!(kept_bytes(&note).expect("read"), b"One.\n");
+        assert_eq!(kept_bytes(&code).expect("read"), b"x = 1\r\n");
+    }
 
     #[test]
     fn the_project_path_is_the_anchor_and_the_file() {

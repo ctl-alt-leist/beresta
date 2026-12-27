@@ -45,9 +45,9 @@ pub enum ProjectError {
         source: Box<crate::toml_edits::TomlError>,
     },
 
-    /// A file could not be written.
+    /// A file could not be read or written.
     #[error(transparent)]
-    Write(#[from] crate::files::FileError),
+    File(#[from] crate::files::FileError),
 
     /// A profile named by `--as`, by `+document.toml`, or by a profile's
     /// `extends` is in none of the places profiles are found.

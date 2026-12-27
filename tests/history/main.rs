@@ -167,6 +167,39 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
 }
 
 #[test]
+fn a_line_ending_one_system_writes_never_reaches_another() {
+    let world = world();
+    world
+        .desk
+        .write("1. Fibers.md", "First.\r\n\r\nSecond.\r\n");
+    world.desk.write("+code/fit.py", "x = 1\r\n");
+    world.desk.sync(&world.storage);
+    world.pad.sync(&world.storage);
+
+    assert_eq!(
+        world.pad.read("1. Fibers.md").as_deref(),
+        Some("First.\n\nSecond.\n")
+    );
+    assert_eq!(world.pad.read("+code/fit.py").as_deref(), Some("x = 1\r\n"));
+    // The desk's own file, unchanged but for its line endings, is no change.
+    assert_eq!(world.desk.history().record().expect("recorded"), None);
+    // The pad's edit merges with the desk's file as the history keeps it.
+    world
+        .pad
+        .write("1. Fibers.md", "First.\n\nSecond, changed.\n");
+    world.pad.sync(&world.storage);
+    world
+        .desk
+        .write("1. Fibers.md", "First, here.\r\n\r\nSecond.\r\n");
+    let report = world.desk.sync(&world.storage);
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert_eq!(
+        world.desk.read("1. Fibers.md").as_deref(),
+        Some("First, here.\n\nSecond, changed.\n")
+    );
+}
+
+#[test]
 fn edits_to_different_paragraphs_on_two_devices_both_arrive() {
     let world = world();
     world.desk.write("1. Fibers.md", NOTE);

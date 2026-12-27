@@ -690,12 +690,7 @@ fn read_source(source: &ProfileSource) -> Result<Table, ProjectError> {
         ProfileSource::Builtin(shelf, name) => shelf
             .find(name)
             .map_or_else(String::new, |builtin| builtin.text.to_owned()),
-        ProfileSource::File(path) => {
-            std::fs::read_to_string(path).map_err(|error| ProjectError::Read {
-                path: path.clone(),
-                source: error,
-            })?
-        }
+        ProfileSource::File(path) => crate::files::read_text(path).map_err(ProjectError::from)?,
         ProfileSource::Document => String::new(),
     };
     let table = text.parse::<Table>().map_err(|error| ProjectError::Toml {
