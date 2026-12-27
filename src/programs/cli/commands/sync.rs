@@ -98,9 +98,9 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
         let (sender, receiver) = mpsc::channel::<Vec<PathBuf>>();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event {
+                if let Some(paths) = changed_paths(event) {
                     // The receiver is gone only when the watching stops.
-                    drop(sender.send(event.paths));
+                    drop(sender.send(paths));
                 }
             })
             .map_err(|error| watch_error(&error))?;
@@ -168,6 +168,16 @@ pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
             }
         }
     }
+}
+
+/// The paths an event changed; none for a file only opened or read, since
+/// on Linux each sync's reads of the sync folder would otherwise wake the
+/// other device's watcher, and neither would fall quiet.
+fn changed_paths(event: notify::Result<notify::Event>) -> Option<Vec<PathBuf>> {
+    event
+        .ok()
+        .filter(|event| !event.kind.is_access())
+        .map(|event| event.paths)
 }
 
 /// The paths changed from the first change on until the changes fall quiet;
@@ -303,4 +313,24 @@ fn write_error(error: std::io::Error) -> HistoryError {
 
 fn watch_error(error: &notify::Error) -> HistoryError {
     HistoryError::Watch(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{AccessKind, AccessMode, DataChange, EventKind, ModifyKind};
+
+    #[test]
+    fn a_file_only_read_wakes_no_sync() {
+        let event = |kind| Ok(notify::Event::new(kind).add_path(PathBuf::from("logs/desk")));
+
+        assert_eq!(
+            changed_paths(event(EventKind::Access(AccessKind::Open(AccessMode::Any)))),
+            None
+        );
+        assert_eq!(
+            changed_paths(event(EventKind::Modify(ModifyKind::Data(DataChange::Any)))),
+            Some(vec![PathBuf::from("logs/desk")])
+        );
+    }
 }
