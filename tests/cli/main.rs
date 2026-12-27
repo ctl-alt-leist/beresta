@@ -124,6 +124,46 @@ fn format_composes_a_name_written_decomposed_and_mends_the_links_to_it() {
 }
 
 #[test]
+fn new_makes_a_note_at_its_number_renumbering_the_names_after_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    std::fs::create_dir_all(root.join(".beresta")).expect("made");
+    std::fs::write(root.join("1. One.md"), "x\n").expect("written");
+    std::fs::write(root.join("2. Two.md"), "See [[2. Two]].\n").expect("written");
+    let new = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_beresta"))
+            .arg("new")
+            .args(arguments)
+            .current_dir(root)
+            .output()
+            .expect("the beresta command runs")
+    };
+
+    let made = new(&["2. Groups"]);
+    assert_eq!(
+        stdout(&made),
+        "made 2. Groups.md\n2. Two.md → 3. Two.md\nmended the links in 3. Two.md\n"
+    );
+    assert!(new(&["Figures", "--folder"]).status.success());
+    assert!(
+        !new(&["Figures", "--folder"]).status.success(),
+        "it is there"
+    );
+    let mut names: Vec<String> = std::fs::read_dir(root)
+        .expect("read")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    assert_eq!(names, ["1. One.md", "2. Groups.md", "3. Two.md", "Figures"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("3. Two.md")).expect("read"),
+        "See [[3. Two]].\n"
+    );
+}
+
+#[test]
 fn toc_prints_the_outline_with_roles() {
     let output = beresta(&["toc", "tests/projects/structure"]);
     let expected = "\

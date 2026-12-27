@@ -1,6 +1,7 @@
-//! `beresta move`, `beresta rename`, and `beresta renumber`: arranging the files of a project
-//! so their numerals keep the order and the links to what moved still find
-//! it, each rename and mended note said in a line.
+//! `beresta move`, `beresta rename`, `beresta renumber`, `beresta new`, and
+//! `beresta trash`: arranging the files of a project so their numerals keep
+//! the order and the links to what moved still find it, each rename and
+//! mended note said in a line.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,84 @@ use std::process::ExitCode;
 use crate::Failure;
 
 use beresta::ops::arrange::{self, Change, Place};
-use beresta::project::roles::Role;
+use beresta::project::paths::is_note_name;
+use beresta::project::roles::{Division, Role};
+
+/// Makes a new empty note, or folder, at `path`. A numbered name takes its
+/// number's place in its run, and a plain one is numbered at `at`, from 1,
+/// or as an appendix when `as_appendix`; otherwise it stays unnumbered. The
+/// names after it are renumbered, and the links to them mended.
+///
+/// # Errors
+///
+/// When a file is already there, or the note cannot be made, placed, or
+/// said.
+pub fn new(
+    path: &Path,
+    is_folder: bool,
+    at: Option<usize>,
+    as_appendix: bool,
+    output: &mut impl Write,
+) -> Result<ExitCode, Failure> {
+    let path = absolute(path);
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let path = if is_folder || is_note_name(&name) {
+        path
+    } else {
+        path.with_file_name(format!("{name}.md"))
+    };
+    let folder = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let beside: Vec<String> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|item| item.file_name().to_string_lossy().into_owned())
+        .collect();
+    let beside: Vec<&str> = beside.iter().map(String::as_str).collect();
+    let division = Division::of(&name, &beside);
+    let role = match (as_appendix, division.role, at) {
+        (true, _, _) => Role::Appendix,
+        (false, Role::Plain, Some(_)) => Role::Chapter,
+        (false, role, _) => role,
+    };
+    let position = at
+        .map(|at| at.saturating_sub(1))
+        .or_else(|| (division.number > 0).then(|| division.number as usize - 1))
+        .unwrap_or(usize::MAX);
+    let place = if role == Role::Plain {
+        Place::Unnumbered
+    } else {
+        Place::Among { role, position }
+    };
+    let (_, change) = arrange::create(&path, is_folder, place, &links_root(&path))?;
+    // What was made, then each rename, its own into its numbered name first.
+    writeln!(output, "made {}", shown_path(&path))?;
+    if !change.renames.is_empty() {
+        tell(&change, output)?;
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Moves `item` to the Trash and closes up the run it leaves, mending the
+/// links to the names renumbered.
+///
+/// # Errors
+///
+/// When the Trash refuses it, or a name around it cannot be renumbered or
+/// the change said.
+pub fn trash(item: &Path, output: &mut impl Write) -> Result<ExitCode, Failure> {
+    let item = absolute(item);
+    let change = arrange::trash(&item, &links_root(&item), beresta::platform::trash)?;
+    writeln!(output, "moved {} to the Trash", shown_path(&item))?;
+    if !change.renames.is_empty() {
+        tell(&change, output)?;
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
 
 /// Moves `item` into `folder`, at `at` among its role's numbered names
 /// there, from 1, or after the last; as an appendix when `as_appendix`.
@@ -123,7 +201,9 @@ fn moved_whole(change: &Change) -> Option<(PathBuf, PathBuf)> {
         .rev()
         .find(|rename| rename.from == first.to)?;
 
-    Some((first.from.clone(), last.to.clone()))
+    // A name that came back to itself, as one made at its own number does,
+    // did not move.
+    (first.from != last.to).then(|| (first.from.clone(), last.to.clone()))
 }
 
 /// `path` from the current folder when it is within it, as the writer
