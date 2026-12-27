@@ -621,6 +621,61 @@ fn a_notebook_holds_notes_each_a_document_of_its_own() {
 }
 
 #[test]
+fn names_that_depart_from_the_grammar_are_problems_unless_a_notebook_holds_them() {
+    let root = tempfile::tempdir().expect("a folder");
+    std::fs::create_dir_all(root.path().join(".beresta")).expect("made");
+    std::fs::create_dir_all(root.path().join("3. Three")).expect("made");
+    for note in [
+        "1. One.md",
+        "1. Uno.md",
+        "3. Three/1. Inner.md",
+        "3. Three/II. Deep.md",
+    ] {
+        std::fs::write(root.path().join(note), "Text.\n").expect("written");
+    }
+    let problems = || -> Vec<String> {
+        let document = Document::open(root.path(), None).expect("it opens");
+        beresta::project::structure::problems(&document)
+            .into_iter()
+            .map(|issue| {
+                let origin = Path::new(&issue.origin)
+                    .strip_prefix(root.path())
+                    .map_or_else(|_| issue.origin.clone(), |path| path.display().to_string());
+                format!("{origin}: {}", issue.message)
+            })
+            .collect()
+    };
+
+    let found = problems();
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.starts_with("1. Uno.md: is chapter 1, as 1. One.md is")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.starts_with(": its chapters skip 2")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.starts_with("3. Three/II. Deep.md: is numbered as a Part")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 3, "{found:?}");
+
+    std::fs::write(
+        root.path().join("+document.toml"),
+        "[document]\nnotebook = true\n",
+    )
+    .expect("written");
+    assert_eq!(problems(), Vec::<String>::new());
+}
+
+#[test]
 fn a_paper_in_a_project_is_built_as_its_own_document() {
     let root = project_of_documents();
     let paper = root.path().join("Papers/1. First");

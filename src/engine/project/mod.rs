@@ -20,6 +20,7 @@ pub mod order;
 pub mod paths;
 pub mod profile;
 pub mod roles;
+pub mod structure;
 pub mod titles;
 pub(crate) mod tree;
 pub mod unsynced;
