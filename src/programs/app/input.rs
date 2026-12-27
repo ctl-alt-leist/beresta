@@ -248,9 +248,11 @@ impl Workspace {
                 }
                 Chosen::Done(true)
             }
-            deed @ (Deed::Fit { .. } | Deed::SyncNow | Deed::Sync(_) | Deed::Quit) => {
-                Chosen::Shell(deed)
-            }
+            deed @ (Deed::Fit { .. }
+            | Deed::SyncNow
+            | Deed::Sync(_)
+            | Deed::NewVault
+            | Deed::Quit) => Chosen::Shell(deed),
         }
     }
 }

@@ -38,5 +38,6 @@ pub mod timing;
 pub mod ui;
 pub(crate) mod vault;
 pub mod view;
+pub mod welcome;
 pub mod work;
 pub mod workspace;

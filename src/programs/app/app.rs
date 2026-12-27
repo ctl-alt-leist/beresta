@@ -7,8 +7,7 @@ use std::time::Instant;
 
 use beresta::build::LaidOut;
 use beresta::document::layout::fonts::FontBook;
-use beresta::document::layout::pages::Item;
-use beresta::document::render::screen::{PAPER, Painter};
+use beresta::document::render::screen::Painter;
 use vello::Scene;
 use vello::kurbo::Affine;
 use winit::application::ApplicationHandler;
@@ -26,7 +25,7 @@ use beresta_app::keys;
 use beresta_app::menus::{Choice, Deed, Fit, Press};
 use beresta_app::state::{self, Remembered};
 use beresta_app::sync;
-use beresta_app::ui::{self, LabelLook, MUTED, Ui};
+use beresta_app::ui::Ui;
 use beresta_app::view::{self, DESK, LINE, PageView};
 use beresta_app::workspace::{self, Effect, Workspace};
 
@@ -56,9 +55,6 @@ pub enum Wake {
 
 /// The window's size on first opening, in points.
 pub const WINDOW: (f64, f64) = (1280.0, 860.0);
-
-/// The open-folder button on the welcome screen: its size.
-const BUTTON: (f32, f32) = (180.0, 32.0);
 
 /// What the window shows.
 pub enum Mode {
@@ -118,6 +114,8 @@ pub struct App {
     /// The scheme the welcome screen is shown in: the appearance last
     /// chosen.
     welcome_scheme: beresta::theme::Scheme,
+    /// The recent project under the pointer on the welcome screen.
+    welcome_hover: Option<usize>,
 }
 
 #[allow(
@@ -171,6 +169,7 @@ impl App {
                 remembered_place,
             )
             .scheme(),
+            welcome_hover: None,
         }
     }
 
@@ -233,6 +232,14 @@ impl App {
         }
 
         app
+    }
+
+    /// Lists the recent projects the device remembers on the welcome
+    /// screen, for a snapshot, which otherwise remembers nothing.
+    pub fn show_remembered_recent(&mut self) {
+        if let Some(folder) = state::folder() {
+            self.remembered.recent = Remembered::load(&folder).recent;
+        }
     }
 
     /// The vault the next launch would open.
@@ -299,6 +306,58 @@ impl App {
         }
         if let Some(folder) = dialog.pick_folder() {
             self.open_vault(&folder, None);
+        }
+    }
+
+    /// Asks where to make a new vault and what to call it, makes the
+    /// folder, and opens it.
+    fn new_vault(&mut self) {
+        let start = beresta::platform::home().map(|home| home.join("Beresta"));
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("New Vault")
+            .set_file_name("Notes");
+        if let Some(start) = start.filter(|start| start.is_dir()) {
+            dialog = dialog.set_directory(start);
+        }
+        if let Some(folder) = dialog.save_file() {
+            match std::fs::create_dir_all(&folder) {
+                Ok(()) => self.open_vault(&folder, None),
+                Err(error) => {
+                    let message = format!("Could not make {}: {error}", folder.display());
+                    if let Mode::Workspace(workspace) = &mut self.mode {
+                        workspace.say(message);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Marks the recent project under `pointer` on the welcome screen.
+    fn hover_welcome(&mut self, pointer: (f32, f32)) {
+        let hit = beresta_app::welcome::hit(
+            pointer,
+            points(self.window_size),
+            self.remembered.recent.len(),
+        );
+        let hovered = match hit {
+            beresta_app::welcome::Hit::Recent(n) => Some(n),
+            _ => None,
+        };
+        if hovered != self.welcome_hover {
+            self.welcome_hover = hovered;
+            self.request_redraw();
+        }
+    }
+
+    /// Opens the `n`th recent project where it was, at its last note.
+    fn open_recent(&mut self, n: usize) {
+        let reopened = self
+            .remembered
+            .recent
+            .get(n)
+            .and_then(state::Recent::reopened);
+        if let Some((vault, note)) = reopened {
+            self.open_vault(&vault, note.as_deref());
         }
     }
 
@@ -369,7 +428,10 @@ impl App {
             let root = workspace.vault.root.clone();
             // A vault left with nothing open opens with nothing open.
             match workspace.note_path() {
-                Some(note) => self.remembered.notes.insert(root.clone(), note),
+                Some(note) => {
+                    self.remembered.worked_in(&root, &note);
+                    self.remembered.notes.insert(root.clone(), note)
+                }
                 None => self.remembered.notes.remove(&root),
             };
             self.remembered.vault = Some(root);
@@ -429,7 +491,14 @@ impl App {
         match &mut self.mode {
             Mode::Welcome(ui) => {
                 self.painter.set_scheme(self.welcome_scheme, true);
-                for item in &welcome_items(self.window_size, ui) {
+                let recent = self.remembered.recent.clone();
+                let items = beresta_app::welcome::items(
+                    ui,
+                    points(self.window_size),
+                    &recent,
+                    self.welcome_hover,
+                );
+                for item in &items {
                     self.painter
                         .draw_item(&mut self.scene, item, &ui.book, window);
                 }
@@ -735,6 +804,10 @@ impl App {
                 self.set_sync(when);
                 true
             }
+            Chosen::Shell(Deed::NewVault) => {
+                self.new_vault();
+                true
+            }
             Chosen::Shell(Deed::Quit) => {
                 if let Mode::Workspace(workspace) = &mut self.mode {
                     workspace.save();
@@ -754,7 +827,11 @@ impl App {
     fn press(&mut self) {
         let extend = self.modifiers.shift_key();
         let pointer = points(self.pointer);
-        let on_button = is_on_button(self.window_size, pointer);
+        let welcome_hit = beresta_app::welcome::hit(
+            pointer,
+            points(self.window_size),
+            self.remembered.recent.len(),
+        );
         match &mut self.mode {
             Mode::Workspace(workspace) => {
                 let before = workspace.note_path();
@@ -767,71 +844,15 @@ impl App {
                     self.update_title();
                 }
             }
-            Mode::Welcome(_) if on_button => self.choose_vault(),
-            _ => {}
+            Mode::Welcome(_) => match welcome_hit {
+                beresta_app::welcome::Hit::NewVault => self.new_vault(),
+                beresta_app::welcome::Hit::OpenVault => self.choose_vault(),
+                beresta_app::welcome::Hit::Recent(n) => self.open_recent(n),
+                beresta_app::welcome::Hit::Nothing => {}
+            },
+            Mode::Pages { .. } => {}
         }
     }
-}
-
-/// The welcome screen's button, in a window `window_size` big: its
-/// top-left corner.
-fn button_origin(window_size: (f64, f64)) -> (f32, f32) {
-    let (width, height) = points(window_size);
-
-    (0.5 * (width - BUTTON.0), 0.5 * height)
-}
-
-/// Whether `point` is on the welcome screen's button.
-fn is_on_button(window_size: (f64, f64), point: (f32, f32)) -> bool {
-    let (left, top) = button_origin(window_size);
-
-    point.0 >= left && point.0 <= left + BUTTON.0 && point.1 >= top && point.1 <= top + BUTTON.1
-}
-
-/// The welcome screen: the name, a button to open a folder, and a hint.
-fn welcome_items(window_size: (f64, f64), ui: &mut Ui) -> Vec<Item> {
-    let (width, height) = points(window_size);
-    let title = LabelLook {
-        size: 28.0,
-        ..LabelLook::PLAIN.at_weight(600)
-    };
-    let title_width = ui.width(beresta_app::TITLE, title);
-    let (left, top) = button_origin(window_size);
-    let button = LabelLook::PLAIN.at_weight(500);
-    let label = "Open a Folder…";
-    let label_width = ui.width(label, button);
-    let hint = LabelLook::PLAIN.in_color(MUTED);
-    let hint_text = "Choose the folder that holds your notes. ⌘O";
-    let hint_width = ui.width(hint_text, hint);
-    let mut items = ui.label(
-        beresta_app::TITLE,
-        title,
-        (0.5 * (width - title_width), 0.5 * height - 28.0),
-        width,
-    );
-    items.push(ui::fill((left, top), BUTTON, ui::BORDER));
-    items.push(ui::fill(
-        (left + 1.0, top + 1.0),
-        (BUTTON.0 - 2.0, BUTTON.1 - 2.0),
-        PAPER,
-    ));
-    items.extend(ui.label(
-        label,
-        button,
-        (
-            0.5 * (width - label_width),
-            ui::baseline_in(top, BUTTON.1, button),
-        ),
-        BUTTON.0,
-    ));
-    items.extend(ui.label(
-        hint_text,
-        hint,
-        (0.5 * (width - hint_width), top + BUTTON.1 + 28.0),
-        width,
-    ));
-
-    items
 }
 
 /// The desktop's clipboard, opened on first use; none where the system
@@ -1094,6 +1115,8 @@ impl ApplicationHandler<Wake> for App {
                     if workspace.hover(pointer) || dragged {
                         self.request_redraw();
                     }
+                } else if matches!(self.mode, Mode::Welcome(_)) {
+                    self.hover_welcome(pointer);
                 }
             }
             WindowEvent::MouseInput {
