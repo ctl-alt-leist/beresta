@@ -86,6 +86,44 @@ fn format_writes_a_note_from_another_system_in_the_one_form() {
 }
 
 #[test]
+fn format_composes_a_name_written_decomposed_and_mends_the_links_to_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    std::fs::create_dir_all(root.join(".beresta")).expect("made");
+    // \u{301}: the accent written apart from its letter, as older Macs did.
+    let chapter = root.join("1. Poincare\u{301}");
+    std::fs::create_dir_all(&chapter).expect("made");
+    std::fs::write(chapter.join("1. Groups.md"), "# Groups\n\nA line.\n").expect("written");
+    std::fs::write(
+        root.join("2. Links.md"),
+        "# Links\n\nSee [[1. Poincare\u{301}/1. Groups]].\n",
+    )
+    .expect("written");
+
+    let formatted = Command::new(env!("CARGO_BIN_EXE_beresta"))
+        .args(["format", "."])
+        .current_dir(root)
+        .output()
+        .expect("the beresta command runs");
+    assert!(
+        formatted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&formatted.stderr)
+    );
+    let names: Vec<String> = std::fs::read_dir(root)
+        .expect("read")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("1."))
+        .collect();
+    assert_eq!(names, ["1. Poincar\u{e9}"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("2. Links.md")).expect("read"),
+        "# Links\n\nSee [[1. Poincar\u{e9}/1. Groups]].\n"
+    );
+}
+
+#[test]
 fn toc_prints_the_outline_with_roles() {
     let output = beresta(&["toc", "tests/projects/structure"]);
     let expected = "\
