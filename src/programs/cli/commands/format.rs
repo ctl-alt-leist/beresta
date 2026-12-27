@@ -34,9 +34,11 @@ pub fn run(document: &Document, target: &Path, output: &mut impl Write) -> io::R
     for place in &document.notes {
         let path = document.project.root.join(&place.relative);
         if path.starts_with(&target) || target == document.project.root {
-            let source = std::fs::read_to_string(&path)?;
+            let written = std::fs::read(&path)?;
+            let source = beresta::files::read_text(&path).map_err(io::Error::other)?;
             let wrapped = lint::fix(&wrap::wrap(&source, width), &rules);
-            if wrapped != source {
+            // A note in another system's form is written in the one form.
+            if wrapped.as_bytes() != written {
                 beresta::files::write_atomically(&path, wrapped.as_bytes())
                     .map_err(io::Error::other)?;
                 changed.push(place.relative.display().to_string());

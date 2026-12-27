@@ -164,8 +164,7 @@ impl Text {
 
         for place in &document.notes {
             let path = document.project.root.join(&place.relative);
-            let source = std::fs::read_to_string(&path)
-                .map_err(|source| ProjectError::Read { path, source })?;
+            let source = crate::files::read_text(&path).map_err(ProjectError::from)?;
             let mut document_note = DocumentNote {
                 place: place.clone(),
                 source: String::new(),

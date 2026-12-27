@@ -93,10 +93,7 @@ impl DocumentInfo {
     pub fn read(root: &Path, issues: &mut Vec<Issue>) -> Result<Self, ProjectError> {
         let path = root.join(DOCUMENT_FILE);
         let document = if path.is_file() {
-            let text = std::fs::read_to_string(&path).map_err(|source| ProjectError::Read {
-                path: path.clone(),
-                source,
-            })?;
+            let text = crate::files::read_text(&path).map_err(ProjectError::from)?;
             let file: DocumentFile =
                 toml::from_str(&text).map_err(|source| ProjectError::Toml {
                     origin: DOCUMENT_FILE.to_owned(),

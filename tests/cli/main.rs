@@ -56,6 +56,27 @@ fn move_renumbers_what_it_leaves_and_joins_and_mends_the_links() {
 }
 
 #[test]
+fn format_writes_a_note_from_another_system_in_the_one_form() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path();
+    std::fs::create_dir_all(root.join(".beresta")).expect("made");
+    let note = root.join("1. Note.md");
+    std::fs::write(&note, b"\xEF\xBB\xBF# Note\r\n\r\nA line.\r\n").expect("written");
+
+    let formatted = Command::new(env!("CARGO_BIN_EXE_beresta"))
+        .args(["format", "."])
+        .current_dir(root)
+        .output()
+        .expect("the beresta command runs");
+    assert!(
+        formatted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&formatted.stderr)
+    );
+    assert_eq!(std::fs::read(&note).expect("read"), b"# Note\n\nA line.\n");
+}
+
+#[test]
 fn toc_prints_the_outline_with_roles() {
     let output = beresta(&["toc", "tests/projects/structure"]);
     let expected = "\
