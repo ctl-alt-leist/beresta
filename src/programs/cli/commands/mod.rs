@@ -9,6 +9,7 @@ pub mod format;
 pub mod history;
 pub mod library;
 pub mod profiles;
+pub mod settings;
 pub mod sync;
 pub mod toc;
 

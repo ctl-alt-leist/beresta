@@ -164,6 +164,33 @@ fn new_makes_a_note_at_its_number_renumbering_the_names_after_it() {
 }
 
 #[test]
+fn settings_shows_sets_and_resets_the_devices_folders() {
+    let config = tempfile::tempdir().expect("a folder");
+    let projects = tempfile::tempdir().expect("a folder");
+    let settings = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_beresta"))
+            .arg("settings")
+            .args(arguments)
+            .env("BERESTA_CONFIG_DIR", config.path())
+            .output()
+            .expect("the beresta command runs")
+    };
+    let folder = projects.path().display().to_string();
+
+    let set = settings(&["--projects-folder", &folder]);
+    assert!(stdout(&set).contains(&format!("Projects folder  {folder}\n")));
+    let written = std::fs::read_to_string(config.path().join("sync.toml")).expect("saved");
+    assert!(written.contains(&format!("projects = \"{folder}\"")));
+    assert!(
+        !settings(&["--sync-folder", "/no/such/folder"])
+            .status
+            .success()
+    );
+    let reset = settings(&["--reset", "projects-folder"]);
+    assert!(stdout(&reset).contains("(default)\n"));
+}
+
+#[test]
 fn toc_prints_the_outline_with_roles() {
     let output = beresta(&["toc", "tests/projects/structure"]);
     let expected = "\

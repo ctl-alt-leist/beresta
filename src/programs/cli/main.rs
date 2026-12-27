@@ -173,6 +173,18 @@ enum Command {
         #[arg(long, value_name = "SWITCH")]
         background: Option<Switch>,
     },
+    /// The device's folders: shown, or set, or put back to their defaults.
+    Settings {
+        /// Sync through this folder, where devices meet.
+        #[arg(long, value_name = "FOLDER")]
+        sync_folder: Option<PathBuf>,
+        /// Have projects from other devices arrive in this folder.
+        #[arg(long, value_name = "FOLDER")]
+        projects_folder: Option<PathBuf>,
+        /// Put a folder back to its default.
+        #[arg(long, value_name = "FOLDER", value_enum)]
+        reset: Vec<FolderSetting>,
+    },
     /// The library of works to read and cite: what is in it, with no
     /// action named.
     Library {
@@ -267,6 +279,23 @@ impl Among {
             tags: self.tags.clone(),
             shelf: commands::library::shelf(self.books, self.articles),
             group: self.group.clone(),
+        }
+    }
+}
+
+/// A folder among the device's settings, as `--reset` names it.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum FolderSetting {
+    SyncFolder,
+    ProjectsFolder,
+}
+
+impl FolderSetting {
+    /// The engine's setting it names.
+    fn setting(self) -> beresta::history::Setting {
+        match self {
+            Self::SyncFolder => beresta::history::Setting::SyncFolder,
+            Self::ProjectsFolder => beresta::history::Setting::ProjectsFolder,
         }
     }
 }
@@ -513,6 +542,24 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
             )?)
         }
         Command::Sync { .. } => Ok(sync_action(command, &mut output)?),
+        Command::Settings {
+            sync_folder,
+            projects_folder,
+            reset,
+        } => {
+            let set = [
+                (beresta::history::Setting::SyncFolder, sync_folder),
+                (beresta::history::Setting::ProjectsFolder, projects_folder),
+            ];
+            let changes: Vec<_> = set
+                .into_iter()
+                .filter_map(|(setting, folder)| {
+                    folder.clone().map(|folder| (setting, Some(folder)))
+                })
+                .chain(reset.iter().map(|named| (named.setting(), None)))
+                .collect();
+            Ok(commands::settings::run(&changes, &mut output)?)
+        }
         Command::Library { at, action } => {
             let root = match at {
                 Some(at) => Some(at.clone()),
