@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::issues::Issue;
-use crate::project::roles::Role;
+use crate::project::roles::{self, Role};
 use crate::project::{Document, Entry, EntryKind};
 
 /// Every structural problem of `document`.
@@ -170,55 +170,13 @@ impl Ordinal {
 
     /// `number` as the role writes it: `IV`, `4`, `d`, `iv`.
     fn numeral(self, number: u32) -> String {
-        match self {
-            Self::Part => roman(number),
-            Self::FrontMatter => roman(number).to_lowercase(),
-            Self::Chapter => number.to_string(),
-            Self::Appendix => char::from_u32(u32::from(b'a') + number - 1)
-                .map_or_else(|| number.to_string(), String::from),
-        }
-    }
-}
+        let role = match self {
+            Self::FrontMatter => Role::FrontMatter,
+            Self::Part => Role::Part,
+            Self::Chapter => Role::Chapter,
+            Self::Appendix => Role::Appendix,
+        };
 
-/// `number` in uppercase Roman numerals.
-fn roman(number: u32) -> String {
-    const NUMERALS: [(u32, &str); 13] = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
-    let mut left = number;
-    let mut written = String::new();
-    for (value, numeral) in NUMERALS {
-        while left >= value {
-            written.push_str(numeral);
-            left -= value;
-        }
-    }
-
-    written
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_are_written_as_their_roles_write_them() {
-        assert_eq!(Ordinal::Part.numeral(4), "IV");
-        assert_eq!(Ordinal::FrontMatter.numeral(9), "ix");
-        assert_eq!(Ordinal::Chapter.numeral(12), "12");
-        assert_eq!(Ordinal::Appendix.numeral(3), "c");
-        assert_eq!(roman(1994), "MCMXCIV");
+        roles::numeral(role, number, false)
     }
 }

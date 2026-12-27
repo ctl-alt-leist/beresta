@@ -50,6 +50,30 @@ enum Command {
         #[arg(long)]
         alone: bool,
     },
+    /// Move a note or folder into a folder, renumbering the names it leaves
+    /// and the names it joins so their numerals keep the order, and mending
+    /// the links to what moved.
+    Move {
+        /// The note or folder to move.
+        item: PathBuf,
+        /// The folder it goes into, which may be its own.
+        folder: PathBuf,
+        /// Its place among the folder's numbered names of its role, from 1;
+        /// after the last when not given.
+        #[arg(long)]
+        at: Option<usize>,
+        /// Number it as one of the folder's appendices.
+        #[arg(long)]
+        appendix: bool,
+    },
+    /// Number a folder's Parts, chapters, appendices, and front matter from
+    /// one without a gap, keeping their order, and mend the links to what
+    /// was renamed.
+    Renumber {
+        /// The folder.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Report problems in the project's configuration and contents.
     Check {
         #[command(flatten)]
@@ -280,10 +304,43 @@ enum Failure {
     History(#[from] beresta::history::HistoryError),
     #[error(transparent)]
     Library(#[from] beresta::library::LibraryError),
+    #[error(transparent)]
+    Arrange(#[from] beresta::ops::arrange::ArrangeError),
     #[error("no library was found: name one with --at")]
     NoLibrary,
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
+}
+
+/// `beresta sync`, in its forms.
+fn sync_action(command: &Command, output: &mut impl Write) -> Result<ExitCode, Failure> {
+    let exit = match command {
+        Command::Sync {
+            path,
+            start,
+            stop,
+            watch,
+            status,
+            unsynced,
+            resolve,
+            background,
+        } => {
+            let here = PathBuf::from(".");
+            let at = path.as_ref().unwrap_or(&here);
+            match (watch, status, resolve, background) {
+                _ if *start || *stop => commands::sync::start_or_stop(at, *start, output)?,
+                _ if *unsynced => commands::sync::unsynced(at, output)?,
+                (true, ..) => commands::sync::watch(output)?,
+                (_, true, ..) => commands::sync::status(at, output)?,
+                (_, _, Some(file), _) => commands::sync::resolve(file, output)?,
+                (.., Some(switch)) => commands::sync::background(*switch == Switch::On, output)?,
+                _ => commands::sync::once(path.as_deref(), output)?,
+            }
+        }
+        _ => ExitCode::SUCCESS,
+    };
+
+    Ok(exit)
 }
 
 fn library_action(
@@ -359,6 +416,19 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
 
             Ok(status)
         }
+        Command::Move {
+            item,
+            folder,
+            at,
+            appendix,
+        } => Ok(commands::arrange::move_to(
+            item,
+            folder,
+            *at,
+            *appendix,
+            &mut output,
+        )?),
+        Command::Renumber { folder } => Ok(commands::arrange::renumber(folder, &mut output)?),
         Command::Format { target } => {
             let mut status = ExitCode::SUCCESS;
             for (project, path) in target.documents()? {
@@ -396,30 +466,7 @@ fn run(command: &Command) -> Result<ExitCode, Failure> {
                 &mut output,
             )?)
         }
-        Command::Sync {
-            path,
-            start,
-            stop,
-            watch,
-            status,
-            unsynced,
-            resolve,
-            background,
-        } => {
-            let here = PathBuf::from(".");
-            let at = path.as_ref().unwrap_or(&here);
-            Ok(match (watch, status, resolve, background) {
-                _ if *start || *stop => commands::sync::start_or_stop(at, *start, &mut output)?,
-                _ if *unsynced => commands::sync::unsynced(at, &mut output)?,
-                (true, ..) => commands::sync::watch(&mut output)?,
-                (_, true, ..) => commands::sync::status(at, &mut output)?,
-                (_, _, Some(file), _) => commands::sync::resolve(file, &mut output)?,
-                (.., Some(switch)) => {
-                    commands::sync::background(*switch == Switch::On, &mut output)?
-                }
-                _ => commands::sync::once(path.as_deref(), &mut output)?,
-            })
-        }
+        Command::Sync { .. } => Ok(sync_action(command, &mut output)?),
         Command::Library { at, action } => {
             let root = match at {
                 Some(at) => Some(at.clone()),
