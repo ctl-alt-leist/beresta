@@ -419,6 +419,8 @@ pub(crate) mod tests {
         assert!(whole.find(&root.path().join("A/B/C/deep.md")).is_some());
     }
 
+    // A link is made the Unix way; Windows's links need rights a test lacks.
+    #[cfg(unix)]
     #[test]
     fn a_link_to_a_folder_is_followed_only_when_opened() {
         let root = vault_of(&["Notes/one.md"]);

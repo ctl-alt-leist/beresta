@@ -746,6 +746,8 @@ mod tests {
         assert_eq!(missing.to_string(), "there is no state folder");
     }
 
+    // Unix permissions and links; Windows has its own.
+    #[cfg(unix)]
     #[test]
     fn the_search_for_projects_goes_breadth_first_within_its_bound_and_not_through_links() {
         let folder = tempfile::tempdir().expect("a folder");

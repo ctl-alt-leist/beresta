@@ -1137,7 +1137,7 @@ impl Builder<'_> {
         };
         let mut runs: Vec<text::Line> = Vec::new();
         for line in lines {
-            let joins = is_prose(&line) && runs.last().is_some_and(&is_prose);
+            let joins = is_prose(&line) && runs.last().is_some_and(is_prose);
             match runs.last_mut().filter(|_| joins) {
                 Some(last) => last.to = line.to,
                 None => runs.push(line),

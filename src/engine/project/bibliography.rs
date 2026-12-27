@@ -229,6 +229,8 @@ mod tests {
         assert_eq!(issues.len(), 1);
     }
 
+    // Unix permissions and links; Windows has its own.
+    #[cfg(unix)]
     #[test]
     fn a_work_is_found_as_its_pdf_beside_the_library_or_at_its_address() {
         let directory = tempfile::tempdir().unwrap();

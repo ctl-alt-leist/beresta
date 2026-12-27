@@ -5,15 +5,59 @@ on:
     branches: [main]
   pull_request:
 
+# The toolchain is pinned to the one the writer builds with, so a newer
+# clippy's lints arrive when the toolchain is moved, not on a push.
+env:
+  RUST_VERSION: "1.100.1"
+
 jobs:
-  check:
-    runs-on: macos-latest
+  # Linux and macOS: lint and every test, through the Makefile.
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v6
+      - name: Linux's window, dialog, and font libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libxcb1-dev pkg-config fonts-liberation
       - run: make lint
       - run: make test
+
+  # Windows: everything must build and pass clippy; the tests run and are
+  # reported, and become required when Windows is ported.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Clippy
+        shell: bash
+        run: |
+          export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (reported, not yet required)
+        continue-on-error: true
+        shell: bash
+        run: |
+          export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
+          export BERESTA_CONFIG_DIR="$PWD/target/no-config"
+          export BERESTA_STATE_DIR="$PWD/target/no-state"
+          cargo test --workspace

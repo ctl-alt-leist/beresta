@@ -485,7 +485,10 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Rename Note…", Choice::File(FileAction::Rename)),
                 Item("Move Note to Trash", Choice::File(FileAction::Trash)),
-                Item("Show Note in Finder", Choice::File(FileAction::Reveal)),
+                Item(
+                    beresta::platform::System::THIS.show_in().1,
+                    Choice::File(FileAction::Reveal),
+                ),
             ],
         ),
         (

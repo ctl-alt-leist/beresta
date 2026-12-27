@@ -37,7 +37,7 @@ impl FileAction {
             Self::NewFolder => "New Folder",
             Self::Rename => "Rename",
             Self::Trash => "Move to Trash",
-            Self::Reveal => "Show in Finder",
+            Self::Reveal => beresta::platform::System::THIS.show_in().0,
         }
     }
 }

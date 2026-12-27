@@ -18,7 +18,7 @@ mod reading;
 mod record;
 mod settings;
 
-pub use settings::{Settings, from_home, icloud_folder, to_home};
+pub use settings::{Settings, from_home, to_home};
 
 use crate::files::{FORMER_FILES, HOME_FILE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -398,14 +398,14 @@ mod tests {
 
     #[test]
     fn a_folder_in_the_settings_is_written_from_home_and_read_back_whole() {
-        let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+        let home = crate::platform::home().expect("a home");
         let drive = home.join("Library/Mobile Documents/com~apple~CloudDocs/Beresta");
         assert_eq!(
             to_home(&drive),
             Path::new("~/Library/Mobile Documents/com~apple~CloudDocs/Beresta")
         );
-        // iCloud Drive's own folders are capitalized, and so is beresta's.
-        if let Some(folder) = icloud_folder() {
+        // The drives' own folders are capitalized, and so is beresta's.
+        if let Some(folder) = crate::platform::cloud_folder() {
             assert_eq!(folder.file_name(), Some(std::ffi::OsStr::new("Beresta")));
         }
         assert_eq!(from_home(&to_home(&drive)), drive);

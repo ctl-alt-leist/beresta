@@ -4101,6 +4101,8 @@ mod tests {
             .expect("the spot is drawn")
     }
 
+    // A link is made the Unix way; Windows's links need rights a test lacks.
+    #[cfg(unix)]
     #[test]
     fn the_library_is_found_among_the_projects_the_platform_names() {
         let library = crate::library::tests::library_of_three();
@@ -4122,6 +4124,8 @@ mod tests {
         assert_eq!(view.library.root, projects.path().join("Library"));
     }
 
+    // A link is made the Unix way; Windows's links need rights a test lacks.
+    #[cfg(unix)]
     #[test]
     fn a_cited_work_without_its_file_in_the_project_opens_from_the_library() {
         let library = crate::library::tests::library_of_three();
@@ -5553,6 +5557,8 @@ mod tests {
         assert_eq!(workspace.filling_zoom_step(), 0);
     }
 
+    // A link is made the Unix way; Windows's links need rights a test lacks.
+    #[cfg(unix)]
     #[test]
     fn a_change_in_a_folder_not_read_leaves_the_tree_and_a_new_folder_is_shown() {
         let (root, mut workspace) = workspace(&["One.md", "Elsewhere/x.md"]);

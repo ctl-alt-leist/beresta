@@ -412,7 +412,7 @@ impl Library {
     /// Where the file of `work` belongs, here or not: in the library, or,
     /// for a work kept elsewhere, under the home folder.
     fn place_of(&self, work: &Work) -> Option<PathBuf> {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = crate::platform::home();
         work.file.as_ref().and_then(|file| {
             if work.is_kept_elsewhere {
                 elsewhere_at(file, home.as_deref())

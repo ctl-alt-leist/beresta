@@ -15,8 +15,8 @@ use super::{Folder, HistoryError, read_toml, write_toml};
 #[serde(default)]
 pub struct Settings {
     /// The folder every project syncs through, each in a folder named by
-    /// its id; unset, iCloud Drive's `Beresta` folder, when iCloud Drive is
-    /// here.
+    /// its id; unset, the `Beresta` folder of the system's own cloud
+    /// drive, iCloud Drive or `OneDrive`, when it is here.
     pub folder: Option<PathBuf>,
     /// The folder a project arrives in from another device, at its place
     /// there; unset, `~/Beresta`.
@@ -80,10 +80,11 @@ impl Settings {
         write_toml(&path, &written)
     }
 
-    /// The folder projects sync through: the one set, or iCloud Drive's.
+    /// The folder projects sync through: the one set, or the system's own
+    /// cloud drive's.
     #[must_use]
     pub fn folder(&self) -> Option<PathBuf> {
-        self.folder.clone().or_else(icloud_folder)
+        self.folder.clone().or_else(crate::platform::cloud_folder)
     }
 
     /// The folder projects arrive in: the one set, or `~/Beresta`.
@@ -91,7 +92,7 @@ impl Settings {
     pub fn projects_folder(&self) -> Option<PathBuf> {
         self.projects
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Beresta")))
+            .or_else(|| crate::platform::home().map(|home| home.join("Beresta")))
     }
 
     /// Where devices meet, which every project syncs through.
@@ -101,23 +102,10 @@ impl Settings {
     }
 }
 
-/// The `Beresta` folder of iCloud Drive, when this device has iCloud Drive,
-/// capitalized as iCloud Drive's own folders are.
-#[must_use]
-pub fn icloud_folder() -> Option<PathBuf> {
-    let drive = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join("Library/Mobile Documents/com~apple~CloudDocs"));
-
-    drive
-        .filter(|drive| cfg!(target_os = "macos") && drive.is_dir())
-        .map(|drive| drive.join("Beresta"))
-}
-
 /// `path` with a leading `~` read as the home folder.
 #[must_use]
 pub fn from_home(path: &Path) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::platform::home();
     match (path.strip_prefix("~"), home) {
         (Ok(rest), Some(home)) => home.join(rest),
         _ => path.to_path_buf(),
@@ -127,7 +115,7 @@ pub fn from_home(path: &Path) -> PathBuf {
 /// `path` written from `~` when it is within the home folder.
 #[must_use]
 pub fn to_home(path: &Path) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::platform::home();
     match home.as_deref().map(|home| path.strip_prefix(home)) {
         Some(Ok(rest)) => Path::new("~").join(rest),
         _ => path.to_path_buf(),
