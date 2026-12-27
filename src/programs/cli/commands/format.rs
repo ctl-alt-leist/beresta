@@ -1,10 +1,14 @@
 //! `beresta format`: the notes' paragraphs wrapped to the line length, and
 //! what is mechanical of the house layout mended: tables aligned and lone
-//! row breaks of aligned displays doubled.
+//! row breaks of aligned displays doubled; and names written with their
+//! accents decomposed written composed.
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use beresta::document::format::{lint, wrap};
 use beresta::project::Document;
@@ -31,9 +35,14 @@ pub fn run(document: &Document, target: &Path, output: &mut impl Write) -> io::R
             .map(|path| path.display().to_string())
     }));
 
+    let is_targeted = |path: &Path| path.starts_with(&target) || target == document.project.root;
+    changed.extend(compose_names(document, &is_targeted)?);
+
     for place in &document.notes {
-        let path = document.project.root.join(&place.relative);
-        if path.starts_with(&target) || target == document.project.root {
+        // Its name composed, if it was not.
+        let relative: String = place.relative.to_string_lossy().nfc().collect();
+        let path = document.project.root.join(&relative);
+        if is_targeted(&path) {
             let written = std::fs::read(&path)?;
             let source = beresta::files::read_text(&path).map_err(io::Error::other)?;
             let wrapped = lint::fix(&wrap::wrap(&source, width), &rules);
@@ -41,7 +50,7 @@ pub fn run(document: &Document, target: &Path, output: &mut impl Write) -> io::R
             if wrapped.as_bytes() != written {
                 beresta::files::write_atomically(&path, wrapped.as_bytes())
                     .map_err(io::Error::other)?;
-                changed.push(place.relative.display().to_string());
+                changed.push(relative);
             }
         }
     }
@@ -61,6 +70,39 @@ pub fn run(document: &Document, target: &Path, output: &mut impl Write) -> io::R
     }
 
     Ok(ExitCode::SUCCESS)
+}
+
+/// Renames each note, and each folder holding one, whose name writes its
+/// accents decomposed, as an older Mac did, to the name composed, mending
+/// the links to it, and gives the names it wrote. The deepest go first, so
+/// a folder's own path is whole when its turn comes.
+fn compose_names(
+    document: &Document,
+    is_targeted: &impl Fn(&Path) -> bool,
+) -> io::Result<Vec<String>> {
+    let root = &document.project.root;
+    let decomposed: BTreeSet<PathBuf> = document
+        .notes
+        .iter()
+        .flat_map(|place| place.relative.ancestors().map(Path::to_path_buf))
+        .filter(|relative| {
+            relative
+                .file_name()
+                .is_some_and(|name| !is_nfc(&name.to_string_lossy()))
+        })
+        .filter(|relative| is_targeted(&root.join(relative)))
+        .collect();
+    let mut renamed = Vec::new();
+    for relative in decomposed.iter().rev() {
+        let name: String = relative
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().nfc().collect());
+        beresta::ops::arrange::rename(&root.join(relative), &name, root)
+            .map_err(io::Error::other)?;
+        renamed.push(relative.to_string_lossy().nfc().collect());
+    }
+
+    Ok(renamed)
 }
 
 #[cfg(test)]

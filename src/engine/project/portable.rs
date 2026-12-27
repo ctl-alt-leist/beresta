@@ -56,7 +56,7 @@ pub fn fault(name: &str) -> Option<String> {
     } else if !is_nfc(name) {
         Some(
             "writes its accents decomposed, so Linux takes it for another name than the same \
-             name composed"
+             name composed; beresta format composes it"
                 .to_owned(),
         )
     } else {

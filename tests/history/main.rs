@@ -167,6 +167,25 @@ fn a_new_device_receives_the_project_and_scratch_stays_home() {
 }
 
 #[test]
+fn a_name_reaches_another_device_with_its_accents_composed() {
+    let world = world();
+    // \u{301}: the accent written apart from its letter, as older Macs did.
+    world.desk.write("1. Cafe\u{301}.md", "First.\n");
+    world.desk.sync(&world.storage);
+    world.pad.sync(&world.storage);
+
+    let names: Vec<String> = std::fs::read_dir(&world.pad.root)
+        .expect("read")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("1."))
+        .collect();
+    assert_eq!(names, ["1. Caf\u{e9}.md"]);
+    // The desk's own file, its name unchanged on disk, is no change.
+    assert_eq!(world.desk.history().record().expect("recorded"), None);
+}
+
+#[test]
 fn a_line_ending_one_system_writes_never_reaches_another() {
     let world = world();
     world

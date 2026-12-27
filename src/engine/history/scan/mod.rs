@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::files::write_atomically;
 use crate::history::HistoryError;
@@ -305,7 +306,9 @@ fn walk(root: &Path) -> Result<Walked, HistoryError> {
             fs::read_dir(&directory).map_err(|source| HistoryError::io(&directory, source))?;
         let depth = prefix.matches('/').count();
         for entry in entries.filter_map(Result::ok) {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            // Recorded with its accents composed, so a name an older Mac
+            // wrote decomposed is the same name on every system.
+            let name: String = entry.file_name().to_string_lossy().nfc().collect();
             let path = format!("{prefix}{name}");
             let kind = entry.file_type().ok();
             let membership = Membership::of(Path::new(&path));
