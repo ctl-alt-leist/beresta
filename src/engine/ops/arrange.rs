@@ -521,9 +521,7 @@ fn with_links_mended(
     by_path: &BTreeMap<String, String>,
     by_name: &BTreeMap<String, String>,
 ) -> String {
-    let tree = crate::document::format::parse(source);
-    let mut targets = Vec::new();
-    wikilink_targets(&tree, source, &mut targets);
+    let targets = crate::project::links::targets(source);
     let mut mended = source.to_owned();
     for (start, end) in targets.into_iter().rev() {
         let target = &source[start..end];
@@ -537,25 +535,6 @@ fn with_links_mended(
     }
 
     mended
-}
-
-/// Gathers into `targets` the span of each wikilink's target in `node`.
-fn wikilink_targets(
-    node: &crate::document::format::syntax::SyntaxNode,
-    source: &str,
-    targets: &mut Vec<(usize, usize)>,
-) {
-    use crate::document::format::syntax::SyntaxKind;
-    if node.kind == SyntaxKind::WikiLink {
-        let inner_start = node.span.start + 2;
-        let inner_end = node.span.end.saturating_sub(2).max(inner_start);
-        let inner = &source[inner_start..inner_end];
-        let end = inner.find('|').map_or(inner_end, |bar| inner_start + bar);
-        targets.push((inner_start, end));
-    }
-    for child in &node.children {
-        wikilink_targets(child, source, targets);
-    }
 }
 
 /// Undoes `change`: its renames taken back in the reverse order, and each

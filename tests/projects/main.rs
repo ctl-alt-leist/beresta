@@ -570,6 +570,32 @@ fn a_project_within_a_project_is_a_problem_of_both() {
 }
 
 #[test]
+fn a_link_that_leads_to_no_note_is_a_problem() {
+    let root = tempfile::tempdir().expect("a folder");
+    std::fs::create_dir_all(root.path().join(".beresta/profiles")).expect("made");
+    std::fs::create_dir_all(root.path().join("Notes")).expect("made");
+    std::fs::write(
+        root.path().join("1. One.md"),
+        "# One\n\n[[Two]], [[Notes/Aside]], [[Three|shown]], and `[[Code]]`.\n",
+    )
+    .expect("written");
+    std::fs::write(root.path().join("2. Two.md"), "# Two\n").expect("written");
+    std::fs::write(root.path().join("Notes/Aside.md"), "# Aside\n").expect("written");
+
+    let document = Document::open(root.path(), None).expect("it opens");
+    let text = beresta::document::model::Text::read(&document).expect("it reads");
+    let broken: Vec<String> = beresta::problems::of(&document, &text)
+        .into_iter()
+        .filter(|issue| issue.message.contains("leads to no note"))
+        .map(|issue| issue.message)
+        .collect();
+    assert_eq!(
+        broken,
+        ["the link [[Three]] leads to no note of the project"]
+    );
+}
+
+#[test]
 fn a_document_kept_in_an_auxiliary_folder_holds_its_notes() {
     let root = tempfile::tempdir().expect("a folder");
     let sample = root.path().join("+samples/Sample");

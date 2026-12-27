@@ -2218,8 +2218,13 @@ impl Workspace {
             .map(|note| note.path.clone())
             .collect();
         let from = self.note_path();
-        let found =
-            beresta::project::links::resolve(&self.vault.root, &notes, name, from.as_deref());
+        // Paths in links start at the project's root, as beresta check reads
+        // them, or the vault's outside a project.
+        let root = from
+            .as_deref()
+            .and_then(|from| beresta::project::find_root(from).ok())
+            .unwrap_or_else(|| self.vault.root.clone());
+        let found = beresta::project::links::resolve(&root, &notes, name, from.as_deref());
         match found {
             Some(path) => self.open_note(&path),
             None => self.say(format!("No note {name} in the vault")),

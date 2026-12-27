@@ -2,8 +2,8 @@
 //! app's problems list both report them: what the project's configuration
 //! and the document's references get wrong, lines longer than the line
 //! length, figures written as HTML, departures from the house layout,
-//! titles that disagree, fonts only this device has, and files too large
-//! to sync unasked.
+//! titles that disagree, fonts only this device has, files too large to
+//! sync unasked, and links that lead nowhere.
 
 use crate::document::format::syntax::line_of;
 use crate::document::format::{lint, wrap};
@@ -14,8 +14,8 @@ use crate::files::SYNC_RULES_FILE;
 use crate::history::identity::project_syncs;
 use crate::history::scan;
 use crate::issues::Issue;
-use crate::project::Document;
 use crate::project::unsynced::megabytes;
+use crate::project::{Document, links};
 
 /// Every problem of `document` and of `project`, the one holding it.
 #[must_use]
@@ -25,6 +25,11 @@ pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
         &mut FontBook::for_project(&document.project.root),
         &style,
     ));
+    let shared: Vec<String> = scan::shared_files(&document.project.root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
     let problems = document
         .issues
         .iter()
@@ -38,7 +43,11 @@ pub fn of(document: &Document, text: &Text) -> Vec<Issue> {
         .chain(large_files(document))
         .chain(nested_projects(document))
         .chain(crate::project::structure::problems(document))
-        .chain(portable_names(document))
+        .chain(crate::project::portable::problems(
+            &document.project.root,
+            &shared,
+        ))
+        .chain(broken_links(document, text, &shared))
         .collect();
 
     problems
@@ -117,17 +126,35 @@ fn html_figures(document: &Document, text: &Text) -> Vec<Issue> {
         .collect()
 }
 
-/// A problem for each name of the project that not every system can keep,
-/// since the project syncs to every system.
-fn portable_names(document: &Document) -> Vec<Issue> {
+/// A problem for each wikilink that leads to no note of the project, as
+/// one does when a note was renamed or moved by hand; `shared` is the
+/// project's files.
+fn broken_links(document: &Document, text: &Text, shared: &[String]) -> Vec<Issue> {
     let root = &document.project.root;
-    let files: Vec<String> = scan::shared_files(root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(path, _)| path)
+    let notes: Vec<std::path::PathBuf> = shared
+        .iter()
+        .filter(|path| crate::project::paths::is_note_name(path))
+        .map(|path| root.join(path))
         .collect();
-
-    crate::project::portable::problems(root, &files)
+    text.notes
+        .iter()
+        .flat_map(|note| {
+            let path = root.join(&note.place.relative);
+            let leads_nowhere: Vec<(usize, String)> = links::targets(&note.source)
+                .into_iter()
+                .map(|(start, end)| (start, note.source[start..end].trim().to_owned()))
+                .filter(|(_, target)| links::resolve(root, &notes, target, Some(&path)).is_none())
+                .collect();
+            let origin = path.display().to_string();
+            leads_nowhere.into_iter().map(move |(start, target)| {
+                Issue::at(
+                    origin.clone(),
+                    line_of(&note.source, start),
+                    format!("the link [[{target}]] leads to no note of the project"),
+                )
+            })
+        })
+        .collect()
 }
 
 /// A problem for each project within the document's project, and one when
