@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 use crate::project::roles::title_of;
 
 /// The note among `notes` that `target`, a wikilink's target, leads to from
@@ -57,6 +58,32 @@ pub fn resolve(
         });
 
     found.cloned()
+}
+
+/// The span of each wikilink's target in `source`: the text between `[[`
+/// and a `|` or `]]`. A link inside code is not one.
+#[must_use]
+pub fn targets(source: &str) -> Vec<(usize, usize)> {
+    fn gather(node: &SyntaxNode, source: &str, targets: &mut Vec<(usize, usize)>) {
+        if node.kind == SyntaxKind::WikiLink {
+            let inner_start = node.span.start + 2;
+            let inner_end = node.span.end.saturating_sub(2).max(inner_start);
+            let inner = &source[inner_start..inner_end];
+            let end = inner.find('|').map_or(inner_end, |bar| inner_start + bar);
+            targets.push((inner_start, end));
+        }
+        for child in &node.children {
+            gather(child, source, targets);
+        }
+    }
+    let mut targets = Vec::new();
+    gather(
+        &crate::document::format::parse(source),
+        source,
+        &mut targets,
+    );
+
+    targets
 }
 
 /// How many folders `one` and `other` share from the top.
