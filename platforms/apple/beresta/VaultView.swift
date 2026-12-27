@@ -32,7 +32,7 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
 
     /// Shows the workspace over the folder open, or the projects when none
     /// is or the writer went back to them.
-    private func show(opening note: URL? = nil) {
+    private func show(opening note: URL? = nil, starting: Start? = nil) {
         children.forEach {
             $0.view.removeFromSuperview()
             $0.removeFromParent()
@@ -45,6 +45,7 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
                 vault: vault,
                 syncFolder: syncFolder,
                 opening: note,
+                starting: starting,
                 // The sidebar's ⋯ and File ▸ Open Vault… go back to the
                 // projects, where another folder opens too.
                 pickVault: { [weak self] _ in self?.goHome() }
@@ -103,6 +104,31 @@ final class RootController: UIViewController, UIDocumentPickerDelegate {
         view.subviews.compactMap { $0 as? ShellView }.forEach { $0.save() }
         isHome = true
         show()
+    }
+
+    /// Does what a quick action on the app's icon asks: a new note or the
+    /// quick open in the vault last open, a recent project where it was, or
+    /// the projects, where a vault is made or opened.
+    func perform(_ item: UIApplicationShortcutItem) {
+        view.subviews.compactMap { $0 as? ShellView }.forEach { $0.save() }
+        switch QuickAction(rawValue: item.type) {
+        case .newNote where Places.vault() != nil:
+            isHome = false
+            show(starting: .newNote)
+        case .openNote where Places.vault() != nil:
+            isHome = false
+            show(starting: .openNote)
+        case .recent:
+            let vault = (item.userInfo?["vault"] as? String).flatMap(QuickAction.reachable)
+            let note = (item.userInfo?["note"] as? String).map { URL(fileURLWithPath: $0) }
+            if let vault {
+                open(vault, note: note)
+            } else {
+                goHome()
+            }
+        default:
+            goHome()
+        }
     }
 
     /// Opens `folder` to write in.
@@ -351,4 +377,74 @@ private func makeProjectIn(projects: String, name: String, syncFolder: String?) 
 private func isLibrary(_ folder: URL) -> Bool {
     FileManager.default.fileExists(
         atPath: folder.appendingPathComponent(".beresta/library.toml").path)
+}
+
+/// The quick actions on the app's icon, which a long press on the home
+/// screen shows: a new note, the quick open, and the projects worked in
+/// last, as many as the home screen holds.
+enum QuickAction: String {
+    case newNote = "org.beresta.new-note"
+    case openNote = "org.beresta.open-note"
+    case recent = "org.beresta.recent"
+    case projects = "org.beresta.projects"
+
+    /// How many the home screen shows.
+    private static let shown = 4
+
+    /// The actions as they stand: New Note and Open Note with a vault to
+    /// write in, else the projects, then the recent projects that can still
+    /// be reached.
+    static func items() -> [UIApplicationShortcutItem] {
+        let leading: [UIApplicationShortcutItem]
+        if Places.vault() != nil {
+            leading = [
+                item(.newNote, "New Note", "square.and.pencil"),
+                item(.openNote, "Open Note", "magnifyingglass"),
+            ]
+        } else {
+            leading = [item(.projects, "Projects", "folder")]
+        }
+        let recent = recentProjects()
+            .filter { reachable($0.vault) != nil }
+            .prefix(shown - leading.count)
+            .map { project in
+                var info: [String: NSSecureCoding] = ["vault": project.vault as NSString]
+                if let note = project.note {
+                    info["note"] = note as NSString
+                }
+                return UIApplicationShortcutItem(
+                    type: QuickAction.recent.rawValue,
+                    localizedTitle: project.name,
+                    localizedSubtitle: "Recent",
+                    icon: UIApplicationShortcutIcon(systemImageName: "clock"),
+                    userInfo: info
+                )
+            }
+        return leading + recent
+    }
+
+    /// The vault at `path` as a folder the app may open: one among its own
+    /// projects, or the vault the writer last chose, whose access it kept.
+    static func reachable(_ path: String) -> URL? {
+        let real = { (url: URL) in url.resolvingSymlinksInPath().standardizedFileURL.path }
+        let wanted = real(URL(fileURLWithPath: path))
+        let projects = real(Places.projects())
+        var reachable: URL?
+        if let vault = Places.vault(), real(vault) == wanted {
+            reachable = vault
+        } else if wanted == projects || wanted.hasPrefix(projects + "/") {
+            reachable = URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return reachable
+    }
+
+    private static func item(_ action: QuickAction, _ title: String, _ symbol: String) -> UIApplicationShortcutItem {
+        UIApplicationShortcutItem(
+            type: action.rawValue,
+            localizedTitle: title,
+            localizedSubtitle: nil,
+            icon: UIApplicationShortcutIcon(systemImageName: symbol),
+            userInfo: nil
+        )
+    }
 }

@@ -16,6 +16,9 @@ final class ShellView: UIView, UIKeyInput {
     private let pickVault: (URL?) -> Void
     /// The note to open once the workspace is made.
     private let opening: URL?
+    /// What a quick action on the app's icon starts with, once the
+    /// workspace is made.
+    private let starting: Start?
     /// The menus, laid over the sidebar's ⋯ so that a tap there opens
     /// them: the menu bar needs a keyboard or a pointer.
     private let menuButton = UIButton(type: .custom)
@@ -43,8 +46,16 @@ final class ShellView: UIView, UIKeyInput {
         self?.redraw()
     }
 
-    init(projects: URL, vault: URL, syncFolder: URL?, opening: URL? = nil, pickVault: @escaping (URL?) -> Void) {
+    init(
+        projects: URL,
+        vault: URL,
+        syncFolder: URL?,
+        opening: URL? = nil,
+        starting: Start? = nil,
+        pickVault: @escaping (URL?) -> Void
+    ) {
         self.opening = opening
+        self.starting = starting
         self.projects = projects
         self.vault = vault
         self.syncFolder = syncFolder
@@ -98,6 +109,9 @@ final class ShellView: UIView, UIKeyInput {
                 })
                 if let opening {
                     made.open(path: opening.path)
+                }
+                if let starting {
+                    made.begin(start: starting)
                 }
                 if let syncFolder {
                     syncing = Syncing(shell: made, folder: syncFolder) { [weak self] in

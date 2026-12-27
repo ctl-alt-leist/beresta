@@ -35,10 +35,32 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         if let scene = scene as? UIWindowScene {
+            let root = RootController()
             let window = UIWindow(windowScene: scene)
-            window.rootViewController = RootController()
+            window.rootViewController = root
             window.makeKeyAndVisible()
             self.window = window
+            // Launched by a quick action on the app's icon.
+            if let item = connectionOptions.shortcutItem {
+                root.loadViewIfNeeded()
+                root.perform(item)
+            }
         }
+    }
+
+    /// A quick action on the app's icon while the app was already running.
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        (window?.rootViewController as? RootController)?.perform(shortcutItem)
+        completionHandler(true)
+    }
+
+    /// The icon's quick actions are brought up to date as the writer leaves,
+    /// with the projects worked in last.
+    func sceneWillResignActive(_ scene: UIScene) {
+        UIApplication.shared.shortcutItems = QuickAction.items()
     }
 }

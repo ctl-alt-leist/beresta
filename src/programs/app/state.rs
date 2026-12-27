@@ -108,22 +108,29 @@ impl Remembered {
     }
 
     /// Puts the project of `note`, open in `vault`, first among the recent
-    /// ones, with `note` its last.
+    /// ones, with `note` its last; nothing changes when it is first already
+    /// with that note, so it costs nothing to say again.
     pub fn worked_in(&mut self, vault: &Path, note: &Path) {
-        let project = beresta::project::find_root(note)
-            .ok()
-            .filter(|root| root.starts_with(vault) || vault.starts_with(root))
-            .unwrap_or_else(|| vault.to_owned());
-        self.recent.retain(|recent| recent.project != project);
-        self.recent.insert(
-            0,
-            Recent {
-                project,
-                vault: vault.to_owned(),
-                note: note.to_owned(),
-            },
-        );
-        self.recent.truncate(RECENT);
+        let is_first = self
+            .recent
+            .first()
+            .is_some_and(|recent| recent.note == note && recent.vault == vault);
+        if !is_first {
+            let project = beresta::project::find_root(note)
+                .ok()
+                .filter(|root| root.starts_with(vault) || vault.starts_with(root))
+                .unwrap_or_else(|| vault.to_owned());
+            self.recent.retain(|recent| recent.project != project);
+            self.recent.insert(
+                0,
+                Recent {
+                    project,
+                    vault: vault.to_owned(),
+                    note: note.to_owned(),
+                },
+            );
+            self.recent.truncate(RECENT);
+        }
     }
 
     /// The note last open in `vault`, if it is still there.
