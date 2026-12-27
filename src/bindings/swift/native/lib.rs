@@ -1272,7 +1272,10 @@ mod tests {
         assert_eq!(text.as_deref(), Some("Fibers, edited."));
     }
 
+    // The iPad's keyboard holds ⌘, which is the command key only where
+    // the shell is built for Apple's systems.
     #[test]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn the_ipad_offers_the_macs_menus_less_what_it_decides_itself() {
         let vault = tempfile::tempdir().expect("a folder");
         let note = vault.path().join("Note.md");
@@ -1359,7 +1362,10 @@ mod tests {
         assert_eq!(kinds, [MenuKind::Item]);
     }
 
+    // The iPad's keyboard holds ⌘, which is the command key only where
+    // the shell is built for Apple's systems.
     #[test]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn keys_from_the_ipads_keyboard_edit_and_copy_to_its_pasteboard() {
         let vault = tempfile::tempdir().expect("a folder");
         let note = vault.path().join("Note.md");
