@@ -16,6 +16,7 @@ pub mod bibliography;
 pub(crate) mod document_info;
 pub(crate) mod error;
 pub mod images;
+pub mod links;
 pub mod order;
 pub mod paths;
 pub mod portable;
