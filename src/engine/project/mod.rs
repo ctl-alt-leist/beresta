@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use toml::Value;
 
 pub use bibliography::{Bibliography, Reference};
-pub use document_info::{Author, DocumentInfo};
+pub use document_info::{Author, Cover, DocumentInfo};
 pub use error::ProjectError;
 pub use profile::{Profile, ProfileSource};
 pub use tree::{Entry, EntryKind, NotePlace};

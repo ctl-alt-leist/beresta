@@ -42,6 +42,9 @@ pub struct DocumentInfo {
     /// laid over the profile last.
     #[serde(skip)]
     pub style: Option<Table>,
+    /// Its cover, the `[cover]` table, when it has one.
+    #[serde(skip)]
+    pub cover: Option<Cover>,
     /// Keys beresta does not read, reported as issues.
     #[serde(flatten)]
     unknown: Table,
@@ -69,6 +72,25 @@ impl Author {
     }
 }
 
+/// A cover, a page before the title page, in layers: art supplied whole,
+/// set alone; or a design of the title, the subtitle, and the authors, over
+/// an image if one is named.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Cover {
+    /// The design the title is set in: `classic`, `band`, or `low`.
+    pub design: Option<String>,
+    /// An image under the title, found as a figure's is.
+    pub image: Option<String>,
+    /// A whole cover, an image found as a figure's is, set alone on the
+    /// page.
+    pub art: Option<String>,
+    /// The color of the title's text, over an image that wants it.
+    pub color: Option<String>,
+    /// Keys beresta does not read, reported as issues.
+    #[serde(flatten)]
+    unknown: Table,
+}
+
 /// Keys renamed, with what they are now, so a file that still uses one is
 /// told so.
 const RENAMED: [(&str, &str); 1] = [("document.type", "document.profile")];
@@ -79,6 +101,7 @@ const RENAMED: [(&str, &str); 1] = [("document.type", "document.profile")];
 struct DocumentFile {
     document: Option<DocumentInfo>,
     style: Option<Table>,
+    cover: Option<Cover>,
     #[serde(flatten)]
     unknown: Table,
 }
@@ -103,8 +126,17 @@ impl DocumentInfo {
             document.style = file.style;
             let unknown_tables = file.unknown.keys().map(|key| format!("[{key}]"));
             let unknown_keys = document.unknown.keys().map(|key| format!("document.{key}"));
+            let unknown_cover = file
+                .cover
+                .iter()
+                .flat_map(|cover| cover.unknown.keys().map(|key| format!("cover.{key}")));
+            let unknown: Vec<String> = unknown_tables
+                .chain(unknown_keys)
+                .chain(unknown_cover)
+                .collect();
+            document.cover = file.cover;
 
-            for key in unknown_tables.chain(unknown_keys) {
+            for key in unknown {
                 let renamed = RENAMED
                     .iter()
                     .find(|(old, _)| *old == key)
