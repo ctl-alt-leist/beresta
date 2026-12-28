@@ -29,5 +29,15 @@ vello = "0.12.1"
 [dev-dependencies]
 tempfile = "3.27.0"
 
-[lints]
-workspace = true
+# The workspace's lints, but for `unsafe_code`, denied here rather than
+# forbidden: the iPad's layer is reached by one call wgpu marks unsafe, the
+# only one in beresta, allowed where it stands.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+let_and_return = "allow"

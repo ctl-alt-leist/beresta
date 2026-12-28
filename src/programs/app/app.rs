@@ -17,9 +17,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-use crate::gpu::Gpu;
 use crate::watch::{self, Watcher};
 use beresta_app::export::{self, Scope};
+use beresta_app::frame::Onscreen;
 use beresta_app::input::{self, Chosen, Clipboard};
 use beresta_app::keys;
 use beresta_app::menus::{Choice, Deed, Fit, Press};
@@ -93,7 +93,7 @@ pub struct App {
     /// it.
     remembered: Remembered,
     state_folder: Option<PathBuf>,
-    window: Option<(Arc<Window>, Gpu)>,
+    window: Option<(Arc<Window>, Onscreen)>,
     /// The way into the event loop for the watcher, once it runs.
     proxy: Option<EventLoopProxy<Wake>>,
     /// Whether an export is being built.
@@ -1014,7 +1014,7 @@ impl ApplicationHandler<Wake> for App {
                 .map_err(|error| error.to_string())
                 .and_then(|window| {
                     let window = Arc::new(window);
-                    Gpu::new(Arc::clone(&window))
+                    crate::gpu::onscreen(Arc::clone(&window))
                         .map(|gpu| (window, gpu))
                         .map_err(|error| error.to_string())
                 });

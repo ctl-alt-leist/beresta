@@ -13,7 +13,7 @@ use beresta::history::identity::Device;
 use beresta::history::{Settings, projects};
 use beresta_app::export::{self, Scope};
 use beresta_app::files::FileAction;
-use beresta_app::frame::{Offscreen, draw_workspace};
+use beresta_app::frame::{Offscreen, Onscreen, draw_workspace};
 use beresta_app::input::{Chosen, Clipboard};
 use beresta_app::keys::{self, Modifiers, NamedKey};
 use beresta_app::menus::{Choice, Deed, Entry, Press, layout};
@@ -373,6 +373,8 @@ struct Render {
     scene: Scene,
     /// Made at the first frame, and kept.
     offscreen: Option<Offscreen>,
+    /// The view's own layer, drawn into straight, once it is given.
+    onscreen: Option<Onscreen>,
 }
 
 struct Inner {
@@ -898,6 +900,104 @@ impl Shell {
             pixels: rendered,
         })
     }
+
+    /// Draws from now on straight into the view's layer, a `CAMetalLayer`
+    /// at the address `layer`, so a frame never leaves the GPU. It is called
+    /// on the main thread, while the view holds its layer; the surface keeps
+    /// the layer alive from then on.
+    ///
+    /// # Errors
+    ///
+    /// The layer cannot be drawn into, and the view goes on with
+    /// [`Shell::frame`].
+    pub fn attach_layer(&self, layer: u64) -> Result<(), ShellError> {
+        let (width, height) = {
+            let inner = self.lock();
+            pixels(inner.workspace.size, inner.scale)
+        };
+        let failed = |reason: String| ShellError::Frame { reason };
+        let context = vello::util::RenderContext::new();
+        let surface = layer_surface(&context, layer).map_err(failed)?;
+        let onscreen = Onscreen::new(context, surface, width, height)
+            .map_err(|error| failed(error.to_string()))?;
+        let mut render = self.render.lock().unwrap_or_else(PoisonError::into_inner);
+        render.onscreen = Some(onscreen);
+
+        Ok(())
+    }
+
+    /// Draws what the workspace shows into the view's layer, as
+    /// [`Shell::frame`] draws it into pixels. It may be called from a thread
+    /// of its own.
+    ///
+    /// # Errors
+    ///
+    /// No layer was attached, or the frame cannot be rendered.
+    pub fn present(&self) -> Result<(), ShellError> {
+        let mut render = self.render.lock().unwrap_or_else(PoisonError::into_inner);
+        let render = &mut *render;
+        render.scene.reset();
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let scale = inner.scale;
+        draw_workspace(
+            &mut render.scene,
+            &mut inner.painter,
+            &mut inner.workspace,
+            scale,
+        );
+        let (width, height) = pixels(inner.workspace.size, scale);
+        let ground = inner.painter.scheme().tone(DESK);
+        drop(guard);
+        let drawn = match render.onscreen.as_mut() {
+            Some(onscreen) => {
+                onscreen.resize(width, height);
+                onscreen
+                    .draw(&render.scene, ground)
+                    .map_err(|error| ShellError::Frame {
+                        reason: error.to_string(),
+                    })
+            }
+            None => Err(ShellError::Frame {
+                reason: "no layer to draw into".to_owned(),
+            }),
+        };
+
+        drawn
+    }
+}
+
+/// A surface over the `CAMetalLayer` at the address `layer`.
+///
+/// This is the one place beresta reaches past safe code: wgpu can draw into
+/// a layer it was not given by a window only through
+/// `create_surface_unsafe`. Its whole contract is that the address is a live
+/// `CAMetalLayer` for the call, which the view guarantees by passing its own
+/// layer while it holds it; wgpu retains the layer, so it lives as long as
+/// the surface does.
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code, reason = "the one call wgpu offers for a layer")]
+fn layer_surface(
+    context: &vello::util::RenderContext,
+    layer: u64,
+) -> Result<vello::wgpu::Surface<'static>, String> {
+    let address = usize::try_from(layer).map_err(|error| error.to_string())?;
+    let pointer = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(address);
+    let target = vello::wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(pointer);
+    // SAFETY: `pointer` is the view's own `CAMetalLayer`, held by the view
+    // through the call, and wgpu retains it for the surface's life.
+    let surface = unsafe { context.instance.create_surface_unsafe(target) };
+
+    surface.map_err(|error| error.to_string())
+}
+
+/// Elsewhere there is no layer to draw into.
+#[cfg(not(target_vendor = "apple"))]
+fn layer_surface(
+    _context: &vello::util::RenderContext,
+    _layer: u64,
+) -> Result<vello::wgpu::Surface<'static>, String> {
+    Err("a layer is drawn into only on Apple's systems".to_owned())
 }
 
 impl Shell {
@@ -936,6 +1036,7 @@ impl Shell {
             render: Mutex::new(Render {
                 scene: Scene::new(),
                 offscreen: None,
+                onscreen: None,
             }),
         };
         shell.remember();

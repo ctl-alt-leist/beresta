@@ -1,13 +1,14 @@
-//! A frame of the workspace: what the window shows, as a Vello scene, and a
-//! renderer that turns scenes into pixels without a window, keeping its
-//! device from frame to frame. The desktop shell draws the scene into its
-//! window; the iPad's shell takes the pixels.
+//! A frame of the workspace: what the window shows, as a Vello scene, and
+//! what renders scenes: into a surface the system shows, the desktop's
+//! window or the iPad's layer, or into pixels without one, keeping its
+//! device from frame to frame.
 
 use beresta::document::layout::units::Color;
 use beresta::document::render::screen::{PAPER, Painter, paint};
 use thiserror::Error;
 use vello::kurbo::Affine;
 use vello::peniko::ImageBrush;
+use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene};
 
@@ -113,6 +114,127 @@ pub enum FrameError {
     Render(String),
 }
 
+/// What renders scenes into a surface the system shows: a window's, or a
+/// layer's.
+pub struct Onscreen {
+    context: RenderContext,
+    surface: RenderSurface<'static>,
+    renderer: Renderer,
+}
+
+impl Onscreen {
+    /// A renderer into `surface`, made by `context`'s instance, `width` by
+    /// `height` pixels.
+    ///
+    /// # Errors
+    ///
+    /// No device can draw into the surface, or Vello cannot start.
+    pub fn new(
+        mut context: RenderContext,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FrameError> {
+        let mut surface = pollster::block_on(context.create_render_surface(
+            surface,
+            width.max(1),
+            height.max(1),
+            wgpu::PresentMode::AutoVsync,
+        ))
+        .map_err(|error| FrameError::Device(error.to_string()))?;
+        // A typed letter should be shown at the next refresh, not one or two
+        // after it, so no more than one frame waits to be shown.
+        surface.config.desired_maximum_frame_latency = 1;
+        context.configure_surface(&surface);
+        let renderer = renderer(&context.devices[surface.dev_id].device)?;
+
+        Ok(Self {
+            context,
+            surface,
+            renderer,
+        })
+    }
+
+    /// The size of the surface, in pixels.
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.surface.config.width, self.surface.config.height)
+    }
+
+    /// Matches the surface to a new size in pixels.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 && (width, height) != self.size() {
+            self.context
+                .resize_surface(&mut self.surface, width, height);
+        }
+    }
+
+    /// Draws `scene` over `background` and shows it.
+    ///
+    /// # Errors
+    ///
+    /// Vello cannot render the scene.
+    pub fn draw(&mut self, scene: &Scene, background: Color) -> Result<(), FrameError> {
+        let device = &self.context.devices[self.surface.dev_id];
+        let params = RenderParams {
+            base_color: paint(background),
+            width: self.surface.config.width,
+            height: self.surface.config.height,
+            antialiasing_method: AaConfig::Area,
+        };
+        self.renderer
+            .render_to_texture(
+                &device.device,
+                &device.queue,
+                scene,
+                &self.surface.target_view,
+                &params,
+            )
+            .map_err(|error| FrameError::Render(error.to_string()))?;
+        let frame = match self.surface.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+            _ => None,
+        };
+        if let Some(frame) = frame {
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = device
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            self.surface.blitter.copy(
+                &device.device,
+                &mut encoder,
+                &self.surface.target_view,
+                &view,
+            );
+            device.queue.submit([encoder.finish()]);
+            device.queue.present(frame);
+        } else {
+            // The surface no longer matches what shows it (it was resized
+            // or lost); configuring it again lets the next frame draw.
+            self.context.configure_surface(&self.surface);
+        }
+
+        Ok(())
+    }
+}
+
+/// Vello's renderer on `device`, antialiasing by area.
+fn renderer(device: &wgpu::Device) -> Result<Renderer, FrameError> {
+    Renderer::new(
+        device,
+        RendererOptions {
+            use_cpu: false,
+            antialiasing_support: AaSupport::area_only(),
+            num_init_threads: std::num::NonZeroUsize::new(1),
+            pipeline_cache: None,
+        },
+    )
+    .map_err(|error| FrameError::Device(error.to_string()))
+}
+
 /// What renders scenes into pixels, without a window: one device and one
 /// renderer for every frame, and a texture kept while the size holds.
 pub struct Offscreen {
@@ -140,16 +262,7 @@ impl Offscreen {
             ..Default::default()
         }))
         .map_err(|error| FrameError::Device(error.to_string()))?;
-        let renderer = Renderer::new(
-            &device,
-            RendererOptions {
-                use_cpu: false,
-                antialiasing_support: AaSupport::area_only(),
-                num_init_threads: std::num::NonZeroUsize::new(1),
-                pipeline_cache: None,
-            },
-        )
-        .map_err(|error| FrameError::Device(error.to_string()))?;
+        let renderer = renderer(&device)?;
 
         Ok(Self {
             device,
