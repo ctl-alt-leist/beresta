@@ -24,6 +24,14 @@ pub const INDENT: f32 = 14.0;
 const LEAD: f32 = 22.0;
 /// The space around the rows.
 const PAD: f32 = 6.0;
+/// The header button's mark: the midline ellipsis on Apple's systems, and
+/// three middle dots elsewhere, which every Latin face carries where the
+/// ellipsis is often missing, as from Windows's faces.
+const MORE: &str = if crate::menus::IS_APPLE {
+    "⋯"
+} else {
+    "\u{b7}\u{b7}\u{b7}"
+};
 /// The room of a divider between the runs of a folder's names, a rule
 /// across its middle.
 pub const DIVIDER: f32 = 12.0;
@@ -313,7 +321,7 @@ impl Sidebar {
     /// The button in the header that opens another vault.
     #[must_use]
     pub fn vault_button() -> Button {
-        Button::in_bar("⋯", WIDTH - 9.0 - Button::SIZE.0, 0.0, HEADER)
+        Button::in_bar(MORE, WIDTH - 9.0 - Button::SIZE.0, 0.0, HEADER)
     }
 
     /// What is drawn, for a window `height` tall, the vault button marked
