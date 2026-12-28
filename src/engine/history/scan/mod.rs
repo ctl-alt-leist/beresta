@@ -454,12 +454,15 @@ mod tests {
         // An index that claims a different blob for a file whose size and
         // time it trusts shows whether the file was read.
         let claimed = ObjectName::of(b"claimed");
+        // A second past 1970: a time every file system keeps exactly, where
+        // Windows keeps times only to a tenth of a microsecond.
+        let one_second = 1_000_000_000;
         for entry in index.entries.values_mut() {
-            entry.modified = 1;
+            entry.modified = one_second;
             entry.blob = claimed;
         }
         let note = root.join("1. Fibers.md");
-        let time = std::time::Duration::from_nanos(1);
+        let time = std::time::Duration::from_nanos(one_second);
         fs::File::options()
             .write(true)
             .open(&note)

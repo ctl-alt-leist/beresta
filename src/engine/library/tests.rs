@@ -597,9 +597,12 @@ fn a_file_kept_elsewhere_is_named_from_home_or_by_its_whole_path() {
         Some(home.join("Desktop/a.pdf"))
     );
     assert_eq!(elsewhere_at("~/Desktop/a.pdf", None), None);
-    assert_eq!(
-        elsewhere_at("/kept/a.pdf", Some(home)),
-        Some(PathBuf::from("/kept/a.pdf"))
-    );
+    // A whole path as the system writes one: Windows's begins with a drive.
+    let kept = if cfg!(windows) {
+        "C:\\kept\\a.pdf"
+    } else {
+        "/kept/a.pdf"
+    };
+    assert_eq!(elsewhere_at(kept, Some(home)), Some(PathBuf::from(kept)));
     assert_eq!(elsewhere_at("Articles/a.pdf", Some(home)), None);
 }
