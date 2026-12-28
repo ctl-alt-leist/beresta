@@ -225,48 +225,87 @@ impl Document {
         length
     }
 
-    /// The note at `path`, which belongs to no project, as a project of
-    /// its own: rooted at its folder, set in the default profile, with the
-    /// note as its whole document, so it is set alone as it would print.
+    /// A note no document holds, as a document of its own: a scratch or
+    /// auxiliary note in a project, or a note in a folder of no project. In
+    /// a project it is set through the project's profile, `profile` when
+    /// the project has one by that name, its references and figures found as
+    /// the project's are; elsewhere through the defaults, as
+    /// [`Document::in_defaults`] sets it.
     ///
     /// # Errors
     ///
-    /// When the note's folder cannot be read, or holds no such note.
-    pub fn of_note(path: &Path) -> Result<Self, ProjectError> {
-        let absolute = std::path::absolute(path).map_err(|source| ProjectError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let absolute = normalize(&absolute);
-        let root = absolute
+    /// When the note's project cannot be read, among its faults a profile
+    /// asked for that it lacks, or the path names no note.
+    pub fn loose(note: &Path, profile: Option<&str>) -> Result<Self, ProjectError> {
+        let absolute = absolute_note(note)?;
+        // Only a note in no project is set in the defaults; any other fault
+        // is the project's to say.
+        let opened = Self::open(&absolute, profile).or_else(|error| match error {
+            ProjectError::NotInProject(_) => Self::bare(&absolute),
+            error => Err(error),
+        });
+
+        opened.map(|document| document.holding_alone(&absolute))
+    }
+
+    /// The note at `note` alone, set in the defaults from its own folder,
+    /// whatever project it is in: how a note is shown when its project
+    /// cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// When the path names no note.
+    pub fn in_defaults(note: &Path) -> Result<Self, ProjectError> {
+        let absolute = absolute_note(note)?;
+
+        Self::bare(&absolute).map(|document| document.holding_alone(&absolute))
+    }
+
+    /// An empty document in the defaults, rooted at the folder of `note`.
+    fn bare(note: &Path) -> Result<Self, ProjectError> {
+        let root = note
             .parent()
             .map(Path::to_path_buf)
-            .ok_or_else(|| ProjectError::NotInProject(absolute.clone()))?;
-        let name = absolute.file_name().map(std::ffi::OsStr::to_os_string);
-        // Read beside its siblings, so its name gives it the role it would
-        // have among them.
-        let contents: Vec<Entry> = tree::read_contents(&root, Path::new(""))?
-            .into_iter()
-            .filter(|entry| Some(entry.relative.as_os_str().to_os_string()) == name)
-            .collect();
-        let notes = tree::note_places(&contents);
-        let project = Self {
+            .ok_or_else(|| ProjectError::NotInProject(note.to_path_buf()))?;
+
+        Ok(Self {
             project: Project { root },
             base: PathBuf::new(),
             info: DocumentInfo::default(),
             profile: Profile::defaults(),
             bibliography: None,
-            contents,
-            notes,
+            contents: Vec::new(),
+            notes: Vec::new(),
             alone: None,
             issues: Vec::new(),
-        };
+        })
+    }
 
-        if project.notes.is_empty() {
-            Err(ProjectError::NotInProject(absolute))
-        } else {
-            Ok(project)
-        }
+    /// This document made to hold the note at `note` and nothing else,
+    /// numbered from the start and titled by its name unless it opens with
+    /// a title of its own.
+    fn holding_alone(mut self, note: &Path) -> Self {
+        let relative = note
+            .strip_prefix(&self.project.root)
+            .map_or_else(|_| note.to_path_buf(), Path::to_path_buf);
+        let name = relative
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        self.contents = vec![Entry {
+            division: roles::Division::of(&name, &[name.as_str()]),
+            name: name.clone(),
+            relative: relative.clone(),
+            kind: EntryKind::Note,
+        }];
+        self.notes = tree::note_places(&self.contents);
+        self.base = PathBuf::new();
+        // What builds as this document is the note itself.
+        self.alone = Some(relative);
+        self.info.title = Some(roles::title_of(&name).to_owned());
+        // The project's cover is the document's, not this note's.
+        self.info.cover = None;
+
+        self
     }
 
     /// The document's folder.
@@ -457,6 +496,23 @@ pub fn find_root(start: &Path) -> Result<PathBuf, ProjectError> {
         .map(Path::to_path_buf);
 
     root.ok_or(ProjectError::NotInProject(absolute))
+}
+
+/// The whole path of `note`, when it names a note that is there.
+fn absolute_note(note: &Path) -> Result<PathBuf, ProjectError> {
+    let absolute = std::path::absolute(note)
+        .map(|path| normalize(&path))
+        .map_err(|source| ProjectError::Read {
+            path: note.to_path_buf(),
+            source,
+        })?;
+    let is_note = absolute.is_file() && paths::is_note_name(&absolute.to_string_lossy());
+
+    if is_note {
+        Ok(absolute)
+    } else {
+        Err(ProjectError::NotInProject(absolute))
+    }
 }
 
 #[cfg(test)]

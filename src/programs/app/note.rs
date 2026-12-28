@@ -192,30 +192,42 @@ pub struct Among {
 fn style_for(path: &Path, chosen: Option<&str>) -> (Style, String, Option<Among>) {
     let is_chosen =
         chosen.is_some_and(|name| profiles_of(path).iter().any(|each| each.name == name));
-    // A note in no project is set as a project of its own, in the
-    // default profile, so its figures and tables still print.
-    let project = Document::open(path, chosen.filter(|_| is_chosen))
-        .or_else(|_| Document::of_note(path))
-        .ok();
+    let profile_asked = chosen.filter(|_| is_chosen);
+    // A note no document holds, a scratch note or one in no project, is set
+    // as a document of its own, so its figures and tables still show.
+    let among = Document::open(path, profile_asked)
+        .ok()
+        .and_then(|document| among_of(document, path))
+        .or_else(|| {
+            // A note its project cannot set, its profile unreadable, is
+            // still shown, in the defaults.
+            Document::loose(path, profile_asked)
+                .or_else(|_| Document::in_defaults(path))
+                .ok()
+                .and_then(|document| among_of(document, path))
+        });
     let defaults = Profile::defaults();
-    let profile = project
+    let profile = among
         .as_ref()
-        .map_or(&defaults, |project| &project.profile);
+        .map_or(&defaults, |among| &among.document.profile);
     let (style, name) = (Style::from_profile(profile).0, profile.name.clone());
-    let among = project.and_then(|document| {
-        let text = Text::read(&document).ok()?;
-        // A note named from the command line may come with a relative path.
-        let absolute = std::path::absolute(path).ok()?;
-        let relative = absolute.strip_prefix(&document.project.root).ok()?;
-        let index = text.index_of(relative)?;
-        Some(Among {
-            document,
-            text,
-            index,
-        })
-    });
 
     (style, name, among)
+}
+
+/// The note at `path` among `document`, when the document holds it.
+fn among_of(document: Document, path: &Path) -> Option<Among> {
+    let text = Text::read(&document).ok()?;
+    // A note named from the command line may come with a relative path.
+    let absolute = std::path::absolute(path).ok()?;
+    let relative = absolute.strip_prefix(&document.project.root).ok()?;
+    let index = text.index_of(relative)?;
+
+    Some(Among {
+        document,
+        text,
+        index,
+    })
 }
 
 /// A note being edited.

@@ -1879,8 +1879,8 @@ impl Workspace {
                     view,
                 });
             }
-            // A scratch or auxiliary note is outside the document, so it
-            // never has pages: said plainly, as no fault.
+            // A file that is not a note, outside the document, has no
+            // pages: said plainly, as no fault.
             Some(Err(beresta::build::BuildError::NotInDocument(path))) => {
                 let name = path
                     .file_stem()
@@ -4589,26 +4589,34 @@ mod tests {
     }
 
     #[test]
-    fn a_scratch_note_asked_for_its_pages_is_said_to_have_none() {
-        let root = tempfile::tempdir().expect("a folder");
-        std::fs::create_dir(root.path().join(".beresta")).expect("a project");
-        std::fs::create_dir(root.path().join("_moved")).expect("a scratch folder");
-        std::fs::write(root.path().join("1. One.md"), "One.\n").expect("written");
-        let draft = root.path().join("_moved/Draft.md");
-        std::fs::write(&draft, "Draft.\n").expect("written");
-        let mut workspace = Workspace::reopened(
-            root.path(),
-            (800.0, 600.0),
-            &crate::state::Remembered::default(),
-            None,
-            Some(&draft),
-        );
-        workspace.show_desk(Desk::Pages);
-        assert_eq!(workspace.desk_shows(), Desk::Editor);
-        assert_eq!(
-            workspace.message.as_deref(),
-            Some("Draft is outside the document, so it has no pages")
-        );
+    fn a_note_no_document_holds_is_shown_set_and_in_pages_of_its_own() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let project = folder.path().join("project");
+        std::fs::create_dir_all(project.join(".beresta")).expect("a project");
+        std::fs::create_dir(project.join("_moved")).expect("a scratch folder");
+        std::fs::write(project.join("1. One.md"), "One.\n").expect("written");
+        let plain = folder.path().join("plain");
+        std::fs::create_dir(&plain).expect("a folder of no project");
+        let source = "# Draft\n\n| a | b |\n| - | - |\n| 1 | 2 |\n";
+        // A scratch note in a project, and a note in a folder of no project.
+        for (root, note) in [(&project, "_moved/Draft.md"), (&plain, "Draft.md")] {
+            let draft = root.join(note);
+            std::fs::write(&draft, source).expect("written");
+            let mut workspace = Workspace::reopened(
+                root,
+                (800.0, 600.0),
+                &crate::state::Remembered::default(),
+                None,
+                Some(&draft),
+            );
+            let pane = workspace.note.as_ref().expect("the note is open");
+            assert!(pane.among.is_some(), "{note}: set as it prints");
+            workspace.show_desk(Desk::Pages);
+
+            assert_eq!(workspace.desk_shows(), Desk::Pages, "{note}");
+            let pages = workspace.paged.as_ref().expect("pages").view.pages.len();
+            assert_eq!(pages, 1, "{note}: the note alone");
+        }
     }
 
     #[test]

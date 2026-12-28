@@ -51,19 +51,16 @@ impl Scope {
 }
 
 /// What `scope` of the note at `note` builds: its document's folder for
-/// the whole document, the note itself otherwise.
-///
-/// # Errors
-///
-/// When the note is in no project, which has no document to build.
-pub fn target(note: &Path, scope: Scope) -> Result<PathBuf, String> {
-    let root = beresta::project::document_target(note)
-        .map_err(|_| format!("{} is in no project, so it has no PDF", display_name(note)))?;
+/// the whole document, the note itself otherwise. A note in no project is
+/// a document of its own, so it is the whole document too.
+#[must_use]
+pub fn target(note: &Path, scope: Scope) -> PathBuf {
+    let root = beresta::project::document_target(note).ok();
 
-    Ok(match scope {
-        Scope::Document => root,
-        Scope::Note | Scope::NoteAlone => note.to_owned(),
-    })
+    match (scope, root) {
+        (Scope::Document, Some(root)) => root,
+        _ => note.to_owned(),
+    }
 }
 
 /// Builds `target` through `profile`, or its project's own when none, set
@@ -299,8 +296,8 @@ mod tests {
         std::fs::write(&note, "# One\n\nSome text.\n").expect("written");
         std::fs::write(project.join("2. Two.md"), "# Two\n\nMore text.\n").expect("written");
 
-        assert_eq!(target(&note, Scope::Note), Ok(note.clone()));
-        let whole = target(&note, Scope::Document).expect("a project");
+        assert_eq!(target(&note, Scope::Note), note);
+        let whole = target(&note, Scope::Document);
         assert_eq!(whole.canonicalize().ok(), project.canonicalize().ok());
 
         let said = run(&whole, None, Standing::InDocument).expect("it builds");
@@ -312,8 +309,10 @@ mod tests {
 
         let loose = root.path().join("Loose.md");
         std::fs::write(&loose, "text\n").expect("written");
-        let refused = target(&loose, Scope::Note).expect_err("no project");
-        assert!(refused.contains("Loose.md"), "{refused}");
+        // A note in no project is a document of its own, and exports so.
+        assert_eq!(target(&loose, Scope::Document), loose);
+        let said = run(&loose, None, Standing::InDocument).expect("it builds");
+        assert_eq!(said, "Exported Loose.pdf, 1 page");
         assert!(run(&root.path().join("Missing.md"), None, Standing::InDocument).is_err());
         let refused =
             run(&note, Some("thesis"), Standing::InDocument).expect_err("no such profile");
@@ -324,7 +323,7 @@ mod tests {
             run(&note, Some("beresta:article"), Standing::InDocument).is_ok(),
             "beresta's own"
         );
-        assert_eq!(target(&note, Scope::NoteAlone), Ok(note.clone()));
+        assert_eq!(target(&note, Scope::NoteAlone), note);
         assert_eq!(Scope::NoteAlone.standing(), Standing::Alone);
         assert!(run(&note, None, Standing::Alone).is_ok(), "alone");
     }
