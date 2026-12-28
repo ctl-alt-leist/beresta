@@ -2,7 +2,7 @@
 //! zoomed. This is geometry alone, so it is tested without a window; the
 //! window turns it into a scene.
 
-use beresta::document::layout::pages::Page;
+use beresta::document::layout::pages::{Page, Written};
 use beresta::document::layout::units::Color;
 
 /// The space around and between pages, in points.
@@ -82,6 +82,35 @@ impl PageView {
         let top = (GAP + index * (self.page_size.1 + GAP) - self.scroll) * self.zoom;
 
         (left, top)
+    }
+
+    /// The heading the reader has reached: of the headings set above a
+    /// line `share` of the way down the window, the last in the document,
+    /// whichever column it is in; above the first, the first. None where
+    /// the pages hold no heading.
+    #[must_use]
+    pub fn heading_reached(&self, share: f64) -> Option<&Written> {
+        let line = share * self.window.1;
+        let reached = self.visible().end.min(self.pages.len());
+        let passed = (0..reached)
+            .flat_map(|n| {
+                let top = self.page_origin(n).1;
+                self.pages[n]
+                    .marks
+                    .iter()
+                    .map(move |mark| (top + f64::from(mark.y) * self.zoom, &mark.written))
+            })
+            .filter(|(y, _)| *y <= line)
+            .map(|(_, written)| written)
+            .next_back();
+        let first = || {
+            self.pages
+                .iter()
+                .find_map(|page| page.marks.first())
+                .map(|mark| &mark.written)
+        };
+
+        passed.or_else(first)
     }
 
     /// The pages any part of which is in the window.
@@ -279,5 +308,39 @@ mod tests {
             );
             pages.zoom_step(true);
         }
+    }
+
+    #[test]
+    fn the_heading_reached_is_the_last_above_the_reading_line_whatever_its_column() {
+        use beresta::document::layout::pages::Mark;
+        let mark = |note: &str, y: f32| Mark {
+            written: Written {
+                note: std::path::PathBuf::from(note),
+                offset: 0,
+            },
+            y,
+        };
+        let mut pages = view(3);
+        // Page 1 opens the abstract, page 2 holds two chapters' openings,
+        // the second set high in the right-hand column, after the first.
+        pages.pages[0].marks = vec![mark("0. Abstract.md", 100.0)];
+        pages.pages[1].marks = vec![mark("1. One.md", 600.0), mark("2. Two.md", 50.0)];
+        let reached = |pages: &PageView| {
+            pages
+                .heading_reached(0.4)
+                .map(|written| written.note.display().to_string())
+        };
+
+        // At the top, the first heading is below the line, and it is named.
+        assert_eq!(reached(&pages).as_deref(), Some("0. Abstract.md"));
+        // Scrolled so page 2's top is at the line, the abstract is reached.
+        pages.scroll = 2.0 * GAP + 800.0 - 360.0;
+        assert_eq!(reached(&pages).as_deref(), Some("0. Abstract.md"));
+        // Page 2's high heading passes the line before its low one; it comes
+        // later in the document, so it names the note reached.
+        pages.scroll += 100.0;
+        assert_eq!(reached(&pages).as_deref(), Some("2. Two.md"));
+        pages.scroll += 600.0;
+        assert_eq!(reached(&pages).as_deref(), Some("2. Two.md"));
     }
 }
