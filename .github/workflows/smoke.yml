@@ -1,0 +1,133 @@
+name: Smoke
+
+# Runs the app in a real window on Linux and Windows, which no developer
+# here has at hand, and keeps a screenshot of it with the run: a look at
+# what a writer on either system would see.
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      # The window, dialog, and font libraries, a virtual display, Mesa's
+      # Vulkan drawn on the processor, and a way to photograph the screen.
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libxcb1-dev pkg-config fonts-liberation fonts-dejavu-core \
+            xvfb mesa-vulkan-drivers libvulkan1 imagemagick x11-utils \
+            libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
+      - run: uv sync
+      - name: Build
+        run: PYO3_PYTHON="$PWD/.venv/bin/python" cargo build -p beresta-app --bin beresta-app
+      - name: Run and photograph
+        run: |
+          export XDG_SESSION_TYPE=x11
+          Xvfb :99 -screen 0 1600x1000x24 &
+          sleep 2
+          export DISPLAY=:99
+          target/debug/beresta-app tests/projects/pendulum > app.log 2>&1 &
+          sleep 25
+          xwininfo -root -tree | grep -i beresta || true
+          import -window root linux.png
+          kill %2 || true
+          cat app.log
+          cp ~/.local/state/beresta/log.txt beresta-log.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux
+          path: |
+            linux.png
+            app.log
+            beresta-log.txt
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Build
+        shell: bash
+        run: PYO3_PYTHON="$PWD/.venv/Scripts/python.exe" cargo build -p beresta-app --bin beresta-app
+      # Each backend draws a snapshot without a window, so a crash is laid
+      # at the GPU's door or the window's.
+      # The runner has no GPU, and Windows's own software renderer, WARP,
+      # crashes compiling Vello's compute shaders (in d3d10warp's shader
+      # JIT), so Mesa's OpenGL, drawn on the processor, is put beside the
+      # app for the run, and the app is told to draw through OpenGL.
+      - name: Mesa's OpenGL beside the app
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p "*-release-msvc.7z" -O mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          Get-ChildItem mesa\x64 -Filter *.dll | Select-Object -ExpandProperty Name
+          foreach ($dll in @("opengl32.dll", "libgallium_wgl.dll", "libglapi.dll")) {
+            if (Test-Path "mesa\x64\$dll") { Copy-Item "mesa\x64\$dll" target\debug\ }
+          }
+          "WGPU_BACKEND=gl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Snapshot
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & target\debug\beresta-app.exe tests\projects\pendulum --snapshot snapshot.png 2>&1 |
+            Select-Object -Last 5
+          "snapshot: exit code $LASTEXITCODE"
+      - name: Run and photograph
+        shell: pwsh
+        run: |
+          $env:RUST_BACKTRACE = "1"
+          $app = Start-Process -FilePath target\debug\beresta-app.exe `
+            -ArgumentList "tests\projects\pendulum" -PassThru `
+            -RedirectStandardError app.log -RedirectStandardOutput out.log
+          Start-Sleep -Seconds 25
+          # The runner's own console stands in front; set it aside.
+          Add-Type -Name Shown -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int how); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);'
+          Get-Process | Where-Object { $_.MainWindowTitle -and $_.Id -ne $app.Id } |
+            ForEach-Object { [Win.Shown]::ShowWindow($_.MainWindowHandle, 6) | Out-Null }
+          $app.Refresh()
+          "exited: $($app.HasExited)"
+          if ($app.HasExited) { "exit code: $($app.ExitCode)" } else {
+            "window: '$($app.MainWindowTitle)'"
+            [Win.Shown]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+          }
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($picture)
+          $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$PWD\windows.png")
+          if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          Get-Content app.log, out.log -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\beresta\log.txt" beresta-log.txt -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            windows.png
+            snapshot.png
+            app.log
+            out.log
+            beresta-log.txt
