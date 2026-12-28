@@ -167,6 +167,10 @@ pub const LAUNCH_AGENTS_FOLDER: &str = "Library/LaunchAgents";
 /// The folder the background sync writes its log in.
 pub const AGENT_LOGS_FOLDER: &str = "Library/Logs/beresta";
 
+/// The folder of the writer's own systemd services on Linux, under the
+/// configuration folder, the background sync's among them.
+pub const SYSTEMD_USER_FOLDER: &str = "systemd/user";
+
 /// The background sync's log, in its folder.
 pub const AGENT_LOG_FILE: &str = "sync.log";
 

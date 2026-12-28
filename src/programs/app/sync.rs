@@ -264,8 +264,8 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
         .map_err(|error| error.to_string())
 }
 
-/// Has this device sync in the background, or stop: the login agent runs the `beresta`
-/// command beside the app.
+/// Has this device sync in the background, or stop: the login agent, or on Linux the
+/// systemd service, runs the `beresta` command beside the app.
 ///
 /// # Errors
 ///
@@ -274,7 +274,7 @@ pub fn set_vault_synced(vault: &Path, is_synced: bool) -> Result<usize, String> 
 pub fn set_in_background(is_on: bool) -> Result<(), String> {
     let command = std::env::current_exe()
         .map_err(|error| error.to_string())?
-        .with_file_name("beresta");
+        .with_file_name(format!("beresta{}", std::env::consts::EXE_SUFFIX));
 
     beresta::platform::background::set_background(is_on, &command)
         .map(drop)
