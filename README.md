@@ -22,7 +22,7 @@ Old East Slavic, in early Cyrillic letters:
 - **The engine** is one Rust library that reads a project, numbers it as one document (sections, equations, figures,
   references, citations), lays it out with TeX's rules for math and paragraphs, and draws it to the screen or to PDF.
 - **The `beresta` command** builds, checks, formats, and syncs projects from the terminal, and the **Python package**,
-  `import beresta`, opens the engine to figure scripts and tooling.
+  `import beresta`, is begun, to open the engine to figure scripts; today it gives only the version.
 
 ## How it works
 
@@ -34,8 +34,8 @@ Old East Slavic, in early Cyrillic letters:
 - **Profiles set the look.** Every visual value is a TOML key, and a profile sets them for a kind of document: Beresta's
   own article and book, and a library of journals' (Physical Review, JHEP, SciPost, Quantum, and others), each read from
   its LaTeX class. See [Presentation](docs/6.%20Presentation.md).
-- **History and sync are built in.** Each project keeps its own history on every device and syncs over a folder, an S3
-  bucket, or WebDAV, with no server to run. The projects stay wherever the writer keeps them, out of iCloud; only their
+- **History and sync are built in.** Each project keeps its own history on every device and syncs through a folder a
+  cloud drive mirrors, with no server to run. The projects stay wherever the writer keeps them, out of iCloud; only their
   histories pass through iCloud Drive › Beresta, to the Mac and the iPad alike. See
   [History and Sync](docs/8.%20History%20and%20Sync.md).
 - **A library to read and cite from.** The papers and books a writer reads are kept in one library folder, searched by
@@ -74,7 +74,7 @@ beresta check <project>        # problems in the notes, references, and profiles
 beresta format <project>       # tables aligned and lines wrapped
 beresta sync --start           # sync the projects here
 beresta sync --background on   # and keep them in step from login on
-beresta-app <folder>           # open a folder in the app
+beresta-app <folder>           # open a folder in the app, where beresta-app is on the path
 ```
 
 <details>
@@ -88,14 +88,15 @@ beresta-app <folder>           # open a folder in the app
 | ⌘S                    | Save now (notes also save as you pause)                      |
 | ⌘\                    | Show or hide the sidebar                                     |
 | ⌘F / ⌘⇧F              | Find in the note / search every note                         |
-| ⌘⇧P                   | Show the pages as they print, or the note again              |
-| ⌘= / ⌘- / ⌘0          | Zoom in, out, back to the note's own size                    |
+| ⌘⇧E / ⌘⇧P / ⌘⇧R       | The editor, the pages as they print, the reader              |
+| ⌘= / ⌘- / ⌘0          | Zoom in, out, back to actual size                            |
 | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C   | Bold, italic, strikethrough, code                            |
-| ⌘E / ⌘⇧E              | Inline math / display equation                               |
+| ⌘M / ⌘⇧M              | Inline math / display equation                               |
 | ⌘K                    | Link                                                         |
-| ⌘L / ⌘⇧L              | Bulleted / numbered list                                     |
-| ⌘1 … ⌘6 / ⌘0          | Heading level / plain paragraph                              |
+| ⌘1 … ⌘6               | Heading level                                                |
 | ⌘⇧.                   | Quote                                                        |
+| ⌘E                    | Export                                                       |
+| ⌘⇧L                   | The library                                                  |
 
 </details>
 
