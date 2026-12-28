@@ -72,14 +72,16 @@ impl PageView {
     }
 
     /// Where page `n`'s top-left corner is, in the window's logical
-    /// pixels: centered across, and down the column below the scroll.
+    /// pixels: centered across at every zoom, a page wider than the window
+    /// running past both its sides alike, and down the column below the
+    /// scroll.
     #[must_use]
     pub fn page_origin(&self, n: usize) -> (f64, f64) {
         let index = f64::from(u32::try_from(n).unwrap_or(u32::MAX));
         let left = 0.5 * (self.window.0 - self.page_size.0 * self.zoom);
         let top = (GAP + index * (self.page_size.1 + GAP) - self.scroll) * self.zoom;
 
-        (left.max(GAP * self.zoom), top)
+        (left, top)
     }
 
     /// The pages any part of which is in the window.
@@ -265,9 +267,17 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_keeps_a_margin_at_the_left() {
+    fn a_page_stays_centered_however_close_it_is_zoomed() {
         let mut pages = view(1);
         pages.resize((300.0, 900.0));
-        assert_eq!(pages.page_origin(0).0, GAP);
+        for _ in 0..4 {
+            let left = pages.page_origin(0).0;
+            let right = pages.window.0 - (left + pages.page_size.0 * pages.zoom);
+            assert!(
+                (left - right).abs() < 1e-9,
+                "{left} at the left, {right} at the right"
+            );
+            pages.zoom_step(true);
+        }
     }
 }
