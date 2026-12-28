@@ -183,6 +183,10 @@ pub struct Paged {
     pub view: PageView,
 }
 
+/// How far down the window, as a share of its height, a heading is read as
+/// reached, so the title bar names its note.
+const READING_LINE: f64 = 0.4;
+
 /// The room left either side of the page when the window is fitted to it,
 /// in window points.
 const PAGE_CUSHION: f32 = 36.0;
@@ -1181,6 +1185,18 @@ impl Workspace {
         }
     }
 
+    /// The name of the note the pages are read at: the note of the last
+    /// heading to pass a reading line two fifths of the way down the
+    /// window, so the name follows the reader through a document's pages.
+    fn note_read(&self) -> Option<String> {
+        self.paged
+            .as_ref()
+            .filter(|paged| matches!(paged.source, Source::Note))
+            .and_then(|paged| paged.view.heading_reached(READING_LINE))
+            .and_then(|written| written.note.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+    }
+
     /// The window's title: the note's name and the vault's.
     #[must_use]
     pub fn title(&self) -> String {
@@ -1188,6 +1204,7 @@ impl Workspace {
         let library = self.library.as_ref().filter(|view| view.is_shown);
         let reading = self.reading.as_ref().map(|reading| reading.title.clone());
         let shown = reading
+            .or_else(|| self.note_read())
             .or_else(|| self.note.as_ref().map(NotePane::title))
             .or_else(|| {
                 self.shown_file().and_then(|path| {
@@ -3858,6 +3875,7 @@ impl Workspace {
         });
         let reading = self.reading.as_ref().map(|reading| reading.title.clone());
         let name = reading
+            .or_else(|| self.note_read())
             .or_else(|| self.note.as_ref().map(NotePane::name))
             .or(pdf_name)
             .unwrap_or_default();
@@ -4373,6 +4391,42 @@ mod tests {
             names_in(root.path()),
             ["1. Two.md", "2. Loose.md", "a. One.md", "b. Notes.md"]
         );
+    }
+
+    #[test]
+    fn the_title_names_the_note_the_pages_are_read_at() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(root.path().join(".beresta")).expect("a project");
+        let long = "Words that run on and on across the page. ".repeat(400);
+        std::fs::write(root.path().join("1. One.md"), format!("# One\n\n{long}\n"))
+            .expect("written");
+        std::fs::write(root.path().join("2. Two.md"), format!("# Two\n\n{long}\n"))
+            .expect("written");
+        let one = root.path().join("1. One.md");
+        let mut workspace = Workspace::reopened(
+            root.path(),
+            (800.0, 600.0),
+            &crate::state::Remembered::default(),
+            None,
+            Some(&one),
+        );
+        workspace.show_desk(Desk::Pages);
+        assert!(
+            workspace.title().starts_with("1. One"),
+            "{}",
+            workspace.title()
+        );
+
+        // Scrolled to the end, the second note's pages are read, and the
+        // title follows them, though the first note is the one open.
+        let paged = workspace.paged.as_mut().expect("pages");
+        paged.view.scroll = paged.view.max_scroll();
+        assert!(
+            workspace.title().starts_with("2. Two"),
+            "{}",
+            workspace.title()
+        );
+        assert_eq!(workspace.note_path(), Some(one));
     }
 
     #[test]
