@@ -4326,6 +4326,30 @@ mod tests {
     }
 
     #[test]
+    fn chapters_alone_still_have_dividers_to_begin_the_front_matter_and_the_appendices() {
+        let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md", "Loose.md", "Other.md"]);
+        let gap = 0.5 * ROW + 0.5 * crate::sidebar::DIVIDER;
+
+        // The lower half of the divider after the last chapter: the first
+        // appendix.
+        let (x, y) = row_named(&workspace, "2. Two");
+        drag_row(&mut workspace, "Loose", (x, y + gap + 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. One.md", "2. Two.md", "Other.md", "a. Loose.md"]
+        );
+
+        // The upper half of the divider before the first chapter: the first
+        // front matter.
+        let (x, y) = row_named(&workspace, "1. One");
+        drag_row(&mut workspace, "Other", (x, y - gap - 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. One.md", "2. Two.md", "a. Loose.md", "i. Other.md"]
+        );
+    }
+
+    #[test]
     fn a_row_dragged_in_the_tree_moves_its_file_and_renumbers_around_it() {
         let (root, mut workspace) = workspace(&[
             "1. One.md",
