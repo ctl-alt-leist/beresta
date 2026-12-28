@@ -46,6 +46,8 @@ pub enum NamedKey {
     Escape,
     /// The space bar.
     Space,
+    /// F10, which opens the menus drawn in the window.
+    F10,
 }
 
 impl NamedKey {
@@ -65,7 +67,7 @@ impl NamedKey {
             Self::Enter => Some("Enter"),
             Self::Tab => Some("Tab"),
             Self::Escape => Some("Escape"),
-            Self::PageUp | Self::PageDown | Self::Space => None,
+            Self::PageUp | Self::PageDown | Self::Space | Self::F10 => None,
         };
 
         name

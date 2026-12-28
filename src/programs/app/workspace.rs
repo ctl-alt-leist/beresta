@@ -404,6 +404,9 @@ pub enum Effect {
     /// goes on as the system's own drag, to the file manager or any
     /// program that takes a file.
     DragOut(PathBuf),
+    /// An item of the menus drawn in the window was chosen: the shell makes
+    /// the choice as it makes one from a menu bar.
+    Choose(crate::menus::Choice),
 }
 
 /// A vault open in the window.
@@ -429,6 +432,9 @@ pub struct Workspace {
     /// The log each message is kept in too: the device's, or none in tests,
     /// which keep out of it.
     pub log: Option<PathBuf>,
+    /// Whether the menus are drawn in the window, the system giving the app
+    /// no menu bar: the ⋯ in the sidebar's header and F10 open them.
+    pub draws_menus: bool,
     /// The zoom step, a place in `ZOOM_STEPS`.
     pub zoom_step: usize,
     /// The button the pointer is over.
@@ -530,6 +536,8 @@ pub enum Overlay {
     Export(crate::export::Card),
     /// The card that shows the device's folders and sets them.
     Settings(crate::settings::Card),
+    /// The menus drawn in the window, where the system gives no menu bar.
+    Menus(crate::drawn_menus::DrawnMenus),
 }
 
 impl Overlay {
@@ -539,6 +547,7 @@ impl Overlay {
             Self::QuickOpen(panel) => panel.items(ui, size),
             Self::Devices(card) => card.items(ui, size),
             Self::ContextMenu(menu) => menu.items(ui),
+            Self::Menus(menus) => menus.items(ui),
             Self::Export(card) => card.items(ui, size),
             Self::Settings(card) => card.items(ui, size),
         }
@@ -817,6 +826,7 @@ impl Workspace {
             pressed: None,
             overlay: None,
             message: None,
+            draws_menus: false,
             log: if cfg!(test) {
                 None
             } else {
@@ -2013,6 +2023,89 @@ impl Workspace {
     /// A press at `point` at the time `now`, which tells a double click
     /// from two clicks.
     pub fn press_at(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
+        // The menus drawn in the window take every press while they are open.
+        let pressed = self.menus_mut().map(|menus| menus.press(point));
+
+        match pressed {
+            Some(pressed) => {
+                self.take_menus_pressed(pressed);
+                true
+            }
+            None => self.press_beneath_menus(point, extend, now),
+        }
+    }
+
+    /// The menus drawn in the window, while they are open.
+    pub fn menus_mut(&mut self) -> Option<&mut crate::drawn_menus::DrawnMenus> {
+        match &mut self.overlay {
+            Some(Overlay::Menus(menus)) => Some(menus),
+            _ => None,
+        }
+    }
+
+    /// Closes the menus drawn in the window or keeps them open, as a press
+    /// or a key on them came to, a choice going to the shell to make.
+    pub fn take_menus_pressed(&mut self, pressed: crate::drawn_menus::Pressed) {
+        use crate::drawn_menus::Pressed;
+        match pressed {
+            Pressed::Chose(choice) => {
+                self.overlay = None;
+                self.effects.push(Effect::Choose(choice));
+            }
+            Pressed::Closed => self.overlay = None,
+            Pressed::Kept => {}
+        }
+    }
+
+    /// What fills in the menus' lists: the profiles, the themes, and the
+    /// theme's stops, with what is shown for the marks.
+    fn menu_lists(&self) -> crate::drawn_menus::Lists {
+        let profiles = self.note.as_ref().map_or_else(Vec::new, |pane| {
+            pane.profiles
+                .iter()
+                .map(|listed| (listed.collection.title().to_owned(), listed.title.clone()))
+                .collect()
+        });
+        let appearance = &self.appearance;
+
+        crate::drawn_menus::Lists {
+            shown: self.shown(),
+            profiles,
+            stops: appearance
+                .theme()
+                .stops
+                .iter()
+                .map(|stop| stop.name.clone())
+                .collect(),
+            themes: appearance
+                .themes
+                .iter()
+                .map(|theme| (theme.source.heading().to_owned(), theme.name.clone()))
+                .collect(),
+        }
+    }
+
+    /// Opens the menus drawn in the window below the sidebar's ⋯, or at the
+    /// desk's corner while the sidebar is hidden, or closes them.
+    pub fn toggle_menus(&mut self) {
+        let is_open = self.menus_mut().is_some();
+        let button = crate::sidebar::Sidebar::vault_button();
+        let point = if self.sidebar.is_hidden {
+            (self.desk().0 + 8.0, TITLE)
+        } else {
+            (button.origin.0, button.origin.1 + crate::ui::Button::SIZE.1)
+        };
+        self.overlay = (!is_open).then(|| {
+            Overlay::Menus(crate::drawn_menus::DrawnMenus::open(
+                self.menu_lists(),
+                point,
+                self.size,
+            ))
+        });
+    }
+
+    /// A press beneath the menus drawn in the window, which are closed.
+    fn press_beneath_menus(&mut self, point: (f32, f32), extend: bool, now: Instant) -> bool {
         // The appearance card takes a press on it; one beside it closes it,
         // and goes on to what is beneath, unless it is on the card's button.
         let card_hit = self.appearance_card.map(|card| card.hit(point));
@@ -2168,6 +2261,7 @@ impl Workspace {
     /// Does what the chrome's button `control`, pressed at `point`, does.
     fn press_control(&mut self, control: Control, point: (f32, f32)) {
         match control {
+            Control::Vault if self.draws_menus => self.toggle_menus(),
             Control::Vault => self.effects.push(Effect::ChooseVault),
             Control::Sidebar => self.toggle_sidebar(),
             Control::View if self.reading.is_some() => self.toggle_reading(),
@@ -3449,6 +3543,14 @@ impl Workspace {
 
     /// The pointer moved to `point`; true when what is drawn changed.
     pub fn hover(&mut self, point: (f32, f32)) -> bool {
+        // The menus drawn in the window take the pointer while they are open.
+        let on_menus = self.menus_mut().map(|menus| menus.hover(point));
+
+        on_menus.unwrap_or_else(|| self.hover_beneath_menus(point))
+    }
+
+    /// The pointer at `point`, the menus drawn in the window closed.
+    fn hover_beneath_menus(&mut self, point: (f32, f32)) -> bool {
         let over_sidebar = self.region_at(point) == Region::Sidebar;
         let control = self.control_at(point);
         let control_changed = control != self.hovered;
@@ -3758,9 +3860,11 @@ impl Workspace {
                 size: 13.0,
                 ..LabelLook::PLAIN.in_color(HINT)
             };
-            let hint = "Open a note from the sidebar, or press ⌘O.";
+            let open = crate::menus::Press::of("o", crate::menus::COMMAND);
+            let key = crate::drawn_menus::key_text(&open);
+            let hint = format!("Open a note from the sidebar, or press {key}.");
             let corner = (left + HINT_MARGIN, TITLE + desk_height - HINT_MARGIN);
-            items.extend(self.ui.label(hint, look, corner, width));
+            items.extend(self.ui.label(&hint, look, corner, width));
         }
         if !self.sidebar.is_hidden {
             let is_hovered = self.hovered == Some(Control::Vault);
@@ -4401,6 +4505,51 @@ mod tests {
             names_in(root.path()),
             ["1. Two.md", "2. Loose.md", "a. One.md", "b. Notes.md"]
         );
+    }
+
+    #[test]
+    fn where_the_system_gives_no_menu_bar_the_menus_open_from_the_sidebar_and_choose() {
+        let (_root, mut workspace) = workspace(&["One.md"]);
+        let button = crate::sidebar::Sidebar::vault_button();
+        let on_button = (button.origin.0 + 4.0, button.origin.1 + 4.0);
+
+        // With a menu bar, the ⋯ asks for a vault, as it always has.
+        workspace.press(on_button, false);
+        workspace.release();
+        assert_eq!(workspace.take_effects(), [Effect::ChooseVault]);
+        assert!(workspace.menus_mut().is_none());
+
+        // Without one, it opens the menus; resting on File opens it, and an
+        // item pressed closes them and goes to the shell to be made.
+        workspace.draws_menus = true;
+        workspace.press(on_button, false);
+        workspace.release();
+        let menus = workspace.menus_mut().expect("the menus are open");
+        let first = &menus.columns[0];
+        let on_file = (first.origin.0 + 20.0, first.origin.1 + 17.0);
+        workspace.hover(on_file);
+        let menus = workspace.menus_mut().expect("still open");
+        let file = &menus.columns[1];
+        let crate::drawn_menus::Row::Choose { choice, .. } = file.rows[0].clone() else {
+            unreachable!("File opens on an item")
+        };
+        let on_item = (file.origin.0 + 20.0, file.origin.1 + 17.0);
+        workspace.press(on_item, false);
+        workspace.release();
+        assert!(workspace.menus_mut().is_none());
+        assert_eq!(workspace.take_effects(), [Effect::Choose(choice)]);
+
+        // F10 opens them as well, and Escape closes them.
+        let mut board = crate::input::tests::Held::default();
+        let key = |name| Press {
+            key: crate::keys::Key::Named(name),
+            text: None,
+            modifiers: crate::keys::Modifiers::NONE,
+        };
+        workspace.key(&key(crate::keys::NamedKey::F10), &mut board);
+        assert!(workspace.menus_mut().is_some());
+        workspace.key(&key(crate::keys::NamedKey::Escape), &mut board);
+        assert!(workspace.menus_mut().is_none());
     }
 
     #[test]

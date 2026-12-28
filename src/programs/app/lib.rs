@@ -12,6 +12,7 @@ pub mod backdrop;
 pub(crate) mod completing;
 pub(crate) mod context_menu;
 pub(crate) mod devices;
+pub mod drawn_menus;
 pub mod export;
 pub mod files;
 pub(crate) mod find;

@@ -41,7 +41,14 @@ impl Workspace {
         let command = modifiers.command || modifiers.control;
         let choice = Choice::of_press(press);
 
-        if self.appearance_card.is_some() && press.key == Key::Named(NamedKey::Escape) {
+        if let Some(pressed) = self.menus_mut().map(|menus| menus.key(press)) {
+            // The menus drawn in the window take every key while open.
+            self.take_menus_pressed(pressed);
+            true
+        } else if self.draws_menus && press.key == Key::Named(NamedKey::F10) {
+            self.toggle_menus();
+            true
+        } else if self.appearance_card.is_some() && press.key == Key::Named(NamedKey::Escape) {
             self.appearance_card = None;
             true
         } else if let Some(choice @ (Choice::Lighter | Choice::Darker)) = choice {
