@@ -94,7 +94,8 @@ PowerShell refuses scripts by default, and `-ExecutionPolicy Bypass` lets this o
 setting. The script builds Beresta and installs it for you alone, with no administrator: the app and the `beresta`
 command in `%LOCALAPPDATA%\Programs\Beresta`, Beresta in the Start menu, and the command on your PATH in a new
 terminal. Microsoft Defender may slow the first build while it scans it. `-Uninstall` at the end of the same line takes
-it all away again, and keeps your notes and settings.
+it all away again, and keeps your notes and settings. Background sync runs as a scheduled task of your own, with no
+administrator.
 
 ### Linux
 

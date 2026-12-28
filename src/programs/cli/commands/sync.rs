@@ -214,13 +214,14 @@ fn report(
     Ok(())
 }
 
-/// Has this device sync in the background from login on, through a login
-/// agent that runs this command's `sync --watch`; or stops it.
+/// Has this device sync in the background from login on, through what the
+/// system starts at login (a login agent, a systemd service, or a scheduled
+/// task) running this command's `sync --watch`; or stops it.
 ///
 /// # Errors
 ///
-/// The command cannot be found, this is not a Mac, or the agent cannot be
-/// written or started.
+/// The command cannot be found, this system has no background sync, or what
+/// starts it cannot be written or started.
 pub fn background(is_on: bool, output: &mut impl Write) -> Result<ExitCode, HistoryError> {
     let program =
         std::env::current_exe().map_err(|source| HistoryError::io(Path::new("beresta"), source))?;

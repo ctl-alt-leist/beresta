@@ -16,6 +16,7 @@ on:
       - "tools/install-app.sh"
       - "tools/install-app.ps1"
       - "src/programs/app/build.rs"
+      - "src/engine/platform/background.rs"
 
 env:
   RUST_VERSION: "1.100.1"
@@ -97,6 +98,19 @@ jobs:
           $path = [Environment]::GetEnvironmentVariable("Path", "User")
           if (-not ($path.Split(";") -contains $folder)) { throw "not on PATH: $path" }
           & (Join-Path $folder "beresta.exe") --version
+      # Background sync becomes a scheduled task, and goes again.
+      - name: Background sync
+        shell: pwsh
+        run: |
+          $beresta = Join-Path $env:LOCALAPPDATA "Programs\Beresta\beresta.exe"
+          & $beresta sync --background on
+          if ($LASTEXITCODE -ne 0) { throw "background sync would not start" }
+          schtasks /Query /TN "Beresta Sync" /V /FO LIST | Select-String "Task To Run|Status|Logon Mode"
+          if ($LASTEXITCODE -ne 0) { throw "no task" }
+          & $beresta sync --background off
+          schtasks /Query /TN "Beresta Sync" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "the task is left" }
+          $global:LASTEXITCODE = 0
       - name: Uninstall
         shell: pwsh
         run: |
