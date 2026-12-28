@@ -1,0 +1,70 @@
+name: Package
+
+# Builds what a writer downloads: for Linux, a tarball of the app, the
+# beresta command, the icon, and the script that installs them. Built on
+# the oldest Ubuntu the runners offer, so it runs on older systems too.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  # A change to the packaging is tried as it is made.
+  pull_request:
+    paths:
+      - ".github/workflows/package.yml"
+      - "platforms/linux/**"
+      - "tools/install-app.sh"
+
+env:
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libxcb1-dev pkg-config
+      - run: uv sync
+      - name: Build
+        run: |
+          PYO3_PYTHON="$PWD/.venv/bin/python" \
+            cargo build --release -p beresta-app -p beresta-cli
+      - name: Pack
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          name="beresta-$version-linux-${{ matrix.arch }}"
+          mkdir "$name"
+          cp target/release/beresta-app target/release/beresta "$name/"
+          cp src/programs/app/icon/icon.png platforms/linux/install.sh \
+            platforms/linux/README.txt "$name/"
+          tar czf "$name.tar.gz" "$name"
+          echo "name=$name" >> "$GITHUB_ENV"
+      # The package is unpacked and installed into a fresh home, and both
+      # programs are run from where it put them.
+      - name: Install from the package
+        run: |
+          home=$(mktemp -d)
+          mkdir unpacked && tar xzf "$name.tar.gz" -C unpacked
+          HOME="$home" sh "unpacked/$name/install.sh"
+          "$home/.local/bin/beresta" --version
+          test -f "$home/.local/share/applications/beresta.desktop"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.name }}
+          path: ${{ env.name }}.tar.gz

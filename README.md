@@ -62,7 +62,9 @@ make install       # install the beresta command with cargo
 uv sync            # build the Python package into .venv, for `import beresta`
 ```
 
-Running `make install-app` again updates the installed app in place. The iPad app is built with Xcode, as
+Running `make install-app` again updates the installed app in place. On Linux, the Package workflow also builds a
+download, `beresta-<version>-linux-<arch>.tar.gz`, whose `install.sh` installs the app and the command for one user and
+whose `README.txt` names the libraries it needs. The iPad app is built with Xcode, as
 [Development](docs/10.%20Development.md) describes, and [Using the iPad](docs/11.%20Using%20the%20iPad.md) shows it in
 use.
 
