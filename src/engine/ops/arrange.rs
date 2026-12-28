@@ -29,6 +29,9 @@ pub enum ArrangeError {
     /// The name it would take is another's.
     #[error("{} is there already", .0.display())]
     Taken(PathBuf),
+    /// The folder it was to move into is not there.
+    #[error("{} is not a folder", .0.display())]
+    NoFolder(PathBuf),
 }
 
 /// Where in a folder a moved name goes.
@@ -377,6 +380,10 @@ fn arrange(
         Err(ArrangeError::Missing(item.to_path_buf()))
     } else if item.is_dir() && folder.starts_with(item) {
         Err(ArrangeError::IntoItself(item.to_path_buf()))
+    } else if !folder.is_dir() {
+        // Checked before anything moves: found later, the note would be
+        // left under the hidden name it is set aside by.
+        Err(ArrangeError::NoFolder(folder.to_path_buf()))
     } else {
         Ok(())
     };
@@ -720,6 +727,30 @@ mod tests {
         names.sort();
 
         names
+    }
+
+    #[test]
+    fn a_move_into_a_folder_not_there_leaves_everything_as_it_was() {
+        let folder = folder_of(&["1. One.md", "Idea.md"]);
+        let root = folder.path();
+        for place in [
+            Place::Unnumbered,
+            Place::Among {
+                role: Role::Chapter,
+                position: 0,
+            },
+        ] {
+            assert!(matches!(
+                move_to(
+                    &root.join("Idea.md"),
+                    &root.join("No Such Folder"),
+                    place,
+                    root
+                ),
+                Err(ArrangeError::NoFolder(_))
+            ));
+            assert_eq!(names(root), ["1. One.md", "Idea.md"]);
+        }
     }
 
     #[test]
