@@ -16,7 +16,7 @@ use crate::sync::When;
 use crate::workspace::{Desk, Panel, Shown, View};
 
 /// Whether the keyboard is Apple's, a Mac's or an iPad's.
-const IS_APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+pub const IS_APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 
 /// ⌘ on Apple's keyboards, Control elsewhere.
 pub const COMMAND: Modifiers = if IS_APPLE {

@@ -673,7 +673,7 @@ impl Shell {
                     // The iPad's folders are its sandbox's, which no dialog
                     // chooses, and a row dragged out of the view is the
                     // iPad's own drag, still to come.
-                    Effect::ChooseFolder(..) | Effect::DragOut(_) => {}
+                    Effect::ChooseFolder(..) | Effect::DragOut(_) | Effect::Choose(_) => {}
                     Effect::Export {
                         note,
                         scope,

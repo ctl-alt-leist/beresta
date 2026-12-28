@@ -35,14 +35,8 @@ use beresta_app::workspace::{self, Effect, Workspace};
 pub enum Wake {
     /// Files changed on disk.
     Changed(Vec<PathBuf>),
-    /// A menu item was chosen.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(
-            dead_code,
-            reason = "only the Mac's menu bar sends choices until the drawn bar is built"
-        )
-    )]
+    /// A menu item was chosen, from the Mac's menu bar or the menus drawn
+    /// in the window.
     Chose(Choice),
     /// An export finished, with what to say of it.
     Exported(Result<String, String>),
@@ -290,13 +284,15 @@ impl App {
             }
         }
         workspace::write_defaults();
-        let workspace = Workspace::reopened(
+        let mut workspace = Workspace::reopened(
             root,
             points(self.window_size),
             &self.remembered,
             beresta_app::preferences::Preferences::file().as_deref(),
             note,
         );
+        // Only the Mac gives the app a menu bar of its own.
+        workspace.draws_menus = !cfg!(target_os = "macos");
         self.mode = Mode::Workspace(Box::new(workspace));
         self.remember();
         self.update_title();
@@ -824,6 +820,12 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::ChooseVault => self.choose_vault(),
+                Effect::Choose(choice) => {
+                    // Made on the loop's next turn, as a menu bar's choice is.
+                    if let Some(proxy) = &self.proxy {
+                        drop(proxy.send_event(Wake::Chose(choice)));
+                    }
+                }
                 Effect::ChooseFolder(setting, start) => self.choose_folder(setting, start),
                 Effect::DragOut(path) => self.drag_out(&path),
                 Effect::Open(address) => beresta::platform::open(&address),
@@ -980,6 +982,7 @@ pub fn beresta_key(key: &Key) -> keys::Key {
         NamedKey::Tab => Some(Beresta::Tab),
         NamedKey::Escape => Some(Beresta::Escape),
         NamedKey::Space => Some(Beresta::Space),
+        NamedKey::F10 => Some(Beresta::F10),
         _ => None,
     };
     let key = match key {

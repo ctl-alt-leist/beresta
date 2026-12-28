@@ -43,6 +43,20 @@ pub fn window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(small.into_raw(), width, height).ok()
 }
 
+/// Opens the menus drawn in the window, as Linux shows them, with File
+/// open within them: for a snapshot of them on any system.
+fn open_drawn_menus(workspace: &mut beresta_app::workspace::Workspace) {
+    workspace.draws_menus = true;
+    workspace.toggle_menus();
+    let file = workspace.menus_mut().map(|menus| {
+        let column = &menus.columns[0];
+        (column.origin.0 + 20.0, column.origin.1 + 17.0)
+    });
+    if let Some(point) = file {
+        workspace.hover(point);
+    }
+}
+
 /// The pixel density of a snapshot, as of a Retina display.
 const SNAPSHOT_SCALE: f64 = 2.0;
 
@@ -108,6 +122,9 @@ struct Request {
     has_export: bool,
     /// Whether the settings card is open first.
     has_settings: bool,
+    /// Whether the menus drawn in the window are open first, File within
+    /// them, as Linux shows them.
+    has_menus: bool,
     /// Whether the welcome screen lists the recent projects remembered.
     has_recent: bool,
     /// Text in the note the pointer rests on first, and whether it was
@@ -145,6 +162,8 @@ impl Request {
                 request.has_export = true;
             } else if argument == "--settings" {
                 request.has_settings = true;
+            } else if argument == "--menus" {
+                request.has_menus = true;
             } else if argument == "--recent" {
                 request.has_recent = true;
             } else if argument == "--find" {
@@ -275,6 +294,9 @@ fn main() -> ExitCode {
             if request.has_settings {
                 workspace.show_settings();
             }
+            if request.has_menus {
+                open_drawn_menus(workspace);
+            }
             if let Some(query) = &request.search {
                 workspace.show_search();
                 workspace.edit_search(&FieldChange::Type(query.clone()));
@@ -388,6 +410,7 @@ mod tests {
                 has_profiles: true,
                 has_export: true,
                 has_settings: false,
+                has_menus: false,
                 has_recent: false,
                 hover: Some(("[@page".to_owned(), true)),
                 drag: Some("1. Fibers".to_owned()),
