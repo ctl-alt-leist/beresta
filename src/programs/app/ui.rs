@@ -37,6 +37,8 @@ pub const MUTED: Color = color(0x8d, 0x86, 0x7d);
 pub const SIZE: f32 = 13.0;
 
 /// The chrome's typeface: the system's sans, or the nearest installed.
+/// Windows's own, Segoe UI, comes before Arial, and its symbol face after,
+/// since Arial lacks the chrome's symbols, the ⋯ of the sidebar among them.
 fn font(weight: u16, italic: bool) -> FontChoice {
     FontChoice {
         families: [
@@ -45,7 +47,9 @@ fn font(weight: u16, italic: bool) -> FontChoice {
             "Inter",
             "Noto Sans",
             "DejaVu Sans",
+            "Segoe UI",
             "Arial",
+            "Segoe UI Symbol",
             "sans-serif",
         ]
         .map(str::to_owned)
