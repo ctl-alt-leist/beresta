@@ -11,7 +11,7 @@ use beresta::editor::Command;
 use beresta::editor::jumps::Landmark;
 
 use crate::files::FileAction;
-use crate::keys::{Key, Modifiers};
+use crate::keys::{Key, Modifiers, NamedKey};
 use crate::sync::When;
 use crate::workspace::{Desk, Panel, Shown, View};
 
@@ -61,6 +61,16 @@ impl Press {
     pub fn of(key: &str, modifiers: Modifiers) -> Self {
         Self {
             key: Key::Character(key.to_owned()),
+            text: None,
+            modifiers,
+        }
+    }
+
+    /// The named key `key`, an arrow or the like, with `modifiers` held.
+    #[must_use]
+    pub fn named(key: NamedKey, modifiers: Modifiers) -> Self {
+        Self {
+            key: Key::Named(key),
             text: None,
             modifiers,
         }
@@ -390,17 +400,33 @@ impl Choice {
             Self::ShowAppearance => Deed::ShowAppearance,
             Self::SetDefaultView => Deed::SetDefaultView,
             Self::StepNote(forward) => Deed::StepNote(forward),
-            Self::Jump(landmark, forward) => {
-                let key = match landmark {
-                    Landmark::Word => "w".to_owned(),
-                    Landmark::Paragraph => "p".to_owned(),
-                    Landmark::Equation => "m".to_owned(),
-                    Landmark::Heading(level) => level.to_string(),
-                };
-                let modifiers = if forward { JUMP } else { JUMP | shift };
-                Deed::Press(Press::of(&key, modifiers))
-            }
+            Self::Jump(landmark, forward) => Deed::Press(jump_press(landmark, forward)),
         }
+    }
+}
+
+/// The key that jumps to `landmark`, forward or back. On Apple's keyboards
+/// ⌃ and a letter or digit; on a PC Control and the arrows move by word and
+/// paragraph, as Windows's own text does, and Alt with a letter or digit
+/// jumps to the rest.
+fn jump_press(landmark: Landmark, forward: bool) -> Press {
+    let back = if forward {
+        Modifiers::default()
+    } else {
+        Modifiers::SHIFT
+    };
+    let arrow = |ahead, behind| {
+        let key = if forward { ahead } else { behind };
+        Press::named(key, COMMAND)
+    };
+
+    match landmark {
+        Landmark::Word if !IS_APPLE => arrow(NamedKey::ArrowRight, NamedKey::ArrowLeft),
+        Landmark::Paragraph if !IS_APPLE => arrow(NamedKey::ArrowDown, NamedKey::ArrowUp),
+        Landmark::Word => Press::of("w", JUMP | back),
+        Landmark::Paragraph => Press::of("p", JUMP | back),
+        Landmark::Equation => Press::of("m", JUMP | back),
+        Landmark::Heading(level) => Press::of(&level.to_string(), JUMP | back),
     }
 }
 

@@ -6,7 +6,7 @@ use crate::document::format::syntax::{SyntaxKind, SyntaxNode};
 use crate::editor::change::{Change, ChangeSet};
 use crate::editor::formatting::{Mark, is_blank, list_item};
 use crate::editor::history::EditKind;
-use crate::editor::jumps::Landmark;
+use crate::editor::jumps::{Landmark, paragraph_starts};
 use crate::editor::selection::{Range, Selection};
 use crate::editor::text;
 use crate::editor::{Editor, Transaction};
@@ -27,6 +27,29 @@ pub enum Unit {
     Line,
     /// To the start or end of the note.
     Document,
+    /// To the start of the next paragraph, or of this one or the last.
+    Paragraph,
+}
+
+/// Whose keyboard conventions the keys follow: Apple's, where ⌘ commands,
+/// ⌥ moves by word, and ⌃ jumps; or a PC's, Windows's and Linux's, where
+/// Control commands and moves by word and paragraph, as Word and the
+/// system's own text fields do, and Alt jumps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// A Mac's or an iPad's.
+    Apple,
+    /// Windows's or Linux's.
+    Pc,
+}
+
+impl Keyboard {
+    /// The keyboard of the system this is built for.
+    pub const THIS: Self = if cfg!(any(target_os = "macos", target_os = "ios")) {
+        Self::Apple
+    } else {
+        Self::Pc
+    };
 }
 
 /// What a key does.
@@ -100,13 +123,16 @@ pub enum Command {
 
 impl Command {
     /// The jump a key makes, given its name and whether ⇧ is held, which
-    /// sends it back: `w` a word, `p` a paragraph, `m` a display equation,
-    /// and a digit from `1` to `6` a heading of that level or above.
+    /// sends it back: `m` a display equation, a digit from `1` to `6` a
+    /// heading of that level or above, and on Apple's keyboards `w` a word
+    /// and `p` a paragraph, which a PC's Control and the arrows move by.
     #[must_use]
-    pub fn for_jump(key: &str, shift: bool) -> Option<Self> {
+    pub fn for_jump(key: &str, shift: bool, keyboard: Keyboard) -> Option<Self> {
+        let is_apple = keyboard == Keyboard::Apple;
         let landmark = match key.to_lowercase().as_str() {
-            "w" => Some(Landmark::Word),
-            "p" => Some(Landmark::Paragraph),
+            "w" if is_apple => Some(Landmark::Word),
+            "p" if is_apple => Some(Landmark::Paragraph),
+            "w" | "p" => None,
             "m" => Some(Landmark::Equation),
             // ⇧ with a digit reports the symbol above it on most layouts,
             // so the digit is read from the key's own name when it can be.
@@ -124,10 +150,18 @@ impl Command {
     }
 
     /// The command a key runs, given its name as the window reports it
-    /// (`"b"`, `"Enter"`, `"ArrowLeft"`, …) and the modifiers held. `alt`
-    /// is ⌥ and `command` is ⌘ on a Mac, Control elsewhere.
+    /// (`"b"`, `"Enter"`, `"ArrowLeft"`, …), the modifiers held, and whose
+    /// conventions the keys follow. `alt` is ⌥ and `command` is ⌘ on a
+    /// Mac, Control elsewhere.
     #[must_use]
-    pub fn for_key(key: &str, command: bool, shift: bool, alt: bool) -> Option<Self> {
+    pub fn for_key(
+        key: &str,
+        command: bool,
+        shift: bool,
+        alt: bool,
+        keyboard: Keyboard,
+    ) -> Option<Self> {
+        let is_apple = keyboard == Keyboard::Apple;
         let moving = |unit, forward| {
             Some(Self::Move {
                 unit,
@@ -135,19 +169,27 @@ impl Command {
                 extend: shift,
             })
         };
-        let across = if command {
+        // ⌘ goes to the line's edge on a Mac; Control goes by word on a PC,
+        // where Home and End take the line's edge.
+        let across = if command && is_apple {
             Unit::LineEdge
-        } else if alt {
+        } else if command || alt {
             Unit::Word
         } else {
             Unit::Character
         };
-        let deleting = if command {
-            Unit::LineEdge
-        } else if alt {
-            Unit::Word
+        let deleting = across;
+        // Up and down with ⌘ go to the note's ends on a Mac; a PC's Control
+        // goes by paragraph, and takes the note's ends with Home and End.
+        let upright = if is_apple {
+            Unit::Document
         } else {
-            Unit::Character
+            Unit::Paragraph
+        };
+        let edge = if command && !is_apple {
+            Unit::Document
+        } else {
+            Unit::LineEdge
         };
 
         match (key, command) {
@@ -163,14 +205,15 @@ impl Command {
             ("a", true) => Some(Self::SelectAll),
             ("z" | "Z", true) if shift => Some(Self::Redo),
             ("z", true) => Some(Self::Undo),
+            ("y", true) if !is_apple => Some(Self::Redo),
             ("ArrowLeft", _) => moving(across, false),
             ("ArrowRight", _) => moving(across, true),
-            ("ArrowUp", _) if command => moving(Unit::Document, false),
-            ("ArrowDown", _) if command => moving(Unit::Document, true),
+            ("ArrowUp", true) => moving(upright, false),
+            ("ArrowDown", true) => moving(upright, true),
             ("ArrowUp", false) => moving(Unit::Line, false),
             ("ArrowDown", false) => moving(Unit::Line, true),
-            ("Home", _) => moving(Unit::LineEdge, false),
-            ("End", _) => moving(Unit::LineEdge, true),
+            ("Home", _) => moving(edge, false),
+            ("End", _) => moving(edge, true),
             ("Backspace", _) if deleting == Unit::Character => Some(Self::Backspace),
             ("Backspace", _) => Some(Self::DeleteBy {
                 unit: deleting,
@@ -188,6 +231,20 @@ impl Command {
             _ => None,
         }
     }
+}
+
+/// Where `position` goes by a paragraph: the next paragraph's start, or the
+/// note's end; back, the start of this paragraph or of the last, or the
+/// note's start.
+fn paragraph_step(text: &str, position: usize, forward: bool) -> usize {
+    let starts = paragraph_starts(text);
+    let found = if forward {
+        starts.into_iter().find(|start| *start > position)
+    } else {
+        starts.into_iter().rev().find(|start| *start < position)
+    };
+
+    found.unwrap_or(if forward { text.len() } else { 0 })
 }
 
 impl Editor {
@@ -296,6 +353,7 @@ impl Editor {
             (Unit::Document, true) => text.len(),
             (Unit::Document, false) => 0,
             (Unit::Line, _) => self.vertical(position, forward),
+            (Unit::Paragraph, _) => paragraph_step(text, position, forward),
         }
     }
 
@@ -749,6 +807,69 @@ mod tests {
     use super::*;
     use crate::editor::testing::{editor, marked, type_keys};
 
+    #[test]
+    fn a_pc_moves_by_word_and_paragraph_with_control_and_an_apple_keyboard_by_line_and_note() {
+        let key = |name, command, keyboard| Command::for_key(name, command, false, false, keyboard);
+        let moving = |unit, forward| {
+            Some(Command::Move {
+                unit,
+                forward,
+                extend: false,
+            })
+        };
+        let pc = Keyboard::Pc;
+        let apple = Keyboard::Apple;
+        assert_eq!(key("ArrowRight", true, pc), moving(Unit::Word, true));
+        assert_eq!(key("ArrowUp", true, pc), moving(Unit::Paragraph, false));
+        assert_eq!(key("Home", true, pc), moving(Unit::Document, false));
+        assert_eq!(key("End", false, pc), moving(Unit::LineEdge, true));
+        assert_eq!(
+            key("Backspace", true, pc),
+            Some(Command::DeleteBy {
+                unit: Unit::Word,
+                forward: false
+            })
+        );
+        assert_eq!(key("y", true, pc), Some(Command::Redo));
+        assert_eq!(key("ArrowRight", true, apple), moving(Unit::LineEdge, true));
+        assert_eq!(key("ArrowUp", true, apple), moving(Unit::Document, false));
+        assert_eq!(key("Home", true, apple), moving(Unit::LineEdge, false));
+        assert_eq!(
+            key("Backspace", true, apple),
+            Some(Command::DeleteBy {
+                unit: Unit::LineEdge,
+                forward: false
+            })
+        );
+        assert_eq!(key("y", true, apple), None);
+    }
+
+    #[test]
+    fn the_cursor_moves_and_selects_by_paragraph() {
+        let by = |forward, extend| Command::Move {
+            unit: Unit::Paragraph,
+            forward,
+            extend,
+        };
+        let text = "One |two.\n\nThree.\n\nFour.";
+        assert_eq!(
+            after(text, &[by(true, false)]),
+            "One two.\n\n|Three.\n\nFour."
+        );
+        assert_eq!(
+            after(text, &[by(false, false)]),
+            "|One two.\n\nThree.\n\nFour."
+        );
+        assert_eq!(
+            after(text, &[by(true, false), by(true, false), by(true, false)]),
+            "One two.\n\nThree.\n\nFour.|"
+        );
+        assert_eq!(
+            after(text, &[by(true, true)]),
+            "One [two.\n\n]Three.\n\nFour."
+        );
+    }
+
     fn after(start: &str, commands: &[Command]) -> String {
         let mut editor = editor(start);
         for command in commands {
@@ -904,43 +1025,46 @@ mod tests {
     #[test]
     fn keys_name_their_commands() {
         assert_eq!(
-            Command::for_key("b", true, false, false),
+            Command::for_key("b", true, false, false, Keyboard::Apple),
             Some(Command::Bold)
         );
         assert_eq!(
-            Command::for_key("M", true, true, false),
+            Command::for_key("M", true, true, false, Keyboard::Apple),
             Some(Command::DisplayMath)
         );
         assert_eq!(
-            Command::for_key("m", true, false, false),
+            Command::for_key("m", true, false, false, Keyboard::Apple),
             Some(Command::Math)
         );
         assert_eq!(
-            Command::for_key("e", true, false, false),
+            Command::for_key("e", true, false, false, Keyboard::Apple),
             None,
             "the editor's"
         );
         assert_eq!(
-            Command::for_key("l", true, false, false),
+            Command::for_key("l", true, false, false, Keyboard::Apple),
             None,
             "the library's"
         );
         assert_eq!(
-            Command::for_key("2", true, false, false),
+            Command::for_key("2", true, false, false, Keyboard::Apple),
             Some(Command::Heading(2))
         );
         assert_eq!(
-            Command::for_key("z", true, true, false),
+            Command::for_key("z", true, true, false, Keyboard::Apple),
             Some(Command::Redo)
         );
         assert_eq!(
-            Command::for_key("Backspace", false, false, true),
+            Command::for_key("Backspace", false, false, true, Keyboard::Apple),
             Some(Command::DeleteBy {
                 unit: Unit::Word,
                 forward: false
             })
         );
-        assert_eq!(Command::for_key("q", false, false, false), None);
+        assert_eq!(
+            Command::for_key("q", false, false, false, Keyboard::Apple),
+            None
+        );
     }
 
     #[test]

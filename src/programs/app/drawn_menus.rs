@@ -7,7 +7,7 @@
 use beresta::document::layout::pages::Item;
 use beresta::document::render::screen::PAPER;
 
-use crate::keys::Key;
+use crate::keys::{Key, NamedKey};
 use crate::menus::{Choice, Entry, IS_APPLE, Press, layout};
 use crate::ui::{self, BORDER, HOVER, LabelLook, MUTED, Ui};
 use crate::workspace::Shown;
@@ -429,6 +429,10 @@ pub fn rows_of(entries: &[Entry], lists: &Lists) -> Vec<Row> {
 pub fn key_text(press: &Press) -> String {
     let key = match &press.key {
         Key::Character(text) => text.to_uppercase(),
+        Key::Named(NamedKey::ArrowLeft) => "←".to_owned(),
+        Key::Named(NamedKey::ArrowRight) => "→".to_owned(),
+        Key::Named(NamedKey::ArrowUp) => "↑".to_owned(),
+        Key::Named(NamedKey::ArrowDown) => "↓".to_owned(),
         Key::Named(name) => format!("{name:?}"),
         Key::Other => String::new(),
     };

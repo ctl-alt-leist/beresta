@@ -77,7 +77,7 @@ fn word_starts(source: &str) -> Vec<usize> {
 
 /// Where each paragraph begins: a line with text after a blank line, or
 /// the first such line of the note.
-fn paragraph_starts(source: &str) -> Vec<usize> {
+pub(crate) fn paragraph_starts(source: &str) -> Vec<usize> {
     let mut after_blank = true;
     text::lines(source)
         .filter_map(|line| {
@@ -103,8 +103,8 @@ fn collect(node: &SyntaxNode, into: &mut Vec<usize>, wanted: &dyn Fn(SyntaxKind)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::Command;
     use crate::editor::testing::{editor, marked};
+    use crate::editor::{Command, Keyboard};
 
     fn jumped(text: &str, landmark: Landmark, forward: bool) -> String {
         let mut editor = editor(text);
@@ -175,27 +175,47 @@ mod tests {
     #[test]
     fn the_jump_keys_go_forward_and_with_shift_back() {
         assert_eq!(
-            Command::for_jump("w", false),
+            Command::for_jump("w", false, Keyboard::Apple),
             Some(Command::Jump {
                 landmark: Landmark::Word,
                 forward: true
             })
         );
         assert_eq!(
-            Command::for_jump("P", true),
+            Command::for_jump("P", true, Keyboard::Apple),
             Some(Command::Jump {
                 landmark: Landmark::Paragraph,
                 forward: false
             })
         );
         assert_eq!(
-            Command::for_jump("3", false),
+            Command::for_jump("3", false, Keyboard::Apple),
             Some(Command::Jump {
                 landmark: Landmark::Heading(3),
                 forward: true
             })
         );
-        assert_eq!(Command::for_jump("#", true), None);
-        assert_eq!(Command::for_jump("7", false), None);
+        assert_eq!(Command::for_jump("#", true, Keyboard::Apple), None);
+        assert_eq!(Command::for_jump("7", false, Keyboard::Apple), None);
+    }
+
+    #[test]
+    fn a_pc_jumps_by_equation_and_heading_and_moves_by_word_and_paragraph_otherwise() {
+        assert_eq!(Command::for_jump("w", false, Keyboard::Pc), None);
+        assert_eq!(Command::for_jump("p", true, Keyboard::Pc), None);
+        assert_eq!(
+            Command::for_jump("m", true, Keyboard::Pc),
+            Some(Command::Jump {
+                landmark: Landmark::Equation,
+                forward: false
+            })
+        );
+        assert_eq!(
+            Command::for_jump("2", false, Keyboard::Pc),
+            Some(Command::Jump {
+                landmark: Landmark::Heading(2),
+                forward: true
+            })
+        );
     }
 }
