@@ -77,6 +77,9 @@ beresta sync --background on   # and keep them in step from login on
 beresta-app <folder>           # open a folder in the app
 ```
 
+[Writing with Beresta](guide/1.%20Getting%20Started.md), in `guide/`, is the guide for writers: a first project, the
+source format, the app, profiles, history and sync, the library, the iPad, and the terminal.
+
 <details>
 <summary>Keys in the app</summary>
 
