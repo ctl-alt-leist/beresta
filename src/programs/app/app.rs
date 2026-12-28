@@ -668,13 +668,15 @@ impl App {
         if let Mode::Workspace(workspace) = &mut self.mode {
             let started = match &self.proxy {
                 _ if self.is_exporting => Err("An export is already being built".to_owned()),
-                Some(proxy) => export::target(note, scope).map(|target| {
+                Some(proxy) => {
+                    let target = export::target(note, scope);
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
                         let said = export::run(&target, profile.as_deref(), scope.standing());
                         drop(proxy.send_event(Wake::Exported(said)));
                     });
-                }),
+                    Ok(())
+                }
                 None => Err("Export is not available here".to_owned()),
             };
             self.is_exporting = started.is_ok();

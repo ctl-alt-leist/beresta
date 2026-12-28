@@ -133,9 +133,28 @@ pub fn lay_out_as(
     profile: Option<&str>,
     standing: Standing,
 ) -> Result<LaidOut, BuildError> {
-    let mut document = Document::open(target, profile)?;
     let absolute =
         std::path::absolute(target).map_or_else(|_| target.to_path_buf(), |path| normalize(&path));
+    let opened = Document::open(target, profile);
+    let in_document = opened.as_ref().is_ok_and(|document| {
+        let relative = absolute
+            .strip_prefix(&document.project.root)
+            .map_or_default(Path::to_path_buf);
+        relative == document.base
+            || crate::project::tree::entry_at(&document.contents, &relative).is_some()
+    });
+    let is_note = absolute
+        .extension()
+        .is_some_and(|extension| extension == "md");
+    // A note no document holds, a scratch note or one in no project, is set
+    // as a document of its own, so it still prints with its figures.
+    let (mut document, standing) = match opened {
+        Ok(document) if in_document || !is_note => (document, standing),
+        Ok(_) | Err(ProjectError::NotInProject(_)) if is_note => {
+            (Document::loose(target, profile)?, Standing::Alone)
+        }
+        other => (other?, standing),
+    };
     let relative = absolute
         .strip_prefix(&document.project.root)
         .map_or_default(Path::to_path_buf);
@@ -225,9 +244,11 @@ pub fn build_each(
     profile: Option<&str>,
     standing: Standing,
 ) -> Result<Vec<Build>, BuildError> {
-    let document = Document::open(target, profile)?;
-    let is_notebook_folder = document.info.notebook && document.alone.is_none();
-    let builds = if is_notebook_folder {
+    // A note in no project has no notebook around it, and is built alone.
+    let notebook = Document::open(target, profile)
+        .ok()
+        .filter(|document| document.info.notebook && document.alone.is_none());
+    let builds = if let Some(document) = notebook {
         document
             .notes
             .iter()
@@ -319,6 +340,43 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn a_note_no_document_holds_is_laid_out_alone_with_its_figures_and_tables() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let figure = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/projects/pendulum/The Pendulum/+figures/phase-plane.png");
+        let source = "# A Loose Note\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n\
+                      ::: figure phase-plane.png\n\nThe phase plane.\n\n:::\n";
+        // A note in a folder of no project, and a scratch note in a project.
+        let plain = folder.path().join("plain");
+        let project = folder.path().join("project");
+        for (root, note) in [(&plain, "Note.md"), (&project, "_moved/Draft.md")] {
+            let note = root.join(note);
+            let beside = note.parent().expect("a folder");
+            std::fs::create_dir_all(root.join("+figures")).expect("a figures folder");
+            std::fs::create_dir_all(beside).expect("the note's folder");
+            std::fs::copy(&figure, root.join("+figures/phase-plane.png")).expect("the figure");
+            std::fs::write(&note, source).expect("the note");
+            if root == &project {
+                std::fs::create_dir(project.join(".beresta")).expect("a project");
+                std::fs::write(project.join("1. One.md"), "One.\n").expect("its note");
+            }
+
+            let laid_out = lay_out(&note, None).expect("it lays out");
+            let items = || laid_out.pages.iter().flat_map(|page| &page.items);
+            let text = drawn_text(&laid_out.pages);
+            assert!(
+                items()
+                    .any(|item| matches!(item, crate::document::layout::pages::Item::Image { .. })),
+                "{note:?}: the figure is drawn"
+            );
+            assert!(!text.contains(":::"), "{note:?}: no raw figure in {text}");
+            assert!(!text.contains('|'), "{note:?}: no raw table in {text}");
+            assert!(text.contains("A Loose Note"), "{note:?}: {text}");
+            assert!(!text.contains("One."), "{note:?}: the note alone");
+        }
     }
 
     #[test]

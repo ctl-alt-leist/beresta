@@ -736,7 +736,7 @@ impl Shell {
             ExportScope::NoteAlone => Scope::NoteAlone,
         };
         let failed = |reason: String| ShellError::Export { reason };
-        let target = export::target(Path::new(&wanted.note), scope).map_err(failed)?;
+        let target = export::target(Path::new(&wanted.note), scope);
         let built = beresta::build::build_as(&target, wanted.profile.as_deref(), scope.standing())
             .map_err(|error| failed(format!("Export failed: {error}")))?;
 
@@ -1420,6 +1420,8 @@ mod tests {
         assert_eq!(shell.note(), None);
 
         shell.open(&note.to_string_lossy());
+        // A note opens in its pages; these keys are the editor's.
+        shell.lock().workspace.show_desk(Desk::Editor);
         assert_eq!(shell.note().as_deref(), Some(&*note.to_string_lossy()));
         // Typing waits for a cursor, as on the Mac: a tap at the start of the
         // text puts it there.
@@ -1618,6 +1620,8 @@ mod tests {
         std::fs::write(&note, "Text.\n").expect("written");
         let shell = shell(vault.path(), (600.0, 400.0));
         shell.open(&note.to_string_lossy());
+        // A note opens in its pages; these keys are the editor's.
+        shell.lock().workspace.show_desk(Desk::Editor);
         let press = |key: &str, text: Option<&str>, command: bool| KeyPress {
             key: key.to_owned(),
             text: text.map(str::to_owned),
@@ -1889,6 +1893,8 @@ mod tests {
         std::fs::write(&note, "A paragraph of the note.\n\n".repeat(200)).expect("written");
         let shell = shell(vault.path(), (600.0, 400.0));
         shell.open(&note.to_string_lossy());
+        // A note opens in its pages; these keys are the editor's.
+        shell.lock().workspace.show_desk(Desk::Editor);
         let (x, before) = shell.lock().workspace.column_origin();
         shell.scroll(x + 10.0, 200.0, 120.0);
         let (_, after) = shell.lock().workspace.column_origin();
