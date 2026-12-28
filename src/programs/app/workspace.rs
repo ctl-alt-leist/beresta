@@ -4105,7 +4105,10 @@ mod tests {
             .position(|row| row.node.shown_name() == name)
             .expect("a row by that name");
 
-        (40.0, workspace.sidebar.row_top(n) + 0.5 * ROW)
+        (
+            40.0,
+            workspace.sidebar.row_top(&workspace.vault, n) + 0.5 * ROW,
+        )
     }
 
     /// The names in `folder`, sorted.
@@ -4221,6 +4224,32 @@ mod tests {
             names_in(root.path()),
             ["1. One.md", "2. Two.md"],
             "nothing moved here"
+        );
+    }
+
+    #[test]
+    fn a_row_let_go_in_the_divider_follows_the_last_chapter_or_leads_the_appendices() {
+        let (root, mut workspace) =
+            workspace(&["1. One.md", "2. Two.md", "a. Notes.md", "Loose.md"]);
+        let divider = |workspace: &Workspace| {
+            let (x, y) = row_named(workspace, "a. Notes");
+            (x, y - 0.5 * ROW - 0.5 * crate::sidebar::DIVIDER)
+        };
+
+        // The upper half: after the last chapter.
+        let (x, y) = divider(&workspace);
+        drag_row(&mut workspace, "Loose", (x, y - 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. One.md", "2. Two.md", "3. Loose.md", "a. Notes.md"]
+        );
+
+        // The lower half: before the first appendix.
+        let (x, y) = divider(&workspace);
+        drag_row(&mut workspace, "1. One", (x, y + 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            ["1. Two.md", "2. Loose.md", "a. One.md", "b. Notes.md"]
         );
     }
 
@@ -6592,7 +6621,7 @@ mod tests {
                 .expect("a row");
             (
                 20.0,
-                workspace.sidebar.row_top(n) + 0.5 * crate::sidebar::ROW,
+                workspace.sidebar.row_top(&workspace.vault, n) + 0.5 * crate::sidebar::ROW,
             )
         };
         let start = Instant::now();

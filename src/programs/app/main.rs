@@ -306,7 +306,10 @@ fn main() -> ExitCode {
                 .map(|n| (rows[n].node.path.clone(), n));
             if let Some((path, n)) = dragged {
                 let row = beresta_app::sidebar::ROW;
-                let point = (90.0, workspace.sidebar.row_top(n + 2) + 0.15 * row);
+                let point = (
+                    90.0,
+                    workspace.sidebar.row_top(&workspace.vault, n + 2) + 0.15 * row,
+                );
                 workspace.drag_row_to(&path, point);
             }
         }
