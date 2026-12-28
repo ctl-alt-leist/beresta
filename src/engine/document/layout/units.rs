@@ -89,23 +89,74 @@ impl Color {
     }
 }
 
-/// A paper size in points, portrait: width then height.
+/// A paper size in points, portrait: width then height. `name` is a paper
+/// (`a4`, `letter`), a book's trim (`trade`, `digest`), or a size of the
+/// writer's own, its width and height written `"6in x 9in"`.
 #[must_use]
 pub fn paper_size(name: &str) -> Option<(f32, f32)> {
     let millimeters = |width: f32, height: f32| (72.0 / 25.4 * width, 72.0 / 25.4 * height);
-    let size = match name.to_lowercase().as_str() {
+    let inches = |width: f32, height: f32| (72.0 * width, 72.0 * height);
+    let name = name.trim().to_lowercase();
+    let size = match name.as_str() {
+        // ISO 216.
         "a3" => Some(millimeters(297.0, 420.0)),
         "a4" => Some(millimeters(210.0, 297.0)),
         "a5" => Some(millimeters(148.0, 210.0)),
         "a6" => Some(millimeters(105.0, 148.0)),
+        "b4" => Some(millimeters(250.0, 353.0)),
         "b5" => Some(millimeters(176.0, 250.0)),
-        "letter" => Some((612.0, 792.0)),
-        "legal" => Some((612.0, 1008.0)),
-        "tabloid" => Some((792.0, 1224.0)),
-        _ => None,
+        "b6" => Some(millimeters(125.0, 176.0)),
+        // North American.
+        "letter" => Some(inches(8.5, 11.0)),
+        "legal" => Some(inches(8.5, 14.0)),
+        "tabloid" => Some(inches(11.0, 17.0)),
+        "executive" => Some(inches(7.25, 10.5)),
+        // Books' trims, as printers sell them.
+        "pocket" => Some(inches(4.25, 6.87)),
+        // Statement paper and the digest trim are one size.
+        "statement" | "digest" => Some(inches(5.5, 8.5)),
+        "trade" => Some(inches(6.0, 9.0)),
+        "royal" => Some(millimeters(156.0, 234.0)),
+        "crown-quarto" => Some(millimeters(189.0, 246.0)),
+        "a-format" => Some(millimeters(110.0, 178.0)),
+        "b-format" => Some(millimeters(129.0, 198.0)),
+        "demy" => Some(millimeters(138.0, 216.0)),
+        "textbook" => Some(inches(7.0, 10.0)),
+        _ => own_size(&name),
     };
 
     size
+}
+
+/// A size written `"6in x 9in"`: two lengths, neither a multiple of the
+/// text size, and both more than nothing.
+fn own_size(text: &str) -> Option<(f32, f32)> {
+    let (width, height) = text.split_once('x')?;
+    let length = |text: &str| match Length::parse(text)? {
+        Length::Points(points) if points > 0.0 => Some(points),
+        _ => None,
+    };
+
+    Some((length(width)?, length(height)?))
+}
+
+/// A margin written as a length or as a share of the paper: `"2cm"`, or
+/// `"10%"` of `across`, the paper's width for a side margin and its height
+/// for the top and the bottom, so a margin so written follows the paper.
+#[must_use]
+pub fn margin(text: &str, across: f32) -> Option<f32> {
+    let text = text.trim();
+    let margin = match text.strip_suffix('%') {
+        Some(share) => share
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|share| (0.0..50.0).contains(share))
+            .map(|share| 0.01 * share * across),
+        None => Length::parse(text).map(|length| length.points(12.0)),
+    };
+
+    margin
 }
 
 #[cfg(test)]
@@ -139,5 +190,22 @@ mod tests {
         );
         assert_eq!(Color::parse("#fff").map(|color| color.red), Some(255));
         assert_eq!(paper_size("letter"), Some((612.0, 792.0)));
+        assert_eq!(paper_size("Trade"), Some((432.0, 648.0)));
+        assert_eq!(paper_size("6in x 9in"), Some((432.0, 648.0)));
+        assert_eq!(paper_size("15cm x 0"), None);
+        assert_eq!(paper_size("2em x 9in"), None);
+        assert_eq!(paper_size("folio"), None);
+    }
+
+    #[test]
+    fn a_margin_is_a_length_or_a_share_of_the_paper() {
+        let near = |found: Option<f32>, wanted: f32| {
+            found.is_some_and(|found| (found - wanted).abs() < 1e-3)
+        };
+        assert!(near(margin("1in", 600.0), 72.0));
+        assert!(near(margin("10%", 600.0), 60.0));
+        assert!(near(margin(" 12.5 % ", 400.0), 50.0));
+        assert_eq!(margin("60%", 600.0), None);
+        assert_eq!(margin("wide", 600.0), None);
     }
 }

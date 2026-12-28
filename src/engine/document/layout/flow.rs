@@ -1756,6 +1756,16 @@ impl<'a> Flow<'a> {
                         page.items.extend(line_items(line, frame.left, baseline));
                     }
                 }
+                // A left-hand page, evenly numbered, takes the outside
+                // margin at its left.
+                let number = position + self.first_page;
+                if page_style.is_mirrored && number.is_multiple_of(2) {
+                    let [_, _, left, right] = page_style.margins;
+                    page.items = std::mem::take(&mut page.items)
+                        .into_iter()
+                        .map(|item| item.moved(right - left, 0.0))
+                        .collect();
+                }
                 page
             })
             .collect()

@@ -37,10 +37,10 @@ space_after = "0.45rem"
 numbered = true                     # (1), (2), ...; one equation sets {numbered = false}
 
 [layout.margins]
-top = "2.6cm"
-bottom = "3cm"
-left = "2.6cm"
-right = "2.6cm"
+top = "8.75%"
+bottom = "10.1%"
+left = "12.4%"
+right = "12.4%"
 
 [layout.spacing]
 section_spacing = "1.5rem"

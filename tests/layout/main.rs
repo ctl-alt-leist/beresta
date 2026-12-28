@@ -609,3 +609,34 @@ fn a_table_too_wide_for_its_column_stays_within_it_and_its_cells() {
         "after its hyphens: {parts:?}"
     );
 }
+
+#[test]
+fn a_trims_margins_follow_it_and_a_left_hand_page_takes_the_outside_margin_at_its_left() {
+    let mut note = "Opening words.\n\n".to_owned();
+    note.push_str(&"A line to fill the pages.\n\n".repeat(120));
+    let profile = "[layout]\npaper_size = \"trade\"\n\
+                   [layout.margins]\nleft = \"10%\"\nright = \"20%\"\n";
+    let leftmost = |page: &Page| {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { origin, .. } => Some(origin.0),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min)
+    };
+
+    // The first page is the title page. A trade trim is six inches wide,
+    // so its left margin, a tenth of it, is 43.2pt on every page after.
+    let flat = pages(profile, &note);
+    assert!(flat.len() > 3, "the note runs over pages");
+    assert!((leftmost(&flat[1]) - 43.2).abs() < 0.01);
+    assert!((leftmost(&flat[2]) - 43.2).abs() < 0.01);
+
+    // Mirrored, the second page, a left-hand page, sets its text from the
+    // outside margin, a fifth of the width; the third is as before.
+    let mirrored = pages(&format!("{profile}mirrored = true\n"), &note);
+    assert!((leftmost(&mirrored[1]) - 86.4).abs() < 0.01);
+    assert!((leftmost(&mirrored[2]) - 43.2).abs() < 0.01);
+    assert!((leftmost(&mirrored[3]) - 86.4).abs() < 0.01);
+}
