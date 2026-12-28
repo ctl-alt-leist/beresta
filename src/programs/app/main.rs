@@ -13,6 +13,7 @@ mod gpu;
 mod menu;
 mod watch;
 
+use beresta::platform::background::BACKGROUND_ARGUMENT;
 use beresta_app::workspace::FieldChange;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -258,6 +259,56 @@ fn open(request: &Request) -> Result<App, String> {
 }
 
 fn main() -> ExitCode {
+    let is_background = std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == BACKGROUND_ARGUMENT);
+
+    if is_background {
+        sync_in_background()
+    } else {
+        windowed()
+    }
+}
+
+/// Runs the `beresta` command beside the app as the background sync, `sync
+/// --watch`, with no window, appending what it says to the sync's log, and
+/// ends as it ends, so what started it can start it again. Windows's
+/// scheduled task starts the sync this way, since the command is a console
+/// program, which would open a window of its own.
+fn sync_in_background() -> ExitCode {
+    let command = std::env::current_exe()
+        .map(|app| app.with_file_name(format!("beresta{}", std::env::consts::EXE_SUFFIX)));
+    let log = beresta::platform::background::log_file().and_then(|log| {
+        log.parent().map(std::fs::create_dir_all);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .ok()
+    });
+    let mut sync = std::process::Command::new(command.unwrap_or_else(|_| "beresta".into()));
+    sync.args(["sync", "--watch"]);
+    if let Some(log) = log
+        && let Ok(copy) = log.try_clone()
+    {
+        sync.stdout(log).stderr(copy);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// Windows's flag for a console program started with no window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        sync.creation_flags(CREATE_NO_WINDOW);
+    }
+    let ended = sync.status().ok().and_then(|status| status.code());
+
+    ended
+        .and_then(|code| u8::try_from(code).ok())
+        .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// Opens the app's window, on what the arguments name.
+fn windowed() -> ExitCode {
     let request = Request::parse(std::env::args_os().skip(1));
     let result = open(&request).and_then(|mut app| {
         if let Some(size) = request.size {

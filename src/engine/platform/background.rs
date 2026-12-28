@@ -1,6 +1,7 @@
 //! Syncing in the background from login on, which each system starts in
 //! its own way: on a Mac a login agent that launchd runs, on Linux a service
-//! of the writer's own that systemd runs. Windows waits for its port.
+//! of the writer's own that systemd runs, and on Windows a task that Task
+//! Scheduler runs at logon.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,17 @@ use crate::history::HistoryError;
 /// The label of the background sync among the login agents.
 pub const AGENT_LABEL: &str = "org.beresta.sync";
 
-/// Has this device sync in the background from login on, through a login agent on a Mac or a
-/// systemd service on Linux that runs `program sync --watch`, the `beresta` command; or stops
-/// it. Returns what it did, in a line.
+/// The name of the background sync among Windows's scheduled tasks.
+pub const TASK_NAME: &str = "Beresta Sync";
+
+/// The app, beside the `beresta` command on Windows, given this argument,
+/// runs the command's `sync --watch` with no window: the command is a
+/// console program, which would open one, and the app is not.
+pub const BACKGROUND_ARGUMENT: &str = "--background-sync";
+
+/// Has this device sync in the background from login on, through a login agent on a Mac, a
+/// systemd service on Linux, or a scheduled task on Windows, that runs `program sync --watch`,
+/// the `beresta` command; or stops it. Returns what it did, in a line.
 ///
 /// # Errors
 ///
@@ -31,6 +40,7 @@ pub fn set_background(is_on: bool, program: &Path) -> Result<String, HistoryErro
         (System::Linux, Some(service), Some(log)) => {
             set_systemd(&service, program.as_deref(), &log)
         }
+        (System::Windows, Some(task), Some(log)) => set_task(&task, program.as_deref(), &log),
         _ => Err(HistoryError::NoBackground),
     }
 }
@@ -100,6 +110,119 @@ fn set_systemd(service: &Path, program: Option<&Path>, log: &Path) -> Result<Str
     };
 
     Ok(message)
+}
+
+/// Writes and starts Windows's scheduled task, kept at `task`, that runs the
+/// app beside `program` to sync with no window, or, given none, stops and
+/// removes it.
+fn set_task(task: &Path, program: Option<&Path>, log: &Path) -> Result<String, HistoryError> {
+    let schtasks = |arguments: &[&str]| {
+        std::process::Command::new("schtasks")
+            .args(arguments)
+            .output()
+            .map_err(|source| HistoryError::io(task, source))
+    };
+    // One already running is stopped first, so it starts again as written.
+    drop(schtasks(&["/End", "/TN", TASK_NAME]));
+    let message = if let Some(program) = program {
+        let app = program.with_file_name("beresta-app.exe");
+        if !app.is_file() {
+            Err(HistoryError::Starter(format!(
+                "the app, which syncs in the background with no window, is not beside {}",
+                program.display()
+            )))?;
+        }
+        let user = [std::env::var("USERDOMAIN"), std::env::var("USERNAME")]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\\");
+        make_parent(log)?;
+        make_parent(task)?;
+        crate::files::write_atomically(task, &utf16(&task_xml(&app, &user)))?;
+        let made = schtasks(&[
+            "/Create",
+            "/TN",
+            TASK_NAME,
+            "/XML",
+            &task.to_string_lossy(),
+            "/F",
+        ])?;
+        if !made.status.success() {
+            Err(starter_failure(&made.stderr))?;
+        }
+        drop(schtasks(&["/Run", "/TN", TASK_NAME]));
+        started_message(log)
+    } else {
+        drop(schtasks(&["/Delete", "/TN", TASK_NAME, "/F"]));
+        remove(task)?;
+        "no longer syncing in the background".to_owned()
+    };
+
+    Ok(message)
+}
+
+/// `text` as Task Scheduler reads a task's file: UTF-16, little end first,
+/// after its byte-order mark.
+fn utf16(text: &str) -> Vec<u8> {
+    [0xFEFF_u16]
+        .into_iter()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// The scheduled task: the app at `app` syncing with no window, started when
+/// `user` logs on, as that user, with no administrator, again each minute
+/// if it stops, and at less than normal priority.
+fn task_xml(app: &Path, user: &str) -> String {
+    let escaped = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Beresta's sync of the projects on this device</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{app}</Command>
+      <Arguments>{BACKGROUND_ARGUMENT}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#,
+        app = escaped(&app.to_string_lossy()),
+        user = escaped(user),
+    )
 }
 
 /// What is said when the background sync starts, writing to `log`.
@@ -226,7 +349,8 @@ WantedBy=default.target
 }
 
 /// The file that starts the background sync, there while this device syncs in the
-/// background: the login agent on a Mac, the systemd service on Linux.
+/// background: the login agent on a Mac, the systemd service on Linux, and on Windows the
+/// file its scheduled task was made from.
 #[must_use]
 pub fn agent_file() -> Option<PathBuf> {
     match System::THIS {
@@ -237,7 +361,10 @@ pub fn agent_file() -> Option<PathBuf> {
         System::Linux => {
             systemd_folder().map(|folder| folder.join(format!("{AGENT_LABEL}.service")))
         }
-        System::IPad | System::Windows => None,
+        // The task lives in Task Scheduler; the file it was made from is
+        // kept in the state folder, there while the task is.
+        System::Windows => super::state_folder().map(|folder| folder.join("sync-task.xml")),
+        System::IPad => None,
     }
 }
 
@@ -296,5 +423,24 @@ mod tests {
             unit.contains("StandardOutput=append:/home/w/.local/state/beresta/100%%/sync.log\n")
         );
         assert!(unit.contains("WantedBy=default.target\n"));
+    }
+
+    #[test]
+    fn the_task_runs_the_app_with_no_window_at_logon_restarted_if_it_stops() {
+        let xml = task_xml(
+            Path::new(r"C:\Users\W & Co\AppData\Local\Programs\Beresta\beresta-app.exe"),
+            r"DESK\writer",
+        );
+        assert!(xml.contains(
+            r"<Command>C:\Users\W &amp; Co\AppData\Local\Programs\Beresta\beresta-app.exe</Command>"
+        ));
+        assert!(xml.contains("<Arguments>--background-sync</Arguments>"));
+        assert!(xml.contains(
+            "<LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>DESK\\writer</UserId>"
+        ));
+        assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(xml.contains("<RestartOnFailure>"));
+        let bytes = utf16("<a>");
+        assert_eq!(bytes, [0xFF, 0xFE, b'<', 0, b'a', 0, b'>', 0]);
     }
 }
