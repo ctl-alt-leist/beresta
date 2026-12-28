@@ -1,7 +1,9 @@
-// The workspace, drawn by the engine: each frame comes back as pixels and is
-// shown as the view's image; a tap and a drag are handed back as the Mac's
-// press and scroll, a pinch as its zoom, a key and a menu item as its own.
+// The workspace, drawn by the engine straight into the view's Metal layer,
+// or, where that cannot be had, given back as pixels and shown as the view's
+// image; a tap and a drag are handed back as the Mac's press and scroll, a
+// pinch as its zoom, a key and a menu item as its own.
 
+import QuartzCore
 import UIKit
 
 final class ShellView: UIView, UIKeyInput {
@@ -34,6 +36,12 @@ final class ShellView: UIView, UIKeyInput {
     /// meanwhile; both kept on the main thread.
     private var isDrawing = false
     private var isAskedAgain = false
+    /// Whether the engine draws into the layer itself, rather than giving
+    /// back pixels.
+    private var isLayered = false
+    /// Whether a frame has yet been drawn into the layer, told once in the
+    /// log.
+    private var hasShownLayered = false
     /// Where the drag was at its last step, to scroll by the difference.
     private var dragged: CGPoint = .zero
     /// Whether the pan under way moves the appearance slider.
@@ -78,6 +86,10 @@ final class ShellView: UIView, UIKeyInput {
 
     override var canBecomeFirstResponder: Bool { true }
 
+    /// The engine draws into the view's layer on the GPU, so a frame is
+    /// never copied back to memory and up again.
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("ShellView is made in code")
@@ -87,6 +99,7 @@ final class ShellView: UIView, UIKeyInput {
         super.layoutSubviews()
         let size = bounds.size
         let scale = Double(window?.screen.scale ?? 2)
+        layer.contentsScale = CGFloat(scale)
         if size.width > 0, size.height > 0 {
             if let shell {
                 shell.resize(width: Float(size.width), height: Float(size.height), scale: scale)
@@ -100,6 +113,7 @@ final class ShellView: UIView, UIKeyInput {
                     pasteboard: SystemPasteboard()
                 )
                 shell = made
+                attachLayer(to: made)
                 made.setWaker(waker: Waking { [weak self] in
                     DispatchQueue.main.async {
                         if self?.shell?.takeInWork() == true {
@@ -371,6 +385,21 @@ final class ShellView: UIView, UIKeyInput {
         super.touchesBegan(touches, with: event)
     }
 
+    /// Has the engine draw into the view's layer, its own, held here for the
+    /// call; when it cannot, frames come back as pixels instead.
+    private func attachLayer(to shell: Shell) {
+        if let metal = layer as? CAMetalLayer {
+            metal.isOpaque = true
+            let address = UInt64(UInt(bitPattern: Unmanaged.passUnretained(metal).toOpaque()))
+            do {
+                try shell.attachLayer(layer: address)
+                isLayered = true
+            } catch {
+                writeLog(line: "layer: \(error)")
+            }
+        }
+    }
+
     /// Draws the view again, away from the main thread, so touches are
     /// taken as they come rather than behind a frame. One frame is drawn at
     /// a time; asked for meanwhile, another follows it, showing the latest.
@@ -380,18 +409,27 @@ final class ShellView: UIView, UIKeyInput {
         } else if let shell {
             isDrawing = true
             isAskedAgain = false
+            let isLayered = isLayered
             drawing.async { [weak self] in
-                let result = Result { try shell.frame() }
-                let image = (try? result.get()).flatMap(Self.image)
-                DispatchQueue.main.async {
-                    self?.show(image, failure: result)
+                if isLayered {
+                    let result = Result { try shell.present() }
+                    DispatchQueue.main.async {
+                        self?.show(nil, failure: result.map { nil })
+                    }
+                } else {
+                    let result = Result { try shell.frame() }
+                    let image = (try? result.get()).flatMap(Self.image)
+                    DispatchQueue.main.async {
+                        self?.show(image, failure: result.map { Optional($0) })
+                    }
                 }
             }
         }
     }
 
-    /// Shows a frame drawn, and draws the next if one was asked for.
-    private func show(_ image: CGImage?, failure result: Result<Frame, Error>) {
+    /// Shows a frame drawn, as an image when it came back as pixels, and
+    /// draws the next if one was asked for.
+    private func show(_ image: CGImage?, failure result: Result<Frame?, Error>) {
         let place = shell?.menuPlace()
         menuButton.isHidden = place == nil
         if let place {
@@ -402,9 +440,18 @@ final class ShellView: UIView, UIKeyInput {
         }
         if case .failure(let error) = result {
             writeLog(line: "frame: \(error)")
+            // A layer that cannot be drawn into gives way to pixels.
+            if isLayered {
+                isLayered = false
+                isAskedAgain = true
+            }
         }
-        layer.contents = image
-        layer.contentsScale = window?.screen.scale ?? 2
+        if !isLayered {
+            layer.contents = image
+        } else if !hasShownLayered, case .success = result {
+            hasShownLayered = true
+            writeLog(line: "layer: frames are drawn straight into the Metal layer")
+        }
         // The system's status bar and menus follow the page's polarity.
         let style: UIUserInterfaceStyle = shell?.isDark() == true ? .dark : .light
         if window?.overrideUserInterfaceStyle != style {
