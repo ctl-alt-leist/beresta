@@ -3,7 +3,7 @@
 //! profile holds each one, so a value missing here is a defect of the
 //! defaults; a value that cannot be read is reported and its default used.
 
-use crate::document::layout::units::{Color, Length, paper_size};
+use crate::document::layout::units::{Color, Length, margin, paper_size};
 use crate::issues::Issue;
 use crate::project::Profile;
 
@@ -116,6 +116,9 @@ pub struct PageStyle {
     pub size: (f32, f32),
     /// Top, bottom, left, and right margins.
     pub margins: [f32; 4],
+    /// Whether the left and right margins are the inside and the outside,
+    /// changing sides on a left-hand page, as a bound book's do.
+    pub is_mirrored: bool,
     /// Where the page numbers go.
     pub numbers: PageNumbers,
     /// Their size.
@@ -676,10 +679,25 @@ impl Reader<'_> {
             _ => PageNumbers::None,
         };
 
+        let margins = [
+            ("top", size.1),
+            ("bottom", size.1),
+            ("left", size.0),
+            ("right", size.0),
+        ]
+        .map(|(side, across)| {
+            let key = format!("layout.margins.{side}");
+            let found = margin(&self.text(&key), across);
+            if found.is_none() {
+                self.report(&key, "a length, or a share of the paper such as \"10%\"");
+            }
+            found.unwrap_or(72.0)
+        });
+
         PageStyle {
             size,
-            margins: ["top", "bottom", "left", "right"]
-                .map(|side| self.length(&format!("layout.margins.{side}"), 12.0, 72.0)),
+            margins,
+            is_mirrored: self.flag("layout.margins.mirrored"),
             numbers,
             number_size: self.length("layout.design.page_number_size", 12.0, 9.0),
             title_pages: self.flag("layout.design.title_pages"),

@@ -99,7 +99,7 @@ reference_text = "Eq."              # [@eq:...] prints this and the label: "Eq. 
 number_inset = "2em"                # how far an equation's number sits in from the right edge of the text
 
 [layout]
-paper_size = "a4"                   # a3, a4, a5, a6, b5, letter, legal, tabloid
+paper_size = "a4"                   # a paper, a book's trim, or "6in x 9in" (see Presentation)
 orientation = "portrait"            # "portrait" or "landscape"
 columns = 1                         # text columns in print (the editor shows one column at the column width)
 column_gap = "1.5pc"
@@ -117,11 +117,12 @@ title_pages = true                  # full-page dividers for Parts and chapters
 running_heads = "none"              # atop numbered pages: none, chapter, section, or both (chapter left, section right)
 page_number_size = "9pt"
 
-[layout.margins]
-top = "2.8cm"
-bottom = "2.8cm"
-left = "2.2cm"
-right = "2.2cm"
+[layout.margins]                    # lengths, or shares of the paper that follow it
+top = "9.4%"                        # of the paper's height
+bottom = "9.4%"
+left = "10.5%"                      # of its width
+right = "10.5%"
+mirrored = false                    # left and right as inside and outside, changing sides on left-hand pages
 
 [layout.lists]
 indent = "1.6em"                    # indent of list items
