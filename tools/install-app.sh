@@ -131,21 +131,12 @@ PLIST
 }
 
 install_linux() {
-    DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-    mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/$NAME"
-    install -m 755 "$BUILT" "$HOME/.local/bin/$EXECUTABLE"
-    install -m 755 "$COMMAND" "$HOME/.local/bin/beresta"
-    cp "$ICON_DIR/icon.png" "$DATA/$NAME/icon.png"
-    cat > "$DATA/applications/$NAME.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=$TITLE
-Comment=Write and read a vault of notes
-Exec=$HOME/.local/bin/$EXECUTABLE %f
-Icon=$DATA/$NAME/icon.png
-Categories=Office;TextEditor;
-DESKTOP
-    echo "installed $HOME/.local/bin/$EXECUTABLE"
+    # The same script the Linux download carries, given the build's folder.
+    STAGE="target/release/linux"
+    rm -rf "$STAGE"
+    mkdir -p "$STAGE"
+    cp "$BUILT" "$COMMAND" "$ICON_DIR/icon.png" "$STAGE/"
+    platforms/linux/install.sh "$STAGE"
 }
 
 case "$(uname -s)" in
