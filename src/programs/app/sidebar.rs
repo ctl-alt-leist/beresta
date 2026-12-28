@@ -24,9 +24,8 @@ pub const INDENT: f32 = 14.0;
 const LEAD: f32 = 22.0;
 /// The space around the rows.
 const PAD: f32 = 6.0;
-/// The room between a folder's chapters and its appendices, a rule across
-/// its middle: a row let go in its upper half follows the last chapter, in
-/// its lower half comes before the first appendix.
+/// The room of a divider between the runs of a folder's names, a rule
+/// across its middle.
 pub const DIVIDER: f32 = 12.0;
 
 /// A row of the tree as shown.
@@ -64,6 +63,30 @@ pub enum Landing {
         /// Whether below it.
         is_below: bool,
     },
+    /// First among a folder's names of a role, which has none yet: the
+    /// first front matter, or the first appendix.
+    First {
+        /// The folder.
+        folder: PathBuf,
+        /// The role it takes.
+        role: beresta::project::roles::Role,
+    },
+}
+
+/// A divider between the runs of a folder's names, front matter from the
+/// body or the body from the appendices: a row let go in its upper half ends
+/// the run above, in its lower half starts the run below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Divider {
+    /// The row it stands before, by its place among the rows; the count of
+    /// rows when it stands after the last.
+    pub at: usize,
+    /// How deep the folder's names are.
+    pub depth: usize,
+    /// Where a row let go in its upper half lands.
+    pub upper: Landing,
+    /// Where a row let go in its lower half lands.
+    pub lower: Landing,
 }
 
 /// The sidebar's state.
@@ -126,18 +149,32 @@ impl Sidebar {
         self.expanded.extend(folders.map(Path::to_owned));
     }
 
-    /// The top of row `n`, below the window's top, as scrolled, a divider
-    /// before each first appendix pushing the rows after it down.
+    /// The dividers among the rows shown, in the order drawn.
+    #[must_use]
+    pub fn dividers(&self, vault: &Vault) -> Vec<Divider> {
+        dividers_among(&self.rows(vault))
+    }
+
+    /// The top of row `n`, below the window's top, as scrolled, each divider
+    /// before it pushing it down.
     #[must_use]
     pub fn row_top(&self, vault: &Vault, n: usize) -> f32 {
-        let dividers = self
-            .rows(vault)
-            .iter()
-            .take(n + 1)
-            .filter(|row| chapter_before(vault, row.node).is_some())
-            .count();
+        self.top_among(&self.dividers(vault), n)
+    }
+
+    /// The top of row `n` among `dividers`.
+    fn top_among(&self, dividers: &[Divider], n: usize) -> f32 {
+        let before = dividers.iter().filter(|divider| divider.at <= n).count();
         #[allow(clippy::cast_precision_loss, reason = "rows are few")]
-        let room = n as f32 * ROW + dividers as f32 * DIVIDER;
+        let room = n as f32 * ROW + before as f32 * DIVIDER;
+
+        HEADER + PAD - self.scroll + room
+    }
+
+    /// The top of the `q`th divider of `dividers`.
+    fn divider_top(&self, dividers: &[Divider], q: usize) -> f32 {
+        #[allow(clippy::cast_precision_loss, reason = "rows are few")]
+        let room = dividers[q].at as f32 * ROW + q as f32 * DIVIDER;
 
         HEADER + PAD - self.scroll + room
     }
@@ -146,25 +183,23 @@ impl Sidebar {
     /// top falls on; none in a divider.
     #[must_use]
     pub fn index_at(&self, vault: &Vault, y: f32) -> Option<usize> {
+        let dividers = self.dividers(vault);
         let count = self.rows(vault).len();
         let index = (0..count).find(|n| {
-            let top = self.row_top(vault, *n);
+            let top = self.top_among(&dividers, *n);
             (top..top + ROW).contains(&y)
         });
 
         index.filter(|_| y >= HEADER)
     }
 
-    /// The divider a point `y` falls in, as the first appendix below it,
-    /// by its place among the rows, and whether `y` is in its upper half.
-    fn divider_at(&self, vault: &Vault, y: f32) -> Option<(usize, bool)> {
-        let rows = self.rows(vault);
-        let found = rows.iter().enumerate().find_map(|(n, row)| {
-            let top = self.row_top(vault, n);
-            let is_in = chapter_before(vault, row.node).is_some()
-                && (top - DIVIDER..top).contains(&y)
-                && y >= HEADER;
-            is_in.then_some((n, y < top - 0.5 * DIVIDER))
+    /// The divider a point `y` falls in, by its place among `dividers`, and
+    /// whether `y` is in its upper half.
+    fn divider_at(&self, dividers: &[Divider], y: f32) -> Option<(usize, bool)> {
+        let found = (0..dividers.len()).find_map(|q| {
+            let top = self.divider_top(dividers, q);
+            let is_in = (top..top + DIVIDER).contains(&y) && y >= HEADER;
+            is_in.then_some((q, y < top + 0.5 * DIVIDER))
         });
 
         found
@@ -213,30 +248,24 @@ impl Sidebar {
             }
         });
 
-        // In a divider: after the last chapter above it, or before the
-        // first appendix below it.
+        // In a divider: the end of the run above it, or the start of the
+        // run below it.
         let divided = self
-            .divider_at(vault, point.1)
+            .divider_at(&self.dividers(vault), point.1)
             .filter(|_| landing.is_none() && point.0 < self.width())
-            .and_then(|(n, is_upper)| {
-                let appendix = self.rows(vault).into_iter().nth(n)?.node;
-                let landed = if is_upper {
-                    Landing::Beside {
-                        path: chapter_before(vault, appendix)?.path.clone(),
-                        is_below: true,
-                    }
+            .map(|(q, is_upper)| {
+                let divider = self.dividers(vault).swap_remove(q);
+                if is_upper {
+                    divider.upper
                 } else {
-                    Landing::Beside {
-                        path: appendix.path.clone(),
-                        is_below: false,
-                    }
-                };
-                Some(landed)
+                    divider.lower
+                }
             });
 
         landing.or(divided).filter(|landing| {
             let onto = match landing {
                 Landing::Into(path) | Landing::Beside { path, .. } => path,
+                Landing::First { folder, .. } => folder,
             };
             !onto.starts_with(dragged)
         })
@@ -301,15 +330,17 @@ impl Sidebar {
             ui::fill((WIDTH - 1.0, 0.0), (1.0, height), BORDER),
         ];
         let rows = self.rows(vault);
+        let dividers = dividers_among(&rows);
         for (n, row) in rows.iter().enumerate() {
-            let top = self.row_top(vault, n);
+            let top = self.top_among(&dividers, n);
             if top + ROW > HEADER && top < height {
                 items.extend(self.row_items(ui, row, top, self.hovered == Some(n)));
             }
-            let middle = top - 0.5 * DIVIDER;
-            if chapter_before(vault, row.node).is_some() && middle > HEADER && middle < height {
-                #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
-                let left = PAD + 8.0 + row.depth as f32 * INDENT + LEAD;
+        }
+        for (q, divider) in dividers.iter().enumerate() {
+            let middle = self.divider_top(&dividers, q) + 0.5 * DIVIDER;
+            if middle > HEADER && middle < height {
+                let left = divider_left(divider.depth) + LEAD;
                 items.push(ui::fill(
                     (left, middle - 0.5),
                     (WIDTH - PAD - 8.0 - left, 1.0),
@@ -317,7 +348,7 @@ impl Sidebar {
                 ));
             }
         }
-        items.extend(self.dragging_items(ui, vault, &rows));
+        items.extend(self.dragging_items(ui, vault, &rows, &dividers));
         // The header is drawn over rows scrolled under it.
         let header_look = LabelLook::PLAIN.at_weight(600);
         items.push(ui::fill((0.0, 0.0), (WIDTH - 1.0, HEADER), CHROME));
@@ -336,22 +367,41 @@ impl Sidebar {
     /// What a drag draws: where the row would land, a line between rows or
     /// the folder marked, and a page with the row's name following the
     /// pointer.
-    fn dragging_items(&self, ui: &mut Ui, vault: &Vault, rows: &[Row]) -> Vec<Item> {
+    fn dragging_items(
+        &self,
+        ui: &mut Ui,
+        vault: &Vault,
+        rows: &[Row],
+        dividers: &[Divider],
+    ) -> Vec<Item> {
         let mut items = Vec::new();
         if let Some(dragging) = &self.dragging {
             let accent = crate::note::CARET;
             let index_of = |path: &Path| rows.iter().position(|row| row.node.path == path);
-            match self.landing(vault, &dragging.path, dragging.point) {
+            let landing = self.landing(vault, &dragging.path, dragging.point);
+            // Let go in a divider, the line is drawn in the half it is in.
+            let in_divider = self
+                .divider_at(dividers, dragging.point.1)
+                .filter(|_| landing.is_some() && self.index_at(vault, dragging.point.1).is_none());
+            match landing {
+                _ if in_divider.is_some() => {
+                    if let Some((q, is_upper)) = in_divider {
+                        let top = self.divider_top(dividers, q);
+                        let y = top + if is_upper { 2.0 } else { DIVIDER - 2.0 };
+                        let left = divider_left(dividers[q].depth);
+                        items.push(ui::fill((left, y - 1.0), (WIDTH - PAD - left, 2.0), accent));
+                    }
+                }
                 Some(Landing::Into(folder)) => {
                     if let Some(n) = index_of(&folder) {
-                        let top = self.row_top(vault, n);
+                        let top = self.top_among(dividers, n);
                         items.push(ui::fill((PAD, top), (WIDTH - 2.0 * PAD, ROW), ACTIVE));
                         items.extend(self.row_items(ui, &rows[n], top, false));
                     }
                 }
                 Some(Landing::Beside { path, is_below }) => {
                     if let Some(n) = index_of(&path) {
-                        let top = self.row_top(vault, n) + if is_below { ROW } else { 0.0 };
+                        let top = self.top_among(dividers, n) + if is_below { ROW } else { 0.0 };
                         #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
                         let left = PAD + 8.0 + rows[n].depth as f32 * INDENT;
                         items.push(ui::fill(
@@ -361,7 +411,7 @@ impl Sidebar {
                         ));
                     }
                 }
-                None => {}
+                Some(Landing::First { .. }) | None => {}
             }
             let name = &dragging.shown;
             let look = LabelLook::PLAIN;
@@ -443,31 +493,84 @@ impl Sidebar {
     }
 }
 
-/// The chapter just before `node` in its folder, when `node` is the first
-/// appendix after it, where the divider between the two stands.
-fn chapter_before<'a>(vault: &'a Vault, node: &Node) -> Option<&'a Node> {
-    use beresta::project::roles::{Division, Role};
-    let siblings = node
-        .path
-        .parent()
-        .and_then(|parent| vault.find(parent).map(|folder| folder.children.as_slice()))
-        .unwrap_or(&vault.nodes);
-    let names: Vec<&str> = siblings
-        .iter()
-        .map(|sibling| sibling.name.as_str())
-        .collect();
-    let role = |node: &Node| {
-        let stem = node.name.strip_suffix(".md").unwrap_or(&node.name);
-        Division::of(stem, &names).role
-    };
-    let place = siblings
-        .iter()
-        .position(|sibling| sibling.path == node.path);
-    let before = place
-        .and_then(|place| place.checked_sub(1))
-        .and_then(|before| siblings.get(before));
+/// Where a divider's rule begins, for siblings `depth` deep.
+fn divider_left(depth: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
+    let left = PAD + 8.0 + depth as f32 * INDENT;
 
-    before.filter(|before| role(node) == Role::Appendix && role(before) == Role::Chapter)
+    left
+}
+
+/// The dividers among `rows`: in every folder shown that holds a chapter or
+/// a Part, one before its first, between the front matter and the body, and
+/// one after its last, between the body and the appendices, each drawn
+/// whether or not the run on its far side has a name yet.
+fn dividers_among(rows: &[Row]) -> Vec<Divider> {
+    use beresta::project::roles::{Division, Role};
+    // The rows of each folder's names, in the order shown.
+    let mut folders: Vec<(&Path, Vec<usize>)> = Vec::new();
+    for (n, row) in rows.iter().enumerate() {
+        let parent = row.node.path.parent().unwrap_or(Path::new(""));
+        match folders.iter_mut().find(|(folder, _)| *folder == parent) {
+            Some((_, siblings)) => siblings.push(n),
+            None => folders.push((parent, vec![n])),
+        }
+    }
+    let mut dividers = Vec::new();
+    for (folder, siblings) in &folders {
+        let names: Vec<&str> = siblings
+            .iter()
+            .map(|n| rows[*n].node.name.as_str())
+            .collect();
+        let role_of = |n: usize| {
+            let name = rows[n].node.name.as_str();
+            Division::of(name.strip_suffix(".md").unwrap_or(name), &names).role
+        };
+        let roles: Vec<Role> = siblings.iter().map(|n| role_of(*n)).collect();
+        let of_role = |wanted: fn(Role) -> bool| {
+            siblings
+                .iter()
+                .zip(&roles)
+                .filter(move |(_, role)| wanted(**role))
+                .map(|(n, _)| *n)
+        };
+        let body: Vec<usize> = of_role(|role| matches!(role, Role::Chapter | Role::Part)).collect();
+        let first_body = body.first().copied();
+        let last_body = body.last().copied();
+        if let (Some(first), Some(last)) = (first_body, last_body) {
+            let depth = rows[first].depth;
+            let beside = |n: usize, is_below: bool| Landing::Beside {
+                path: rows[n].node.path.clone(),
+                is_below,
+            };
+            let lead = |role: Role| Landing::First {
+                folder: folder.to_path_buf(),
+                role,
+            };
+            let last_front = of_role(|role| role == Role::FrontMatter).next_back();
+            let first_appendix = of_role(|role| role == Role::Appendix).next();
+            dividers.push(Divider {
+                at: first,
+                depth,
+                upper: last_front.map_or_else(|| lead(Role::FrontMatter), |n| beside(n, true)),
+                lower: beside(first, false),
+            });
+            // After the last of the body and all it holds that is open.
+            let end = (last + 1..rows.len())
+                .find(|n| rows[*n].depth <= depth)
+                .unwrap_or(rows.len());
+            dividers.push(Divider {
+                at: end,
+                depth,
+                upper: beside(last, true),
+                lower: first_appendix.map_or_else(|| lead(Role::Appendix), |n| beside(n, false)),
+            });
+        }
+    }
+    // Where two stand before the same row, the deeper folder's is first.
+    dividers.sort_by_key(|divider| (divider.at, std::cmp::Reverse(divider.depth)));
+
+    dividers
 }
 
 #[cfg(test)]
@@ -541,11 +644,12 @@ mod tests {
         let vault = Vault::read(root.path());
         let mut sidebar = Sidebar::default();
         sidebar.scroll_by(&vault, 10_000.0, 400.0);
-        let most = HEADER + 2.0 * PAD + 40.0 * ROW - 400.0;
+        // The forty chapters stand between two dividers.
+        let most = HEADER + 2.0 * PAD + 40.0 * ROW + 2.0 * DIVIDER - 400.0;
         assert!((sidebar.scroll - most).abs() < 1e-3);
         assert_eq!(
             sidebar
-                .row_at(&vault, 400.0 - 2.0 * PAD - 1.0)
+                .row_at(&vault, 400.0 - 2.0 * PAD - DIVIDER - 1.0)
                 .map(|row| row.node.shown_name().to_owned()),
             Some("40. Note".to_owned())
         );

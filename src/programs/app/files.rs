@@ -205,7 +205,8 @@ pub fn make(path: &Path, is_folder: bool) -> Result<(), String> {
 /// says: into a folder, after the names of its role; beside a row, taking
 /// that row's role and its place above or below it, so a note let go just
 /// below the last chapter is the next chapter and one let go just above the
-/// first appendix is the first appendix. A name numbering does not count,
+/// first appendix is the first appendix; first of a role a folder has none
+/// of yet, the first front matter or the first appendix. A name numbering does not count,
 /// or one beside such a name, keeps or takes no numeral.
 #[must_use]
 pub fn landing_place(moving: &Path, landing: &crate::sidebar::Landing) -> Option<(PathBuf, Place)> {
@@ -226,6 +227,17 @@ pub fn landing_place(moving: &Path, landing: &crate::sidebar::Landing) -> Option
     };
     let landed = match landing {
         Landing::Into(folder) => Some((folder.clone(), at_end(moving_role))),
+        Landing::First { folder, role } => {
+            let place = if is_counted {
+                Place::Among {
+                    role: *role,
+                    position: 0,
+                }
+            } else {
+                Place::Unnumbered
+            };
+            Some((folder.clone(), place))
+        }
         Landing::Beside { path, is_below } => {
             let folder = path.parent()?.to_path_buf();
             let beside = arrange::role_of(path).ok()?;
