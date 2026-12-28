@@ -202,7 +202,7 @@ pub fn stop(
         if was_synced {
             // The last word to the others; one that fails is told by the
             // project's own file at whatever sync reaches it next.
-            drop(locked(root, || synced(settings, device, root)));
+            drop(sync_and_follow(settings, device, root));
         }
     }
     Synced::change(settings, |synced| {
@@ -474,7 +474,7 @@ pub fn sync_project(settings: &Settings, device: &Device, root: &Path) -> Sync {
     let mut moved_from = None;
     let mut now = root.to_path_buf();
     let outcome = if project_syncs(root) {
-        match locked(root, || synced(settings, device, root)) {
+        match sync_and_follow(settings, device, root) {
             Ok(Some((report, left, moved))) => {
                 if let Some(moved) = moved {
                     moved_from = Some(root.to_path_buf());
@@ -501,6 +501,28 @@ pub fn sync_project(settings: &Settings, device: &Device, root: &Path) -> Sync {
     }
 }
 
+/// Syncs the project at `root` under its lock, then follows a move the
+/// writer made on another device: what the sync did, the conflicts left,
+/// and where the project went; none when another sync holds the lock.
+fn sync_and_follow(
+    settings: &Settings,
+    device: &Device,
+    root: &Path,
+) -> Result<Option<Followed>, HistoryError> {
+    // The project is moved once its lock is let go: Windows refuses to
+    // rename a folder while a file within it is open.
+    let done = locked(root, || synced(settings, device, root))?;
+
+    done.map(|(report, left, follow)| {
+        let moved = follow
+            .map(|follow| follow_move(settings, device, root, &follow))
+            .transpose()?;
+
+        Ok((report, left, moved))
+    })
+    .transpose()
+}
+
 /// Does `work` while holding the project's sync lock; none when another
 /// sync holds it.
 fn locked<T>(
@@ -522,7 +544,19 @@ fn locked<T>(
 }
 
 /// What a sync did, the conflicts left, and where it moved the project.
-type Done = (SyncReport, Vec<Conflict>, Option<PathBuf>);
+type Followed = (SyncReport, Vec<Conflict>, Option<PathBuf>);
+
+/// What a sync did, the conflicts left, and the move it found to follow.
+type Done = (SyncReport, Vec<Conflict>, Option<Follow>);
+
+/// A move the writer made on another device, for this device to follow:
+/// where the project goes, the projects folder it stays within, and its
+/// place before, said again should the move fail.
+struct Follow {
+    target: PathBuf,
+    home: PathBuf,
+    place: String,
+}
 
 fn synced(settings: &Settings, device: &Device, root: &Path) -> Result<Done, HistoryError> {
     let mut history = History::open_as(root, device.clone(), settings.clone())?;
@@ -544,23 +578,38 @@ fn synced(settings: &Settings, device: &Device, root: &Path) -> Result<Done, His
             .and_then(|moved| within(&home, &moved).map(|target| (moved, target, home))),
         _ => None,
     };
-    let moved = match target {
-        Some((moved, target, home)) if is_free(&target) => {
+    let follow = match (target, place) {
+        (Some((moved, target, home)), Some(place)) if is_free(&target) => {
             history.followed_to(&moved)?;
-            let result = move_project(root, &target, &home);
-            // Left where it is, the place is said again, so it is not taken
-            // for a move.
-            if result.is_err()
-                && let Some(place) = &place
-            {
-                history.followed_to(place)?;
-            }
-            result.map(|()| Some(target))?
+            Some(Follow {
+                target,
+                home,
+                place,
+            })
         }
         _ => None,
     };
 
-    Ok((report, left, moved))
+    Ok((report, left, follow))
+}
+
+/// Moves the project at `root` as `follow` says, and gives where it went.
+/// A move that fails leaves the project where it was, and says its place
+/// there again, under the lock, so it is not taken for a move.
+fn follow_move(
+    settings: &Settings,
+    device: &Device,
+    root: &Path,
+    follow: &Follow,
+) -> Result<PathBuf, HistoryError> {
+    let moved = move_project(root, &follow.target, &follow.home);
+    if moved.is_err() {
+        locked(root, || {
+            History::open_as(root, device.clone(), settings.clone())?.followed_to(&follow.place)
+        })?;
+    }
+
+    moved.map(|()| follow.target.clone())
 }
 
 /// Moves the project at `root` to `target`, a free place in `home`, and
