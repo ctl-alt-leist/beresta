@@ -677,6 +677,35 @@ mod tests {
     }
 
     #[test]
+    fn beresta_carries_its_profiles_text_faces_in_every_weight_and_slant() {
+        // beresta's own profiles set text, headings, and code in these, so a
+        // document breaks the same way on a Mac, on Linux, and on an iPad.
+        for family in ["Liberation Serif", "Liberation Sans", "DejaVu Sans Mono"] {
+            for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+                let mut book = FontBook::new();
+                let choice = FontChoice {
+                    families: vec![family.to_owned()],
+                    weight,
+                    italic,
+                };
+                let id = book.resolve(&choice).expect(family);
+                assert_eq!(book.origin(id), Some(FontOrigin::Beresta), "{family}");
+                let face = book
+                    .by_face
+                    .iter()
+                    .find(|(_, font)| **font == id)
+                    .and_then(|(face, _)| book.database.face(*face))
+                    .expect("a face");
+                assert_eq!(
+                    (face.weight.0 >= 600, face.style != fontdb::Style::Normal),
+                    (weight == 700, italic),
+                    "{family} {weight} {italic}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_font_is_found_in_the_nearest_folder_that_has_its_face() {
         let root = tempfile::tempdir().expect("a folder");
         let project = root.path().join("project");

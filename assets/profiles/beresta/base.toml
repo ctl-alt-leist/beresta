@@ -29,9 +29,9 @@ orphans = 2                         # in print, the fewest lines of a paragraph 
 widows = 2                          # in print, the fewest lines carried to the next page
 
 [typography.fonts]
-serif = ["Times New Roman", "Times", "Nimbus Roman", "Liberation Serif", "serif"]
-sans = ["Helvetica Neue", "Helvetica", "Arial", "sans-serif"]
-mono = ["Consolas", "Monaco", "Menlo", "Courier New", "monospace"]
+serif = ["Liberation Serif", "Times New Roman", "serif"]  # carried by beresta, as wide and tall as Times New Roman
+sans = ["Liberation Sans", "Helvetica Neue", "sans-serif"]  # carried by beresta, as wide and tall as Arial
+mono = ["DejaVu Sans Mono", "Menlo", "monospace"]           # carried by beresta, the face Menlo was drawn from
 math = ["NewComputerModern Math"]   # an OpenType math font, which sets all the math; beresta carries it
 
 [typography.headings]

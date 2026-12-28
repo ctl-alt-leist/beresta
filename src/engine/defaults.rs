@@ -140,15 +140,18 @@ const LEXICON: [(&str, &str); 4] = [
     ),
 ];
 
-/// The fonts beresta carries, by file name within `defaults/`, so that math
-/// is set the same way on every device: New Computer Modern Math, which sets
-/// the default profiles' math, and TeX Gyre Pagella Math, under the GUST Font
-/// License; and STIX Two Math, under the SIL Open Font License. The last two
-/// set the math of journals' profiles, and macOS has the one and iPadOS
-/// neither. Beresta Symbols, a part of `DejaVu` Sans, holds the arrows,
-/// shapes, and dingbats the app's bars draw, which no font every device has
-/// holds.
-pub const FONTS: [(&str, &[u8]); 4] = [
+/// The fonts beresta carries, by file name within `defaults/`, so that a
+/// document is set, and breaks, the same way on every device. For math, New
+/// Computer Modern Math, which sets the default profiles' math, and TeX Gyre
+/// Pagella Math, under the GUST Font License, and STIX Two Math, under the
+/// SIL Open Font License, the last two for journals' profiles. For text,
+/// Liberation Serif and Liberation Sans, as wide and as tall as Times New
+/// Roman and Arial letter for letter, so a document breaks where it did in
+/// those, under the SIL Open Font License, and `DejaVu` Sans Mono for code,
+/// under the Bitstream Vera license; beresta's own profiles name them first. Beresta Symbols, a part
+/// of `DejaVu` Sans, holds the arrows, shapes, and dingbats the app's bars
+/// draw, which no font every device has holds.
+pub const FONTS: [(&str, &[u8]); 16] = [
     (
         "NewCMMath-Regular.otf",
         include_bytes!("../../assets/fonts/defaults/NewCMMath-Regular.otf"),
@@ -165,6 +168,54 @@ pub const FONTS: [(&str, &[u8]); 4] = [
         "BerestaSymbols.ttf",
         include_bytes!("../../assets/fonts/defaults/BerestaSymbols.ttf"),
     ),
+    (
+        "LiberationSerif-Regular.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSerif-Regular.ttf"),
+    ),
+    (
+        "LiberationSerif-Bold.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSerif-Bold.ttf"),
+    ),
+    (
+        "LiberationSerif-Italic.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSerif-Italic.ttf"),
+    ),
+    (
+        "LiberationSerif-BoldItalic.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSerif-BoldItalic.ttf"),
+    ),
+    (
+        "LiberationSans-Regular.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSans-Regular.ttf"),
+    ),
+    (
+        "LiberationSans-Bold.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSans-Bold.ttf"),
+    ),
+    (
+        "LiberationSans-Italic.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSans-Italic.ttf"),
+    ),
+    (
+        "LiberationSans-BoldItalic.ttf",
+        include_bytes!("../../assets/fonts/defaults/LiberationSans-BoldItalic.ttf"),
+    ),
+    (
+        "DejaVuSansMono.ttf",
+        include_bytes!("../../assets/fonts/defaults/DejaVuSansMono.ttf"),
+    ),
+    (
+        "DejaVuSansMono-Bold.ttf",
+        include_bytes!("../../assets/fonts/defaults/DejaVuSansMono-Bold.ttf"),
+    ),
+    (
+        "DejaVuSansMono-Oblique.ttf",
+        include_bytes!("../../assets/fonts/defaults/DejaVuSansMono-Oblique.ttf"),
+    ),
+    (
+        "DejaVuSansMono-BoldOblique.ttf",
+        include_bytes!("../../assets/fonts/defaults/DejaVuSansMono-BoldOblique.ttf"),
+    ),
 ];
 
 /// What the written-out defaults say of themselves.
@@ -173,7 +224,7 @@ const EXTERNAL_README: &str = include_str!("../../assets/profiles/external/READM
 const LEXICON_README: &str = include_str!("../../assets/lexicon/defaults/README.md");
 const LEXICON_LICENSE: &str = include_str!("../../assets/lexicon/defaults/LICENSE.md");
 const FONTS_README: &str = include_str!("../../assets/fonts/defaults/README.md");
-const FONTS_LICENSES: [(&str, &str); 3] = [
+const FONTS_LICENSES: [(&str, &str); 4] = [
     (
         "GUST-FONT-LICENSE.txt",
         include_str!("../../assets/fonts/defaults/GUST-FONT-LICENSE.txt"),
@@ -185,6 +236,10 @@ const FONTS_LICENSES: [(&str, &str); 3] = [
     (
         "DEJAVU-LICENSE.txt",
         include_str!("../../assets/fonts/defaults/DEJAVU-LICENSE.txt"),
+    ),
+    (
+        "LIBERATION-OFL.txt",
+        include_str!("../../assets/fonts/defaults/LIBERATION-OFL.txt"),
     ),
 ];
 
