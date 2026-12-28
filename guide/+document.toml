@@ -1,0 +1,9 @@
+# This guide as a beresta project: how a writer works with beresta, from a first project to the terminal. It is kept to
+# plain Markdown, so GitHub shows it as beresta does.
+
+[document]
+profile = "book"
+title = "Writing with Beresta"
+subtitle = "A guide for writers"
+authors = ["Brian Leist"]
+date = "auto"
