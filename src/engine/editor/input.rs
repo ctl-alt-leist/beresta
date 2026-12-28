@@ -334,8 +334,14 @@ impl Editor {
     }
 
     /// Pastes `pasted`. An address pasted over selected words makes them a
-    /// link to it; anything else is inserted as it is.
+    /// link to it; anything else is inserted as it is, its lines ending in
+    /// LF as a note's do.
     pub fn paste(&mut self, pasted: &str) {
+        // Windows's clipboard ends lines in CR LF; a note's text is held in
+        // the one form a file is read in.
+        let pasted =
+            crate::files::canonical_text(pasted.as_bytes()).unwrap_or_else(|| pasted.to_owned());
+        let pasted = pasted.as_str();
         let address = pasted.trim();
         let over_words =
             self.selection.ranges().iter().any(|range| {
@@ -569,6 +575,13 @@ mod tests {
         let mut plain = super::super::testing::editor("read |now");
         plain.paste("https://arxiv.org");
         assert_eq!(plain.text(), "read https://arxiv.orgnow");
+    }
+
+    #[test]
+    fn text_pasted_with_windows_line_breaks_breaks_its_lines_as_a_note_does() {
+        let mut editor = editor("Before |after");
+        editor.paste("one\r\n\r\n---\r\ntwo ");
+        assert_eq!(marked(&editor), "Before one\n\n---\ntwo |after");
     }
 
     #[test]
