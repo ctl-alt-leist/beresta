@@ -1,15 +1,18 @@
 # beresta's default fonts
 
-The fonts beresta carries with it, so that mathematics is set the same way on every device whatever
-fonts the device has: New Computer Modern Math, which sets the math of beresta's own profiles, and
-STIX Two Math and TeX Gyre Pagella Math, which set the math of the journals' profiles that ask for
-them. It is written here so it
+The fonts beresta carries with it, so that a document is set, and breaks, the same way on every
+device whatever fonts the device has: New Computer Modern Math, which sets the math of beresta's own
+profiles, and STIX Two Math and TeX Gyre Pagella Math, which set the math of the journals' profiles
+that ask for them; Liberation Serif and Liberation Sans, which set the text and headings of
+beresta's own profiles; and DejaVu Sans Mono, which sets their code. It is written here so it
 can be read and used by other programs; beresta reads its own copy, built into it, and rewrites this
 folder whenever it differs from it, so a change made here does not last.
 
-The text of a document, its headings, and its code are set in the fonts the device supplies, Times
-New Roman, Helvetica Neue, and Monaco by default, each with others after it for a device that lacks
-it. Those fonts are licensed with the system, so beresta does not carry them.
+Liberation Serif and Liberation Sans are drawn to the widths and heights of Times New Roman and
+Arial letter for letter, so a document breaks where it did when set in Times New Roman. They are by
+Red Hat, after Google's Tinos and Arimo, and are licensed under the SIL Open Font License, in
+`LIBERATION-OFL.txt`. DejaVu Sans Mono, the face Menlo was drawn from, is licensed under the
+Bitstream Vera license, in `DEJAVU-LICENSE.txt`.
 
 Fonts are found nearest first, a family in a nearer folder being taken over the same family further
 out:
