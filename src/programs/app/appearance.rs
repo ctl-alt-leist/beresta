@@ -3,6 +3,8 @@
 //! to set it at a glance, the theme's stops as swatches and the whole path as a slider; the View
 //! menu holds the same choices and steps the slider by keys.
 
+use std::path::{Path, PathBuf};
+
 use beresta::document::layout::pages::Item;
 use beresta::document::layout::units::Color;
 use beresta::document::render::screen::PAPER;
@@ -34,6 +36,14 @@ pub struct Appearance {
     pub themes: Vec<Theme>,
     /// The one in force, by its place in `themes`.
     pub theme: usize,
+    /// The name of the theme the writer chose, kept while it is not offered,
+    /// beyond the project that holds it, so that it is in force again where
+    /// it is.
+    pub chosen: Option<String>,
+    /// The configuration folder whose `themes` are offered.
+    pub config: Option<PathBuf>,
+    /// The project whose `.beresta/themes` are offered: the open file's.
+    pub project: Option<PathBuf>,
     /// Where along the slider the window rests: 0 at the theme's darkest stop, 1 at its
     /// lightest.
     pub place: f64,
@@ -59,25 +69,75 @@ impl Appearance {
         } else {
             themes
         };
-        let theme = theme
-            .and_then(|name| themes.iter().position(|theme| theme.name == name))
+        let found = theme
+            .and_then(|name| themes.iter().position(|listed| listed.name == name))
             .unwrap_or(0);
 
         Self {
             themes,
-            theme,
+            theme: found,
+            chosen: theme.map(str::to_owned),
+            config: None,
+            project: None,
             place: place.unwrap_or(1.0).clamp(0.0, 1.0),
             is_sliding: false,
         }
     }
 
-    /// The writer's themes, from the configuration folder, with the one
-    /// named `theme` in force at `place`.
+    /// The themes offered beyond any project, the writer's among them, from
+    /// the configuration folder, with the one named `theme` in force at
+    /// `place`.
     #[must_use]
     pub fn of_writer(theme: Option<&str>, place: Option<f64>) -> Self {
         let config = beresta::config::folder();
+        let mut appearance = Self::new(
+            beresta::theme::available(config.as_deref(), None),
+            theme,
+            place,
+        );
+        appearance.config = config;
 
-        Self::new(beresta::theme::available(config.as_deref()), theme, place)
+        appearance
+    }
+
+    /// Offers the themes of `project`, the open file's, in place of those of
+    /// the project before; true when the themes offered changed.
+    pub fn follow(&mut self, project: Option<&Path>) -> bool {
+        let is_new = self.project.as_deref() != project;
+        if is_new {
+            self.project = project.map(Path::to_owned);
+            self.reread();
+        }
+
+        is_new
+    }
+
+    /// Reads the themes offered again, the one chosen in force where it is
+    /// offered and beresta's own where it is not.
+    pub fn reread(&mut self) {
+        self.themes = beresta::theme::available(self.config.as_deref(), self.project.as_deref());
+        self.theme = self
+            .chosen
+            .as_deref()
+            .and_then(|name| self.themes.iter().position(|theme| theme.name == name))
+            .unwrap_or(0);
+    }
+
+    /// The name of the theme chosen, as it is remembered: the one in force
+    /// unless one chosen is not offered here.
+    #[must_use]
+    pub fn chosen(&self) -> String {
+        self.chosen
+            .clone()
+            .unwrap_or_else(|| self.theme().name.clone())
+    }
+
+    /// Puts the theme in place `n` of `themes` in force, as chosen.
+    pub fn choose(&mut self, n: usize) {
+        if let Some(theme) = self.themes.get(n) {
+            self.theme = n;
+            self.chosen = Some(theme.name.clone());
+        }
     }
 
     /// The theme in force.
@@ -135,16 +195,17 @@ impl Appearance {
         }
     }
 
-    /// Puts the theme named `name` in force.
+    /// Puts the theme named `name` in force, as chosen.
     pub fn choose_theme(&mut self, name: &str) {
         if let Some(found) = self.themes.iter().position(|theme| theme.name == name) {
-            self.theme = found;
+            self.choose(found);
         }
     }
 
-    /// The theme after the one in force, around to the first.
+    /// Puts the theme after the one in force in force, around to the first,
+    /// as chosen.
     pub fn next_theme(&mut self) {
-        self.theme = (self.theme + 1) % self.themes.len();
+        self.choose((self.theme + 1) % self.themes.len());
     }
 }
 

@@ -71,6 +71,8 @@ enum Menus {
                     runs[runs.count - 1].append(profiles)
                 case .stops:
                     runs[runs.count - 1].append(stops)
+                case .themes:
+                    runs[runs.count - 1].append(themes)
                 case .item, .mark:
                     runs[runs.count - 1].append(command(line))
                 }
@@ -109,6 +111,26 @@ enum Menus {
                     ShellView.current?.chooseStop(n)
                 }
             })
+        }
+    }
+
+    /// The themes offered, read each time the menu opens, the one in force
+    /// marked, each group after beresta's own under its heading.
+    private static var themes: UIMenuElement {
+        UIDeferredMenuElement.uncached { completion in
+            let listed = ShellView.current?.themes() ?? []
+            var groups: [(String, [UIMenuElement])] = []
+            for (n, theme) in listed.enumerated() {
+                let item = UIAction(title: theme.title, state: theme.isMarked ? .on : .off) { _ in
+                    ShellView.current?.chooseTheme(n)
+                }
+                if groups.last?.0 == theme.heading {
+                    groups[groups.count - 1].1.append(item)
+                } else {
+                    groups.append((theme.heading, [item]))
+                }
+            }
+            completion(groups.map { UIMenu(title: $0.0, options: .displayInline, children: $0.1) })
         }
     }
 

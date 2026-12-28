@@ -278,6 +278,8 @@ pub struct Shown {
     /// The stop the appearance rests on, by its place among the theme's stops, if it rests
     /// on one.
     pub appearance: Option<usize>,
+    /// The theme in force, by its place among the themes offered.
+    pub theme: usize,
 }
 
 /// What the pages on the desk are.
@@ -907,6 +909,9 @@ impl Workspace {
     /// saved first if it has changes.
     pub fn open(&mut self, path: &Path) {
         self.hide_library();
+        // A project's own themes are offered while a file of it is open.
+        let project = beresta::project::find_root(path).ok();
+        self.appearance.follow(project.as_deref());
         let is_pdf = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
@@ -1586,6 +1591,7 @@ impl Workspace {
             }),
             syncs: self.syncs,
             appearance: self.appearance.stop(),
+            theme: self.appearance.theme,
         }
     }
 
@@ -3566,6 +3572,9 @@ impl Workspace {
                     .is_some_and(|place| place.exists() != self.vault.find(&place).is_some())
         });
         let profile_changed = paths.iter().any(|path| is_profile(path));
+        if paths.iter().any(|path| is_theme(path)) {
+            self.appearance.reread();
+        }
         if tree_changed {
             self.reread_vault();
         }
@@ -4049,6 +4058,23 @@ fn is_image(path: &Path) -> bool {
 
 /// Whether `path` is a file the note's style comes from: a profile in a
 /// `.beresta/profiles` folder, or a document's `+document.toml`.
+/// Whether `path` is a project's theme, in its `.beresta/themes`.
+fn is_theme(path: &Path) -> bool {
+    let is_toml = path
+        .extension()
+        .is_some_and(|extension| extension == "toml");
+    let folder = path.parent();
+    let is_in_themes = folder
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == beresta::files::THEMES_FOLDER)
+        && folder
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == PROJECT_DIRECTORY);
+
+    is_toml && is_in_themes
+}
+
 fn is_profile(path: &Path) -> bool {
     let is_toml = path
         .extension()
@@ -4225,6 +4251,52 @@ mod tests {
             ["1. One.md", "2. Two.md"],
             "nothing moved here"
         );
+    }
+
+    #[test]
+    fn a_projects_themes_are_offered_while_its_note_is_open_and_one_chosen_returns_with_it() {
+        let (root, mut workspace) = workspace(&["Field/Field.md", "Loose.md"]);
+        let themes = root.path().join("Field/.beresta/themes");
+        std::fs::create_dir_all(&themes).expect("made");
+        let dusk = |stop: &str| {
+            format!(
+                "name = \"Dusk\"\n[[stops]]\nname = \"{stop}\"\npaper = \"#202030\"\nink = \"#e0e0f0\"\n"
+            )
+        };
+        std::fs::write(themes.join("dusk.toml"), dusk("Night")).expect("written");
+        let names = |workspace: &Workspace| -> Vec<String> {
+            workspace
+                .appearance
+                .themes
+                .iter()
+                .map(|theme| theme.name.clone())
+                .collect()
+        };
+        assert!(!names(&workspace).contains(&"Dusk".to_owned()));
+
+        workspace.open(&root.path().join("Field/Field.md"));
+        let n = names(&workspace)
+            .iter()
+            .position(|name| name == "Dusk")
+            .expect("the project's theme is offered");
+        let mut board = crate::input::tests::Held::default();
+        let _ = workspace.choose(crate::menus::Choice::Theme(n), &mut board);
+        assert_eq!(workspace.appearance.theme().name, "Dusk");
+        assert_eq!(workspace.shown().theme, n, "the menu marks it");
+
+        // Its file changed on disk is read again.
+        std::fs::write(themes.join("dusk.toml"), dusk("Deep")).expect("written");
+        workspace.take_in(&[themes.join("dusk.toml")]);
+        assert_eq!(workspace.appearance.theme().stops[0].name, "Deep");
+
+        // Beyond the project it is not offered, beresta's own stands in, and
+        // the choice is kept for the project's return.
+        workspace.open(&root.path().join("Loose.md"));
+        assert!(!names(&workspace).contains(&"Dusk".to_owned()));
+        assert_eq!(workspace.appearance.theme().name, "Beresta");
+        assert_eq!(workspace.appearance.chosen(), "Dusk");
+        workspace.open(&root.path().join("Field/Field.md"));
+        assert_eq!(workspace.appearance.theme().name, "Dusk");
     }
 
     #[test]

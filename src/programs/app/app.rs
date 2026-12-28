@@ -523,6 +523,13 @@ impl App {
                 .map(|stop| stop.name.clone())
                 .collect();
             menus.show_stops(&stops);
+            let themes: Vec<(String, beresta::theme::Source)> = workspace
+                .appearance
+                .themes
+                .iter()
+                .map(|theme| (theme.name.clone(), theme.source))
+                .collect();
+            menus.show_themes(&themes);
             menus.show(workspace.shown());
         }
     }
@@ -781,7 +788,7 @@ impl App {
             // The appearance is kept once the slider rests.
             let appearance = &workspace.appearance;
             let place = (!appearance.is_sliding).then_some(appearance.place);
-            let theme = Some(appearance.theme().name.clone());
+            let theme = Some(appearance.chosen());
             let is_appearance_changed = place.is_some()
                 && (self.remembered.appearance != place || self.remembered.theme != theme);
             is_changed = self.remembered.zoom_step != zoom_step

@@ -196,6 +196,8 @@ pub enum MenuKind {
     Profiles,
     /// The place of the theme's stops, which [`Shell::stops`] lists.
     Stops,
+    /// The place of the themes offered, which [`Shell::themes`] lists.
+    Themes,
 }
 
 /// One line of the menus, which the shell gathers into menus by their
@@ -231,6 +233,17 @@ pub struct StopLine {
     /// What it is called.
     pub title: String,
     /// Whether the slider rests on it.
+    pub is_marked: bool,
+}
+
+/// One of the themes offered, as the Theme menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ThemeLine {
+    /// Its name.
+    pub title: String,
+    /// The heading of where it is kept, empty for beresta's own.
+    pub heading: String,
+    /// Whether it is in force.
     pub is_marked: bool,
 }
 
@@ -564,6 +577,34 @@ impl Shell {
                 is_marked: resting == Some(n),
             })
             .collect()
+    }
+
+    /// The themes offered, as the Theme menu lists them.
+    #[must_use]
+    pub fn themes(&self) -> Vec<ThemeLine> {
+        let inner = self.lock();
+        let appearance = &inner.workspace.appearance;
+
+        appearance
+            .themes
+            .iter()
+            .enumerate()
+            .map(|(n, theme)| ThemeLine {
+                title: theme.name.clone(),
+                heading: theme.source.heading().to_owned(),
+                is_marked: appearance.theme == n,
+            })
+            .collect()
+    }
+
+    /// Puts the theme in place `n` of [`Shell::themes`] in force.
+    pub fn choose_theme(&self, n: u32) {
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        let _ = self
+            .lock()
+            .workspace
+            .choose(Choice::Theme(n), &mut Board(self.pasteboard.as_ref()));
+        self.remember();
     }
 
     /// Rests the appearance slider on the stop in place `n` of
@@ -919,7 +960,7 @@ impl Shell {
         // The appearance is kept once the slider rests.
         if !workspace.appearance.is_sliding {
             remembered.appearance = Some(workspace.appearance.place);
-            remembered.theme = Some(workspace.appearance.theme().name.clone());
+            remembered.theme = Some(workspace.appearance.chosen());
         }
         if remembered != inner.remembered {
             if let Some(folder) = &self.state_folder {
@@ -1093,6 +1134,7 @@ fn lines_of(path: &[String], entries: &[Entry], choices: &[Choice], lines: &mut 
             }
             Entry::Profiles => lines.push(line("", MenuKind::Profiles, 0, None)),
             Entry::Stops => lines.push(line("", MenuKind::Stops, 0, None)),
+            Entry::Themes => lines.push(line("", MenuKind::Themes, 0, None)),
         }
     }
     if lines

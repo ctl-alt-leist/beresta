@@ -230,6 +230,10 @@ impl Workspace {
                 self.appearance.rest_on(n);
                 Chosen::Done(true)
             }
+            Deed::Theme(n) => {
+                self.appearance.choose(n);
+                Chosen::Done(true)
+            }
             Deed::StepNote(forward) => {
                 self.step_note(forward);
                 Chosen::Done(true)
