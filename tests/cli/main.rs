@@ -19,6 +19,12 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// `text` with its paths' separators written `/`: the command prints a path
+/// as the system writes it, `\` on Windows.
+fn slashed(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
 #[test]
 fn move_renumbers_what_it_leaves_and_joins_and_mends_the_links() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -179,8 +185,25 @@ fn settings_shows_sets_and_resets_the_devices_folders() {
 
     let set = settings(&["--projects-folder", &folder]);
     assert!(stdout(&set).contains(&format!("Projects folder  {folder}\n")));
-    let written = std::fs::read_to_string(config.path().join("sync.toml")).expect("saved");
-    assert!(written.contains(&format!("projects = \"{folder}\"")));
+    let written: toml::Table = std::fs::read_to_string(config.path().join("sync.toml"))
+        .expect("saved")
+        .parse()
+        .expect("TOML");
+    // A folder within the home folder is written from `~`, as Windows's
+    // temporary folders are.
+    let projects_written = written
+        .get("projects")
+        .and_then(toml::Value::as_str)
+        .map(PathBuf::from)
+        .expect("the projects folder");
+    let within_home = projects_written
+        .strip_prefix("~")
+        .unwrap_or(&projects_written);
+    assert!(
+        projects.path().ends_with(within_home),
+        "{}",
+        projects_written.display()
+    );
     assert!(
         !settings(&["--sync-folder", "/no/such/folder"])
             .status
@@ -237,7 +260,7 @@ fn files_lists_the_notes_from_any_path_inside_the_project() {
 
     assert_eq!(files.lines().count(), 5);
     assert_eq!(
-        files.lines().next(),
+        files.lines().next().map(slashed).as_deref(),
         Some("The Pendulum/1. The Simple Pendulum.md")
     );
 }
@@ -352,7 +375,8 @@ fn check_fails_when_the_configuration_has_problems() {
 
     assert!(!output.status.success());
     assert!(
-        stdout(&output).contains(".beresta/profiles/article.toml: output is not read by beresta")
+        slashed(&stdout(&output))
+            .contains(".beresta/profiles/article.toml: output is not read by beresta")
     );
 }
 
@@ -425,10 +449,11 @@ fn device(place: &std::path::Path, name: &str, cloud: &std::path::Path) -> (Path
     let projects = folder.join("Beresta");
     std::fs::create_dir_all(&projects).expect("a projects folder");
     std::fs::create_dir_all(folder.join("config")).expect("a configuration folder");
+    // Literal strings, so that a Windows path's `\` is not read as an escape.
     std::fs::write(
         folder.join("config/sync.toml"),
         format!(
-            "folder = \"{}\"\nprojects = \"{}\"\n",
+            "folder = '{}'\nprojects = '{}'\n",
             cloud.display(),
             projects.display()
         ),
@@ -510,7 +535,7 @@ fn history_names_restores_and_syncs_a_project() {
         .expect("the book's object");
     std::fs::remove_file(&object).expect("held back");
     assert!(
-        stdout(&sent).starts_with("Physics/Book: sent "),
+        slashed(&stdout(&sent)).starts_with("Physics/Book: sent "),
         "{}",
         stdout(&sent)
     );

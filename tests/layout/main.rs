@@ -191,10 +191,12 @@ fn footnotes_take_their_own_line_height() {
 #[test]
 fn ligatures_are_set_unless_turned_off() {
     let glyphs = |ligatures: &str| {
-        // Helvetica Neue joins fi, as DejaVu Sans does where it is not.
+        // A system's own face that joins fi with its standard ligatures: the
+        // Mac's Helvetica Neue, Windows's Calibri, or Linux's DejaVu Sans.
+        // The faces beresta carries join it only as a discretionary one.
         let profile = format!(
             "{MARGIN}[typography]\nbody_font = \"sans\"\nligatures = \"{ligatures}\"\n\
-             [typography.fonts]\nsans = [\"Helvetica Neue\", \"DejaVu Sans\"]\n"
+             [typography.fonts]\nsans = [\"Helvetica Neue\", \"Calibri\", \"DejaVu Sans\"]\n"
         );
         pages(&profile, "fit\n")
             .iter()

@@ -21,12 +21,19 @@ fn structure() -> PathBuf {
     repository().join("tests/projects/structure")
 }
 
+/// The paths of the document's notes from the project's root, written with
+/// `/` whatever the system writes, so one list is expected everywhere.
 fn note_paths(document: &Document) -> Vec<String> {
     document
         .notes
         .iter()
-        .map(|place| place.relative.to_string_lossy().into_owned())
+        .map(|place| slashed(&place.relative.to_string_lossy()))
         .collect()
+}
+
+/// `text` with its paths' separators written `/`, as Windows's `\` is not.
+fn slashed(text: &str) -> String {
+    text.replace('\\', "/")
 }
 
 #[test]
@@ -170,7 +177,7 @@ fn the_document_owns_its_references_its_profile_and_its_own_style() {
     };
 
     let document = text(&format!(
-        "[document]\nprofile = \"article\"\nreferences = \"{}\"\n\n\
+        "[document]\nprofile = \"article\"\nreferences = '{}'\n\n\
          [style.typography]\nbase_size = \"13pt\"\n",
         library.display()
     ));
@@ -223,7 +230,10 @@ fn every_sample_note_reads_whole() {
     let (mut equations, mut figures, mut tables, mut rules) = (0, 0, 0, 0);
 
     for place in &document.notes {
-        let source = std::fs::read_to_string(document.project.root.join(&place.relative)).unwrap();
+        // Read as beresta reads a note, so a checkout with Windows line
+        // breaks reads as one without.
+        let source =
+            beresta::files::read_text(&document.project.root.join(&place.relative)).unwrap();
         for block in read_note(&source).each_block() {
             match &block.kind {
                 BlockKind::Heading { level, .. } => headings[usize::from(*level) - 1] += 1,
@@ -360,7 +370,7 @@ fn references_that_cannot_be_read_leave_citations_unresolved_and_say_so() {
         document
             .issues
             .iter()
-            .any(|issue| issue.message.contains("/nowhere/on/this/device")),
+            .any(|issue| slashed(&issue.message).contains("/nowhere/on/this/device")),
         "{:?}",
         document.issues
     );
@@ -695,7 +705,7 @@ fn names_that_depart_from_the_grammar_are_problems_unless_a_notebook_holds_them(
                 let origin = Path::new(&issue.origin)
                     .strip_prefix(root.path())
                     .map_or_else(|_| issue.origin.clone(), |path| path.display().to_string());
-                format!("{origin}: {}", issue.message)
+                format!("{}: {}", slashed(&origin), issue.message)
             })
             .collect()
     };

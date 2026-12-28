@@ -35,8 +35,7 @@ jobs:
       - run: make lint
       - run: make test
 
-  # Windows: everything must build and pass clippy; the tests run and are
-  # reported, and become required when Windows is ported.
+  # Windows: everything must build, pass clippy, and pass every test.
   windows:
     runs-on: windows-latest
     steps:
@@ -53,8 +52,7 @@ jobs:
         run: |
           export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
           cargo clippy --workspace --all-targets -- -D warnings
-      - name: Tests (reported, not yet required)
-        continue-on-error: true
+      - name: Tests
         shell: bash
         run: |
           export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
