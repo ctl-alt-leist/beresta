@@ -45,12 +45,20 @@ jobs:
           kill %2 || true
           cat app.log
           cp ~/.local/state/beresta/log.txt beresta-log.txt || true
+      # The menus drawn in the window, File open within them, as Linux has
+      # no menu bar of the system's to hold them.
+      - name: Snapshot of the menus
+        continue-on-error: true
+        run: |
+          export DISPLAY=:99
+          target/debug/beresta-app tests/projects/pendulum --menus --snapshot menus.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: linux
           path: |
             linux.png
+            menus.png
             app.log
             beresta-log.txt
 
