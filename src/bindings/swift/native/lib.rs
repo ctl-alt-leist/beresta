@@ -1017,6 +1017,11 @@ impl Shell {
             .map_or_else(Remembered::default, Remembered::load);
         let mut workspace =
             Workspace::reopened(&real(vault), size, &remembered, preferences_file, None);
+        // The app's library is built for its own tests alone, so these
+        // tests keep out of the writer's log here.
+        if cfg!(test) {
+            workspace.log = None;
+        }
         workspace.projects = Some(real(projects));
         if remembered.zoom_step.is_none() {
             workspace.zoom_to(workspace.filling_zoom_step());
