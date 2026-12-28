@@ -5160,7 +5160,12 @@ mod tests {
         pane.key(crate::note::Action::Type("!".to_owned()), Instant::now());
         std::fs::write(&note, "Written in Helix.\n").expect("written");
         workspace.take_in(std::slice::from_ref(&note));
-        let message = workspace.message.clone().unwrap_or_default();
+        // The message names the path as the system writes it, `\` on Windows.
+        let message = workspace
+            .message
+            .clone()
+            .unwrap_or_default()
+            .replace('\\', "/");
         assert!(message.contains("_outside/One.md"), "{message}");
         workspace.save();
         let saved = std::fs::read_to_string(&note).expect("read");
