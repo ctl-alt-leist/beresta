@@ -242,6 +242,10 @@ impl Workspace {
                 self.toggle_appearance_card();
                 Chosen::Done(true)
             }
+            Deed::SetDefaultView => {
+                self.set_default_view();
+                Chosen::Done(true)
+            }
             Deed::File(FileAction::Rename) => {
                 self.rename_open();
                 Chosen::Done(true)
