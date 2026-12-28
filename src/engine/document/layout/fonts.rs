@@ -781,7 +781,8 @@ mod tests {
             font_files(root.path(), is_configuration)
                 .iter()
                 .filter_map(|path| path.strip_prefix(root.path()).ok())
-                .map(|path| path.display().to_string())
+                // Written with / on every system, so Windows's \ compares.
+                .map(|path| path.display().to_string().replace('\\', "/"))
                 .collect()
         };
         assert_eq!(names(false), ["d.ttf"]);

@@ -60,4 +60,4 @@ jobs:
           export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
           export BERESTA_CONFIG_DIR="$PWD/target/no-config"
           export BERESTA_STATE_DIR="$PWD/target/no-state"
-          cargo test --workspace
+          cargo test --workspace --no-fail-fast

@@ -404,8 +404,9 @@ pub fn references_of(document: &DocumentInfo, root: &Path, folder: &Path) -> Opt
 /// of that name is there already; or the project cannot be written.
 pub fn make(projects: &Path, name: &str) -> Result<PathBuf, ProjectError> {
     let name = name.trim();
+    // A project syncs to every system, so its name is one every system keeps.
     let is_plain =
-        !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with(['.', '+', '_']);
+        !name.is_empty() && portable::fault(name).is_none() && !name.starts_with(['.', '+', '_']);
     let root = projects.join(name);
     let made = if !is_plain {
         Err(ProjectError::Unnamable(name.to_owned()))
@@ -465,20 +466,20 @@ mod tests {
     #[test]
     fn a_project_made_reads_back_titled_and_one_of_its_name_is_not_made_twice() {
         let folder = tempfile::tempdir().expect("a folder");
-        let note = make(folder.path(), " Field \"Notes\" ").expect("made");
-        let root = folder.path().join("Field \"Notes\"");
-        assert_eq!(note, root.join("Field \"Notes\".md"));
+        let note = make(folder.path(), " Field 'Notes' ").expect("made");
+        let root = folder.path().join("Field 'Notes'");
+        assert_eq!(note, root.join("Field 'Notes'.md"));
         let project = Document::open(&note, None).expect("a project");
-        assert_eq!(project.info.title.as_deref(), Some("Field \"Notes\""));
+        assert_eq!(project.info.title.as_deref(), Some("Field 'Notes'"));
         assert_eq!(
             titles::heading_of(&std::fs::read_to_string(&note).expect("read")),
-            Some("Field \"Notes\"")
+            Some("Field 'Notes'")
         );
         assert!(matches!(
-            make(folder.path(), "Field \"Notes\""),
+            make(folder.path(), "Field 'Notes'"),
             Err(ProjectError::Taken(_))
         ));
-        for bad in ["", "a/b", ".hidden", "_scratch", "+aside"] {
+        for bad in ["", "a/b", "a\"b", "a:b", ".hidden", "_scratch", "+aside"] {
             assert!(
                 matches!(make(folder.path(), bad), Err(ProjectError::Unnamable(_))),
                 "{bad:?}"
