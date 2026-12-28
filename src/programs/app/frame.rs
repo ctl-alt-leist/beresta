@@ -251,7 +251,10 @@ impl Offscreen {
     ///
     /// There is no GPU device, or Vello cannot start.
     pub fn new() -> Result<Self, FrameError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        // WGPU_BACKEND chooses the backend, as it does for the window, for a
+        // system whose default one fails.
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|error| FrameError::Device(error.to_string()))?;
