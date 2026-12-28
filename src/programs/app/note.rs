@@ -25,7 +25,7 @@ use beresta::editor::completion::Names;
 use beresta::editor::follow::{self, Destination};
 use beresta::editor::highlight::{self, Language};
 use beresta::editor::view::{KeptBlocks, NoteView, Setting, measure};
-use beresta::editor::{Command, Editor, Unit, text};
+use beresta::editor::{Command, Editor, Keyboard, Unit, text};
 use beresta::project::images::reachable_images;
 
 use crate::completing::Completing;
@@ -89,11 +89,22 @@ pub enum Action {
 }
 
 /// The action of a key: its logical key, the text it types, and the
-/// modifiers held. On Apple's systems ⌘ is the command key and ⌃ jumps;
-/// elsewhere Control is the command key and Alt jumps.
+/// modifiers held, on this system's keyboard.
 #[must_use]
 pub fn action(key: &Key, typed: Option<&str>, modifiers: Modifiers) -> Action {
-    let is_apple = cfg!(any(target_os = "macos", target_os = "ios"));
+    action_on(key, typed, modifiers, Keyboard::THIS)
+}
+
+/// The action of a key on `keyboard`. On Apple's keyboards ⌘ is the command
+/// key and ⌃ jumps; on a PC's Control is the command key and Alt jumps.
+#[must_use]
+pub fn action_on(
+    key: &Key,
+    typed: Option<&str>,
+    modifiers: Modifiers,
+    keyboard: Keyboard,
+) -> Action {
+    let is_apple = keyboard == Keyboard::Apple;
     let command = if is_apple {
         modifiers.command
     } else {
@@ -113,13 +124,22 @@ pub fn action(key: &Key, typed: Option<&str>, modifiers: Modifiers) -> Action {
         Key::Other => None,
     };
     let as_command = if jumping {
-        name.and_then(|name| Command::for_jump(name, shift))
+        name.and_then(|name| Command::for_jump(name, shift, keyboard))
     } else {
-        name.and_then(|name| Command::for_key(name, command, shift, alt))
+        name.and_then(|name| Command::for_key(name, command, shift, alt, keyboard))
     };
     let printable = typed.filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+    // AltGr, which European keyboards type @, €, and braces with, arrives
+    // on a PC as Control and Alt; the key it reports is then the character
+    // it makes, which no shortcut uses, since they take letters and digits.
+    let alt_graph = (!is_apple && modifiers.control && alt)
+        .then_some(name)
+        .flatten()
+        .filter(|key| key.chars().count() == 1 && !key.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|key| printable.unwrap_or(key).to_owned());
 
     match (name, as_command, printable) {
+        _ if alt_graph.is_some() => alt_graph.map_or(Action::Nothing, Action::Type),
         (Some("s"), _, _) if command => Action::Save,
         (Some("c"), None, _) if command => Action::Copy,
         (Some("x"), None, _) if command => Action::Cut,
@@ -1482,9 +1502,9 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn control_jumps_forward_and_with_shift_back_and_never_types() {
         let jump = |landmark, forward| Action::Run(Command::Jump { landmark, forward });
+        let action = |key: &Key, typed, held| action_on(key, typed, held, Keyboard::Apple);
         let control = Modifiers::CONTROL;
         let back = Modifiers::CONTROL | Modifiers::SHIFT;
         assert_eq!(
@@ -1507,6 +1527,47 @@ mod tests {
         assert_ne!(
             action(&Key::Character("l".into()), Some("l"), Modifiers::COMMAND),
             Action::Run(Command::BulletList)
+        );
+    }
+
+    #[test]
+    fn a_pc_keyboard_jumps_with_alt_moves_with_control_and_types_with_alt_graph() {
+        let action = |key: &str, typed, held| {
+            action_on(&Key::Character(key.into()), typed, held, Keyboard::Pc)
+        };
+        let alt = Modifiers::ALT;
+        let control = Modifiers::CONTROL;
+        assert_eq!(
+            action("m", Some("m"), alt),
+            Action::Run(Command::Jump {
+                landmark: Landmark::Equation,
+                forward: true
+            })
+        );
+        assert_eq!(action("w", Some("w"), alt), Action::Nothing);
+        assert_eq!(action("b", Some("b"), control), Action::Run(Command::Bold));
+        assert_eq!(
+            action_on(
+                &Key::Named(crate::keys::NamedKey::ArrowRight),
+                None,
+                control,
+                Keyboard::Pc
+            ),
+            Action::Run(Command::Move {
+                unit: Unit::Word,
+                forward: true,
+                extend: false
+            })
+        );
+        // AltGr, as Control and Alt, types what it makes; with a digit it
+        // stays the shortcut it is.
+        assert_eq!(
+            action("€", Some("€"), control | alt),
+            Action::Type("€".to_owned())
+        );
+        assert_ne!(
+            action("1", None, control | alt),
+            Action::Type("1".to_owned())
         );
     }
 

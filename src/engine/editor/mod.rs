@@ -35,7 +35,7 @@ use change::{Change, ChangeSet};
 use history::{EditKind, History, Step};
 use selection::{Range, Selection};
 
-pub use commands::{Command, Unit};
+pub use commands::{Command, Keyboard, Unit};
 
 /// An edit: changes to the text, the selection after them, and its kind.
 #[derive(Clone, Debug)]
