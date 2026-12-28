@@ -96,12 +96,15 @@ pub enum HistoryError {
     /// A setting was given a folder that is not one.
     #[error("{0} is not a folder")]
     NotAFolder(PathBuf),
-    /// Background sync was asked for off macOS, which alone runs it.
-    #[error("background sync is for macOS")]
-    NotOnMacos,
-    /// launchd would not start the background sync, saying this.
-    #[error("launchd would not start the background sync: {0}")]
-    Launchd(String),
+    /// Background sync was asked for on a system it is not built for.
+    #[error(
+        "background sync is not built for this system yet; `beresta sync --watch` syncs while it runs"
+    )]
+    NoBackground,
+    /// The system's starter, launchd or systemd, would not start the
+    /// background sync, saying this.
+    #[error("the system would not start the background sync: {0}")]
+    Starter(String),
     /// The folders could not be watched, the watcher saying this.
     #[error("the folders cannot be watched: {0}")]
     Watch(String),
