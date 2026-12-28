@@ -18,6 +18,7 @@ use crate::document::layout::style::{
 };
 use crate::document::layout::text::{Piece, SetLine, Setter, TextLook};
 use crate::document::layout::typography::smart_punctuation;
+use crate::document::layout::units::Color;
 use crate::document::math::layout::{MathBox, MathItem, MathSettings, Typesetter};
 use crate::document::model::{
     Block, BlockKind, CitationStyle, DocumentNote, Inline, InlineKind, Text, lone_image,
@@ -180,6 +181,10 @@ impl<'a> Flow<'a> {
     /// page, the authors are set under the first title.
     #[must_use]
     pub fn pages(mut self, entries: &[Entry], has_title_page: bool) -> (Vec<Page>, Vec<Issue>) {
+        if let Some(cover) = self.document.info.cover.as_ref().filter(|_| has_title_page) {
+            let page = self.cover_page(cover);
+            self.slices.push(Slice::TitlePage(page));
+        }
         if has_title_page && self.style.page.title_pages {
             self.title_page();
         } else {
@@ -249,19 +254,94 @@ impl<'a> Flow<'a> {
         (items, y)
     }
 
-    fn title_page(&mut self) {
+    /// The cover's page: its art alone, or its design over its image.
+    fn cover_page(&mut self, cover: &crate::project::Cover) -> Vec<Item> {
+        let directory = self.document.project.root.join(&self.document.base);
+        let root = self.document.project.root.clone();
+        let mut found = |name: &str, key: &str| {
+            let image =
+                crate::project::images::find_image(name, &directory, &root).and_then(|path| {
+                    crate::project::images::image_size(&path).map(|size| (path, size))
+                });
+            if image.is_none() {
+                self.issues.push(Issue::new(
+                    crate::files::DOCUMENT_FILE,
+                    format!("cover.{key}: no image named {name} was found"),
+                ));
+            }
+            image
+        };
+        let art = cover.art.as_deref().and_then(|name| found(name, "art"));
+        let image = cover.image.as_deref().and_then(|name| found(name, "image"));
+        let mut items: Vec<Item> = art
+            .iter()
+            .chain(image.iter().filter(|_| art.is_none()))
+            .map(|(path, size)| self.filling(path, *size))
+            .collect();
+        if art.is_none() {
+            let color = cover.color.as_deref().and_then(|written| {
+                let color = Color::parse(written);
+                if color.is_none() {
+                    self.issues.push(Issue::new(
+                        crate::files::DOCUMENT_FILE,
+                        format!("cover.color: {written} is not a color such as \"#1a3a5c\""),
+                    ));
+                }
+                color
+            });
+            let design = cover.design.as_deref().unwrap_or("classic");
+            let designed = match design {
+                "classic" => Some(self.centered_page(&self.title_lines(color), 0.3, None)),
+                "band" => Some(self.band_cover(color)),
+                "low" => Some(self.low_cover(color)),
+                _ => None,
+            };
+            if designed.is_none() {
+                self.issues.push(Issue::new(
+                    crate::files::DOCUMENT_FILE,
+                    format!(
+                        "cover.design: {design} is not a design; there are classic, band, and low"
+                    ),
+                ));
+            }
+            items.extend(designed.unwrap_or_default());
+        }
+
+        items
+    }
+
+    /// An image `size` big at `path`, as large as the page holds it, keeping
+    /// its proportions, and centered: art drawn at the page's proportions
+    /// fills it.
+    fn filling(&self, path: &Path, size: (f32, f32)) -> Item {
+        let page = self.style.page.size;
+        let scale = (page.0 / size.0).min(page.1 / size.1);
+        let drawn = (scale * size.0, scale * size.1);
+
+        Item::Image {
+            path: path.to_path_buf(),
+            origin: (0.5 * (page.0 - drawn.0), 0.5 * (page.1 - drawn.1)),
+            size: drawn,
+        }
+    }
+
+    /// The title, the subtitle, and the authors, as lines each with the size
+    /// it is spaced by, in the headings' color or `color`.
+    fn title_lines(&self, color: Option<Color>) -> Vec<(Vec<Piece>, f32)> {
         let info = &self.document.info;
         let headings = &self.style.headings;
         let look = |size: f32, font: &FontChoice| TextLook {
             font: font.clone(),
             size,
-            color: headings.color,
+            color: color.unwrap_or(headings.color),
             rise: 0.0,
             link: None,
         };
         let title = self.document.title();
-        let title_look = look(headings.title_size, &headings.font);
-        let mut lines = vec![(words(&title, &title_look), headings.title_size)];
+        let mut lines = vec![(
+            words(&title, &look(headings.title_size, &headings.font)),
+            headings.title_size,
+        )];
         if let Some(subtitle) = &info.subtitle {
             let size = 0.5 * headings.title_size;
             lines.push((words(subtitle, &look(size, &headings.font)), size));
@@ -271,6 +351,62 @@ impl<'a> Flow<'a> {
         for line in byline(&info.authors, &name_look, &affiliation_look) {
             lines.push((line, name_look.size));
         }
+
+        lines
+    }
+
+    /// The band design: a band of the headings' color across the page, a
+    /// fifth of the way down, the title and subtitle set within it in the
+    /// paper's color, or `color`, and the authors below it.
+    fn band_cover(&mut self, color: Option<Color>) -> Vec<Item> {
+        let page = self.style.page.size;
+        let band_color = self.style.headings.color;
+        let titles = 1 + usize::from(self.document.info.subtitle.is_some());
+        let mut lines = self.title_lines(Some(color.unwrap_or(Color::WHITE)));
+        lines.truncate(titles);
+        let names: Vec<(Vec<Piece>, f32)> = self.title_lines(None).split_off(titles);
+        let (top, height) = (0.2 * page.1, 0.28 * page.1);
+        let mut items = vec![Item::Fill {
+            origin: (0.0, top),
+            size: (page.0, height),
+            color: band_color,
+        }];
+        items.extend(self.centered_page(&lines, 0.29, None));
+        items.extend(self.centered_page(&names, 0.56, None));
+
+        items
+    }
+
+    /// The low design: the title flush left in the lower part of the page,
+    /// a rule above it, the subtitle and the authors after it.
+    fn low_cover(&mut self, color: Option<Color>) -> Vec<Item> {
+        let frame = self.body();
+        let lines = self.title_lines(color);
+        let rule = RuleStyle {
+            width: 1.5,
+            color: color.unwrap_or(self.style.headings.color),
+        };
+        let mut y = 0.58 * self.style.page.size.1;
+        let mut items = vec![Item::Rule {
+            from: (frame.left, y),
+            to: (frame.left + frame.width, y),
+            style: rule,
+        }];
+        y += 0.5 * lines.first().map_or(0.0, |(_, size)| *size);
+        for (pieces, size) in &lines {
+            for line in self.setter.set(pieces, frame.width, 0.0, Align::Left) {
+                y += line.ascent;
+                items.extend(line_items(line, frame.left, y));
+                y += 0.6 * size;
+            }
+            y += 0.6 * size;
+        }
+
+        items
+    }
+
+    fn title_page(&mut self) {
+        let lines = self.title_lines(None);
         let page = self.centered_page(&lines, 0.3, None);
         self.slices.push(Slice::TitlePage(page));
     }

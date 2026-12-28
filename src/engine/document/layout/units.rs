@@ -66,6 +66,13 @@ impl Color {
         blue: 0,
     };
 
+    /// White, the paper's color in print.
+    pub const WHITE: Self = Self {
+        red: 255,
+        green: 255,
+        blue: 255,
+    };
+
     /// Reads `"#1a3a5c"` or `"#abc"`.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {

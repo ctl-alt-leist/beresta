@@ -640,3 +640,106 @@ fn a_trims_margins_follow_it_and_a_left_hand_page_takes_the_outside_margin_at_it
     assert!((leftmost(&mirrored[2]) - 43.2).abs() < 0.01);
     assert!((leftmost(&mirrored[3]) - 86.4).abs() < 0.01);
 }
+
+/// The laid-out project whose `+document.toml` is `document`, holding one
+/// note and the sample's phase-plane figure as `+figures/plane.png`.
+fn covered(document: &str) -> beresta::build::LaidOut {
+    let sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/pendulum/The Pendulum");
+    let root = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir_all(root.path().join(".beresta")).expect("the anchor is made");
+    std::fs::create_dir_all(root.path().join("+figures")).expect("a figures folder");
+    std::fs::copy(
+        sample.join("+figures/phase-plane.png"),
+        root.path().join("+figures/plane.png"),
+    )
+    .expect("the figure is copied");
+    std::fs::write(root.path().join("+document.toml"), document).expect("written");
+    std::fs::write(root.path().join("1. Note.md"), "Words.\n").expect("the note is written");
+
+    lay_out(root.path(), None).expect("it lays out")
+}
+
+#[test]
+fn a_cover_comes_first_as_art_alone_or_as_a_design_over_an_image() {
+    let title = "[document]\ntitle = \"Swinging\"\nauthors = [\"A. Writer\"]\n";
+    let texts = |page: &Page| -> Vec<(String, Color)> {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { run, .. } => Some((run.text.to_string(), run.color)),
+                _ => None,
+            })
+            .collect()
+    };
+    let images = |page: &Page| {
+        page.items
+            .iter()
+            .filter(|item| matches!(item, Item::Image { .. }))
+            .count()
+    };
+
+    // Without a cover, the title page comes first, as before.
+    let plain = covered(title);
+    assert_eq!(images(&plain.pages[0]), 0);
+    let pages = plain.pages.len();
+
+    // Art is the whole cover, set alone on a page before the rest, as large
+    // as the page holds it.
+    let art = covered(&format!("{title}[cover]\nart = \"plane.png\"\n"));
+    assert!(art.issues.is_empty(), "{:?}", art.issues);
+    assert_eq!(art.pages.len(), pages + 1);
+    assert_eq!(images(&art.pages[0]), 1);
+    assert!(texts(&art.pages[0]).is_empty(), "nothing is set over art");
+    let width = art.style.page.size.0;
+    let fills_across = art.pages[0].items.iter().any(|item| {
+        matches!(item, Item::Image { origin, size, .. }
+            if origin.0.abs() < 0.01 || (size.0 - width).abs() < 0.01)
+    });
+    assert!(fills_across, "as wide or as tall as the page");
+
+    // The band design sets the title in white on a band across the page,
+    // over the image, and the authors below in the headings' color.
+    let band = covered(&format!(
+        "{title}[cover]\ndesign = \"band\"\nimage = \"plane.png\"\n"
+    ));
+    assert!(band.issues.is_empty(), "{:?}", band.issues);
+    assert_eq!(images(&band.pages[0]), 1);
+    let band_across = band.pages[0]
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Fill { size, .. } if (size.0 - width).abs() < 0.01));
+    assert!(band_across);
+    let set = texts(&band.pages[0]);
+    assert!(
+        set.iter()
+            .any(|(text, color)| text == "Swinging" && *color == Color::WHITE)
+    );
+    assert!(
+        set.iter()
+            .any(|(text, color)| text.contains("Writer") && *color != Color::WHITE)
+    );
+
+    // A design or an image that is not there is told, and the cover is
+    // set as far as it can be.
+    let wrong = covered(&format!(
+        "{title}[cover]\ndesign = \"swirl\"\nimage = \"gone.png\"\nshade = 1\n"
+    ));
+    let told: Vec<&str> = wrong
+        .issues
+        .iter()
+        .map(|issue| issue.message.as_str())
+        .collect();
+    assert!(
+        told.iter().any(|message| message.contains("swirl")),
+        "{told:?}"
+    );
+    assert!(
+        told.iter().any(|message| message.contains("gone.png")),
+        "{told:?}"
+    );
+    assert!(
+        told.iter().any(|message| message.contains("cover.shade")),
+        "{told:?}"
+    );
+}
