@@ -1869,6 +1869,16 @@ impl Workspace {
                     view,
                 });
             }
+            // A scratch or auxiliary note is outside the document, so it
+            // never has pages: said plainly, as no fault.
+            Some(Err(beresta::build::BuildError::NotInDocument(path))) => {
+                let name = path
+                    .file_stem()
+                    .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+                self.say(format!(
+                    "{name} is outside the document, so it has no pages"
+                ));
+            }
             Some(Err(error)) => {
                 self.say(format!("The pages cannot be laid out: {error}"));
             }
@@ -4427,6 +4437,29 @@ mod tests {
             workspace.title()
         );
         assert_eq!(workspace.note_path(), Some(one));
+    }
+
+    #[test]
+    fn a_scratch_note_asked_for_its_pages_is_said_to_have_none() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(root.path().join(".beresta")).expect("a project");
+        std::fs::create_dir(root.path().join("_moved")).expect("a scratch folder");
+        std::fs::write(root.path().join("1. One.md"), "One.\n").expect("written");
+        let draft = root.path().join("_moved/Draft.md");
+        std::fs::write(&draft, "Draft.\n").expect("written");
+        let mut workspace = Workspace::reopened(
+            root.path(),
+            (800.0, 600.0),
+            &crate::state::Remembered::default(),
+            None,
+            Some(&draft),
+        );
+        workspace.show_desk(Desk::Pages);
+        assert_eq!(workspace.desk_shows(), Desk::Editor);
+        assert_eq!(
+            workspace.message.as_deref(),
+            Some("Draft is outside the document, so it has no pages")
+        );
     }
 
     #[test]
