@@ -235,6 +235,24 @@ fn renderer(device: &wgpu::Device) -> Result<Renderer, FrameError> {
     .map_err(|error| FrameError::Device(error.to_string()))
 }
 
+/// `adapter`, unless it is Windows's software renderer, WARP, which a
+/// machine without a GPU offers: once a frame Vello has drawn on it is
+/// waited for, the process ends with an access violation.
+fn drawing_adapter(adapter: wgpu::Adapter) -> Result<wgpu::Adapter, FrameError> {
+    let info = adapter.get_info();
+    let is_software =
+        info.device_type == wgpu::DeviceType::Cpu && info.backend == wgpu::Backend::Dx12;
+
+    if is_software {
+        Err(FrameError::Device(format!(
+            "{} draws in software, on which Vello's frames fail",
+            info.name
+        )))
+    } else {
+        Ok(adapter)
+    }
+}
+
 /// What renders scenes into pixels, without a window: one device and one
 /// renderer for every frame, and a texture kept while the size holds.
 pub struct Offscreen {
@@ -254,7 +272,8 @@ impl Offscreen {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .map_err(|error| FrameError::Device(error.to_string()))?;
+                .map_err(|error| FrameError::Device(error.to_string()))
+                .and_then(drawing_adapter)?;
         // The device asks for the limits the adapter has, not wgpu's
         // defaults, which the iPad's simulator falls short of.
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
