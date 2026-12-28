@@ -290,7 +290,13 @@ impl App {
             }
         }
         workspace::write_defaults();
-        let workspace = Workspace::reopened(root, points(self.window_size), &self.remembered, note);
+        let workspace = Workspace::reopened(
+            root,
+            points(self.window_size),
+            &self.remembered,
+            beresta_app::preferences::Preferences::file().as_deref(),
+            note,
+        );
         self.mode = Mode::Workspace(Box::new(workspace));
         self.remember();
         self.update_title();

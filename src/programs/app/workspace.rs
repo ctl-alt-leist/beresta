@@ -489,6 +489,11 @@ pub struct Workspace {
     pub arranged: Option<Arranged>,
     /// The theme and where along its slider the window rests.
     pub appearance: crate::appearance::Appearance,
+    /// The writer's preferences, the view a note opens in among them.
+    pub preferences: crate::preferences::Preferences,
+    /// Where they are kept; a workspace without the writer's, as a test
+    /// makes, keeps them only while it is open.
+    pub preferences_file: Option<PathBuf>,
     /// The appearance card, while it is open.
     pub appearance_card: Option<crate::appearance::Card>,
 }
@@ -839,6 +844,11 @@ impl Workspace {
             tree_pressed: None,
             arranged: None,
             appearance: crate::appearance::Appearance::default(),
+            // Without the writer's preferences, a note opens to be edited.
+            preferences: crate::preferences::Preferences {
+                opening_view: crate::preferences::OpeningView::Editor,
+            },
+            preferences_file: None,
             appearance_card: None,
         };
         // A library opens to its works.
@@ -858,9 +868,12 @@ impl Workspace {
         root: &Path,
         size: (f32, f32),
         remembered: &crate::state::Remembered,
+        preferences_file: Option<&Path>,
         note: Option<&Path>,
     ) -> Self {
         let mut workspace = Self::new(root, size);
+        workspace.preferences = crate::preferences::Preferences::load(preferences_file);
+        workspace.preferences_file = preferences_file.map(Path::to_owned);
         workspace.zoom_to(remembered.zoom_step.unwrap_or(DEFAULT_ZOOM));
         workspace.spelling = Spelling::new(beresta::config::lexicon());
         workspace.spelling.is_on = remembered.spelling.unwrap_or(true);
@@ -872,7 +885,7 @@ impl Workspace {
             .map(Path::to_owned)
             .or_else(|| remembered.note_in(root));
         if let Some(note) = note {
-            workspace.open(&note);
+            workspace.open_to_read(&note);
         }
 
         workspace
@@ -929,6 +942,41 @@ impl Workspace {
                 "{name} opens in the viewer, which is still to come"
             ));
         }
+    }
+
+    /// Opens the file at `path` as the writer chose to open it, at launch or
+    /// from the tree, Quick Open, or Recent: a note in the view the
+    /// preferences name, unless the reader is showing.
+    pub fn open_to_read(&mut self, path: &Path) {
+        self.open(path);
+        let desk = self.preferences.opening_view.desk();
+        let is_open = self.note.as_ref().is_some_and(|pane| pane.path == path);
+        if is_open && self.reading.is_none() {
+            self.show_desk(desk);
+        }
+    }
+
+    /// Makes the view showing the one notes open in, kept in the writer's
+    /// preferences; the reader and the library are not views a note opens
+    /// in, and say so.
+    pub fn set_default_view(&mut self) {
+        let message = match crate::preferences::OpeningView::of(self.desk_shows()) {
+            Some(view) => {
+                self.preferences.opening_view = view;
+                let saved = self
+                    .preferences_file
+                    .clone()
+                    .map(|file| self.preferences.save(&file))
+                    .transpose();
+                match saved {
+                    Ok(_) => format!("Notes now open in {}", view.name()),
+                    Err(error) => format!("The default view could not be kept: {error}"),
+                }
+            }
+            None => "Notes open in the Editor or the Pages; choose one to make it the default"
+                .to_owned(),
+        };
+        self.say(message);
     }
 
     /// The vault's notes, by their paths within it, as a link names them.
@@ -1650,7 +1698,9 @@ impl Workspace {
                 Desk::Pages if self.note.is_some() => self.show_pages(),
                 Desk::Reader => self.toggle_reading(),
                 Desk::Library => self.toggle_library(),
-                Desk::Pages | Desk::Editor => {}
+                // The note the reader left may have opened in its pages.
+                Desk::Editor => self.paged = None,
+                Desk::Pages => {}
             }
         }
     }
@@ -1886,7 +1936,7 @@ impl Workspace {
     pub fn choose_quick_open(&mut self, n: usize) {
         let chosen = self.take_quick_open().and_then(|panel| panel.choice(n));
         if let Some(path) = chosen {
-            self.open(&path);
+            self.open_to_read(&path);
         }
     }
 
@@ -1924,7 +1974,7 @@ impl Workspace {
             offset: 0,
         });
         if let Some(path) = file {
-            self.open(&path);
+            self.open_to_read(&path);
         } else if let Some((_, note)) = first_note {
             self.open(&note);
             if self.desk_shows() != Desk::Pages {
@@ -4326,6 +4376,67 @@ mod tests {
     }
 
     #[test]
+    fn a_note_opens_in_its_pages_until_the_editor_is_set_as_the_default() {
+        let root = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(root.path().join(".beresta")).expect("a project");
+        std::fs::write(root.path().join("One.md"), "One.\n").expect("written");
+        std::fs::write(root.path().join("Two.md"), "Two.\n").expect("written");
+        let config = tempfile::tempdir().expect("a folder");
+        let file = config.path().join("app.toml");
+        let remembered = crate::state::Remembered::default();
+        let one = root.path().join("One.md");
+
+        // At launch, the note opens in its pages, where a key types nothing.
+        let mut workspace = Workspace::reopened(
+            root.path(),
+            (800.0, 600.0),
+            &remembered,
+            Some(&file),
+            Some(&one),
+        );
+        assert_eq!(workspace.desk_shows(), Desk::Pages);
+        let mut board = crate::input::tests::Held::default();
+
+        // The editor, set as the default, is kept, and the next note chosen
+        // in the tree opens in it.
+        workspace.show_desk(Desk::Editor);
+        let _ = workspace.choose(crate::menus::Choice::SetDefaultView, &mut board);
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("kept"),
+            "opening_view = \"editor\"\n"
+        );
+        workspace.press(row_named(&workspace, "Two"), false);
+        workspace.release();
+        assert_eq!(workspace.note_path(), Some(root.path().join("Two.md")));
+        assert_eq!(workspace.desk_shows(), Desk::Editor);
+
+        // Set back to the pages, a note chosen opens in them again, and the
+        // next launch reads it so.
+        workspace.show_desk(Desk::Pages);
+        let _ = workspace.choose(crate::menus::Choice::SetDefaultView, &mut board);
+        workspace.show_desk(Desk::Editor);
+        workspace.press(row_named(&workspace, "One"), false);
+        workspace.release();
+        assert_eq!(workspace.desk_shows(), Desk::Pages);
+        let again = Workspace::reopened(
+            root.path(),
+            (800.0, 600.0),
+            &remembered,
+            Some(&file),
+            Some(&one),
+        );
+        assert_eq!(again.desk_shows(), Desk::Pages);
+
+        // The reader is no view a note opens in, and the default stands.
+        workspace.show_desk(Desk::Reader);
+        let _ = workspace.choose(crate::menus::Choice::SetDefaultView, &mut board);
+        assert_eq!(
+            workspace.preferences.opening_view,
+            crate::preferences::OpeningView::Pages
+        );
+    }
+
+    #[test]
     fn chapters_alone_still_have_dividers_to_begin_the_front_matter_and_the_appendices() {
         let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md", "Loose.md", "Other.md"]);
         let gap = 0.5 * ROW + 0.5 * crate::sidebar::DIVIDER;
@@ -6518,7 +6629,7 @@ mod tests {
     fn a_vault_reopens_as_the_writer_left_it() {
         let (root, _) = workspace(&["One.md", "Two.md"]);
         let mut remembered = crate::state::Remembered::default();
-        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None);
+        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None, None);
         assert_eq!(reopened.zoom_step, DEFAULT_ZOOM);
         assert!(reopened.spelling.is_on);
         assert!(reopened.note.is_none());
@@ -6528,12 +6639,13 @@ mod tests {
         remembered
             .notes
             .insert(root.path().to_owned(), root.path().join("Two.md"));
-        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None);
+        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None, None);
         assert_eq!(reopened.zoom_step, 2);
         assert!(!reopened.spelling.is_on);
         assert_eq!(reopened.note_path(), Some(root.path().join("Two.md")));
         let one = root.path().join("One.md");
-        let reopened = Workspace::reopened(root.path(), (800.0, 600.0), &remembered, Some(&one));
+        let reopened =
+            Workspace::reopened(root.path(), (800.0, 600.0), &remembered, None, Some(&one));
         assert_eq!(reopened.note_path(), Some(one));
     }
 

@@ -25,6 +25,7 @@ pub mod menus;
 pub mod note;
 pub(crate) mod outline;
 pub(crate) mod pdf;
+pub mod preferences;
 pub(crate) mod problems;
 pub(crate) mod quick_open;
 pub(crate) mod reading;

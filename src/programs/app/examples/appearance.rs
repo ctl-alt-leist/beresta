@@ -53,7 +53,8 @@ fn main() {
         .filter_map(|(_, argument)| argument.parse().ok())
         .collect();
     std::fs::create_dir_all(&folder).expect("the folder for the stills");
-    let mut workspace = Workspace::reopened(&vault, WINDOW, &Remembered::default(), Some(&note));
+    let mut workspace =
+        Workspace::reopened(&vault, WINDOW, &Remembered::default(), None, Some(&note));
     workspace.spelling.is_on = false;
     workspace.zoom_to(workspace.zoom_step + 2);
     if let Some(profile) = option(&arguments, "--profile") {

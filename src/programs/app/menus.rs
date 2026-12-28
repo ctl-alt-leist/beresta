@@ -102,6 +102,8 @@ pub enum Deed {
     Theme(usize),
     /// Opens the appearance card, or closes it.
     ShowAppearance,
+    /// Makes the view showing the one notes open in.
+    SetDefaultView,
     /// Opens the note after the open one in its document, or the one before.
     StepNote(bool),
     /// Makes a new folder, which the writer names, and opens it as the
@@ -289,6 +291,8 @@ pub enum Choice {
     Darker,
     /// Opens the appearance card, with its slider.
     ShowAppearance,
+    /// Makes the view showing the one notes open in.
+    SetDefaultView,
     /// Opens the note after the open one in its document, or the one before.
     StepNote(bool),
 }
@@ -384,6 +388,7 @@ impl Choice {
             Self::Lighter => press("]", COMMAND),
             Self::Darker => press("[", COMMAND),
             Self::ShowAppearance => Deed::ShowAppearance,
+            Self::SetDefaultView => Deed::SetDefaultView,
             Self::StepNote(forward) => Deed::StepNote(forward),
             Self::Jump(landmark, forward) => {
                 let key = match landmark {
@@ -594,6 +599,8 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                         Mark("Editor", Choice::Desk(Desk::Editor)),
                         Mark("Pages", Choice::Desk(Desk::Pages)),
                         Mark("Reader", Choice::Desk(Desk::Reader)),
+                        Separator,
+                        Item("Set as Default", Choice::SetDefaultView),
                     ],
                 ),
                 Mark("Library", Choice::Desk(Desk::Library)),

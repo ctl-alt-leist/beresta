@@ -129,6 +129,9 @@ pub const GROUPS_FILE: &str = "+groups.toml";
 /// The device's sync settings: the folder projects sync through and where they arrive.
 pub const DEVICE_SYNC_FILE: &str = "sync.toml";
 
+/// The app's preferences on this device, in the configuration folder.
+pub const APP_FILE: &str = "app.toml";
+
 /// The folder of the writer's own themes.
 pub const THEMES_FOLDER: &str = "themes";
 

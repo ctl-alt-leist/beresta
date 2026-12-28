@@ -18,6 +18,7 @@ use beresta_app::input::{Chosen, Clipboard};
 use beresta_app::keys::{self, Modifiers, NamedKey};
 use beresta_app::menus::{Choice, Deed, Entry, Press, layout};
 use beresta_app::note::Action;
+use beresta_app::preferences::Preferences;
 use beresta_app::sidebar::Sidebar;
 use beresta_app::state::{self, Remembered};
 use beresta_app::sync::{Outcome, When};
@@ -413,6 +414,7 @@ impl Shell {
             scale,
             pasteboard,
             state::folder(),
+            Preferences::file().as_deref(),
         ))
     }
 
@@ -435,7 +437,14 @@ impl Shell {
             zoom_step,
             ..inner.remembered.clone()
         };
-        inner.workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        let preferences_file = inner.workspace.preferences_file.clone();
+        inner.workspace = Workspace::reopened(
+            &real(vault),
+            size,
+            &remembered,
+            preferences_file.as_deref(),
+            None,
+        );
         inner.workspace.projects = Some(self.projects.clone());
         if let Some(waker) = inner.waker.clone() {
             inner.workspace.set_waker(waker);
@@ -471,9 +480,9 @@ impl Shell {
             .into_owned()
     }
 
-    /// Opens the note at `path`.
+    /// Opens the note at `path`, in the view notes open in.
     pub fn open(&self, path: &str) {
-        self.lock().workspace.open(Path::new(path));
+        self.lock().workspace.open_to_read(Path::new(path));
         self.remember();
     }
 
@@ -901,11 +910,13 @@ impl Shell {
         scale: f64,
         pasteboard: Arc<dyn Pasteboard>,
         state_folder: Option<PathBuf>,
+        preferences_file: Option<&Path>,
     ) -> Self {
         let remembered = state_folder
             .as_deref()
             .map_or_else(Remembered::default, Remembered::load);
-        let mut workspace = Workspace::reopened(&real(vault), size, &remembered, None);
+        let mut workspace =
+            Workspace::reopened(&real(vault), size, &remembered, preferences_file, None);
         workspace.projects = Some(real(projects));
         if remembered.zoom_step.is_none() {
             workspace.zoom_to(workspace.filling_zoom_step());
@@ -1283,7 +1294,15 @@ mod tests {
     fn shell(vault: &Path, size: (f32, f32)) -> Shell {
         let vault = vault.to_string_lossy();
 
-        Shell::with_state(&vault, &vault, size, 2.0, Arc::new(Held::default()), None)
+        Shell::with_state(
+            &vault,
+            &vault,
+            size,
+            2.0,
+            Arc::new(Held::default()),
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -1322,6 +1341,7 @@ mod tests {
             (600.0, 400.0),
             2.0,
             Arc::new(Held::default()),
+            None,
             None,
         );
         let real = std::fs::canonicalize(projects.path()).expect("there");
@@ -1521,7 +1541,15 @@ mod tests {
             let path = vault.path().to_string_lossy();
             let held = Arc::new(Held::default());
             let size = (1200.0, 800.0);
-            Shell::with_state(&path, &path, size, 2.0, held, Some(state.path().to_owned()))
+            Shell::with_state(
+                &path,
+                &path,
+                size,
+                2.0,
+                held,
+                Some(state.path().to_owned()),
+                None,
+            )
         };
         let shell = open();
         shell.open(&note.to_string_lossy());
@@ -1595,6 +1623,8 @@ mod tests {
         let shell = shell(vault.path(), (1200.0, 800.0));
         assert!(!shell.is_editing(), "nothing open");
         shell.open(&note.to_string_lossy());
+        assert!(!shell.is_editing(), "the note opens in its pages");
+        shell.lock().workspace.show_desk(Desk::Editor);
         shell
             .lock()
             .workspace
@@ -1644,6 +1674,7 @@ mod tests {
                 2.0,
                 held,
                 Some(state.path().to_owned()),
+                None,
             )
         };
         let shell = open();
@@ -1681,6 +1712,7 @@ mod tests {
             2.0,
             Arc::new(Held::default()),
             Some(state.path().to_owned()),
+            None,
         );
         shell.open(&note.to_string_lossy());
         shell.begin(Start::NewNote);
@@ -1719,6 +1751,7 @@ mod tests {
             2.0,
             Arc::new(Held::default()),
             Some(state.path().to_owned()),
+            None,
         );
         let step = usize::try_from(shell.zoom_step()).expect("a step");
         assert_eq!(step, shell.lock().workspace.filling_zoom_step());
