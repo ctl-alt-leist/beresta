@@ -3,6 +3,11 @@
 //! it opens that as the vault, and given a note, the note in its vault.
 //! `--pages <project>` shows a document's pages as they print.
 
+// A released build on Windows is a windowed program, so no console opens
+// beside it; a debug build keeps one, for what the app says while it is
+// worked on.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod gpu;
 mod menu;

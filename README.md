@@ -54,19 +54,64 @@ on. It is young and changing quickly; [the plan](docs/1.%20Plan.md) has the orde
 
 ## Installing
 
-Beresta builds from source with Rust (stable) and [uv](https://docs.astral.sh/uv/), on macOS or Linux.
+Beresta is built from a clone of this repository, on macOS, Windows, or Linux. Every system needs
+[git](https://git-scm.com) and [Rust](https://rustup.rs) (stable, installed with rustup), and then:
 
 ```bash
-make install-app   # build the app and install it to /Applications/Beresta.app (or ~/.local/bin on Linux)
-make install       # install the beresta command with cargo
-uv sync            # build the Python package into .venv, for `import beresta`
+git clone https://github.com/ctl-alt-leist/beresta.git
+cd beresta
 ```
 
-Running `make install-app` again updates the installed app in place. On Linux, the Package workflow also builds a
-download, `beresta-<version>-linux-<arch>.tar.gz`, whose `install.sh` installs the app and the command for one user and
-whose `README.txt` names the libraries it needs. The iPad app is built with Xcode, as
+Running the install again from a newer clone updates the app in place. [uv](https://docs.astral.sh/uv/) is needed only
+for the Python package, `uv sync`, which builds it into `.venv` for `import beresta`.
+
+### macOS
+
+Apple's command line tools are needed first, `xcode-select --install`, and Xcode itself only for the iPad app, as
 [Development](docs/10.%20Development.md) describes, and [Using the iPad](docs/11.%20Using%20the%20iPad.md) shows it in
-use.
+use. Then:
+
+```bash
+make install-app   # build the app and install it to /Applications/Beresta.app, the beresta command inside it
+make install       # put the beresta command on the path, with cargo
+```
+
+An app built on its own Mac is not stopped by Gatekeeper. The first time it opens a folder in iCloud Drive, Documents,
+or Desktop, macOS asks to let Beresta reach it: allow it. Without an Apple developer identity the build is signed ad
+hoc, and macOS asks again after each new install. Background sync, when it is turned on, adds a login item, which macOS
+announces once; it is listed in System Settings ▸ General ▸ Login Items.
+
+### Windows
+
+Rust on Windows needs the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+**Desktop development with C++**, which rustup offers to install. Then, in PowerShell, from the clone:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install-app.ps1
+```
+
+PowerShell refuses scripts by default, and `-ExecutionPolicy Bypass` lets this one run, this once, without changing the
+setting. The script builds Beresta and installs it for you alone, with no administrator: the app and the `beresta`
+command in `%LOCALAPPDATA%\Programs\Beresta`, Beresta in the Start menu, and the command on your PATH in a new
+terminal. Microsoft Defender may slow the first build while it scans it. `-Uninstall` at the end of the same line takes
+it all away again, and keeps your notes and settings.
+
+### Linux
+
+The build needs these libraries and their headers:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb1-dev      # Debian, Ubuntu
+sudo dnf install gcc make pkgconf-pkg-config gtk3-devel libxkbcommon-devel wayland-devel libxcb-devel     # Fedora
+```
+
+```bash
+make install-app   # build the app and install it to ~/.local/bin, with Beresta among the applications
+```
+
+Beresta draws through Vulkan, which most desktops have (`mesa-vulkan-drivers` on Debian and Ubuntu); where the window
+will not draw, `WGPU_BACKEND=gl beresta-app` draws through OpenGL. Background sync runs as a systemd service of your own,
+with no administrator.
 
 ## Using it
 

@@ -1,8 +1,9 @@
 name: Package
 
 # Builds what a writer downloads: for Linux, a tarball of the app, the
-# beresta command, the icon, and the script that installs them. Built on
-# the oldest Ubuntu the runners offer, so it runs on older systems too.
+# beresta command, the icon, and the script that installs them, built on
+# the oldest Ubuntu the runners offer, so it runs on older systems too; and
+# on Windows, tries the script that installs from a clone.
 on:
   workflow_dispatch:
   push:
@@ -13,6 +14,8 @@ on:
       - ".github/workflows/package.yml"
       - "platforms/linux/**"
       - "tools/install-app.sh"
+      - "tools/install-app.ps1"
+      - "src/programs/app/build.rs"
 
 env:
   RUST_VERSION: "1.100.1"
@@ -68,3 +71,37 @@ jobs:
         with:
           name: ${{ env.name }}
           path: ${{ env.name }}.tar.gz
+
+  # The install from a clone, as a Windows writer runs it: the app and the
+  # command in place, the shortcut, the command on PATH, and all of it gone
+  # again with -Uninstall.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File tools\install-app.ps1 2>&1 | Tee-Object install.log
+          if (Select-String -Path install.log -Pattern "icon is not built in") { throw "no icon" }
+          $folder = Join-Path $env:LOCALAPPDATA "Programs\Beresta"
+          foreach ($program in @("beresta-app.exe", "beresta.exe")) {
+            if (-not (Test-Path (Join-Path $folder $program))) { throw "$program is missing" }
+          }
+          $link = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Beresta.lnk"
+          if (-not (Test-Path $link)) { throw "no shortcut" }
+          $path = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (-not ($path.Split(";") -contains $folder)) { throw "not on PATH: $path" }
+          & (Join-Path $folder "beresta.exe") --version
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File tools\install-app.ps1 -Uninstall
+          $folder = Join-Path $env:LOCALAPPDATA "Programs\Beresta"
+          if (Test-Path $folder) { throw "the folder is left" }
+          $path = [Environment]::GetEnvironmentVariable("Path", "User")
+          if ($path -and ($path.Split(";") -contains $folder)) { throw "left on PATH" }

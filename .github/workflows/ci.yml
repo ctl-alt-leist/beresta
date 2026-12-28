@@ -43,19 +43,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
-      - name: Clippy
-        shell: bash
-        run: |
-          export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
-          cargo clippy --workspace --all-targets -- -D warnings
+      # The same targets a Windows developer runs, from tools\make.ps1.
+      - name: Lint
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\make.ps1 lint
       - name: Tests
-        shell: bash
-        run: |
-          export PYO3_PYTHON="$PWD/.venv/Scripts/python.exe"
-          export BERESTA_CONFIG_DIR="$PWD/target/no-config"
-          export BERESTA_STATE_DIR="$PWD/target/no-state"
-          cargo test --workspace --no-fail-fast
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\make.ps1 test

@@ -43,11 +43,26 @@ install_macos() {
     cp "$BUILT" "$BUNDLE/Contents/MacOS/$EXECUTABLE"
     cp "$COMMAND" "$BUNDLE/Contents/MacOS/beresta"
     # The icon, compiled to the asset catalog macOS 26 reads and an icon set
-    # for the systems before it.
+    # for the systems before it, by actool, which comes with Xcode.
     # actool takes its paths from where it was started, not from here.
-    xcrun actool "$PWD/$ICON_DIR/AppIcon.icon" --compile "$PWD/$BUNDLE/Contents/Resources" \
-        --platform macosx --minimum-deployment-target 11.0 --app-icon AppIcon \
-        --output-partial-info-plist "$PWD/target/release/bundle/icon.plist" > /dev/null
+    if xcrun --find actool > /dev/null 2>&1; then
+        xcrun actool "$PWD/$ICON_DIR/AppIcon.icon" --compile "$PWD/$BUNDLE/Contents/Resources" \
+            --platform macosx --minimum-deployment-target 11.0 --app-icon AppIcon \
+            --output-partial-info-plist "$PWD/target/release/bundle/icon.plist" > /dev/null
+    else
+        # Without Xcode, the flat picture, as an icon set every macOS reads.
+        ICONSET="target/release/bundle/AppIcon.iconset"
+        rm -rf "$ICONSET"
+        mkdir -p "$ICONSET"
+        for SIZE in 16 32 128 256 512; do
+            DOUBLE=$((SIZE * 2))
+            sips -z "$SIZE" "$SIZE" "$ICON_DIR/icon.png" \
+                --out "$ICONSET/icon_${SIZE}x${SIZE}.png" > /dev/null
+            sips -z "$DOUBLE" "$DOUBLE" "$ICON_DIR/icon.png" \
+                --out "$ICONSET/icon_${SIZE}x${SIZE}@2x.png" > /dev/null
+        done
+        iconutil -c icns "$ICONSET" -o "$BUNDLE/Contents/Resources/AppIcon.icns"
+    fi
     cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
