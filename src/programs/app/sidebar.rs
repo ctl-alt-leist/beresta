@@ -24,6 +24,10 @@ pub const INDENT: f32 = 14.0;
 const LEAD: f32 = 22.0;
 /// The space around the rows.
 const PAD: f32 = 6.0;
+/// The room between a folder's chapters and its appendices, a rule across
+/// its middle: a row let go in its upper half follows the last chapter, in
+/// its lower half comes before the first appendix.
+pub const DIVIDER: f32 = 12.0;
 
 /// A row of the tree as shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,28 +126,48 @@ impl Sidebar {
         self.expanded.extend(folders.map(Path::to_owned));
     }
 
-    /// The top of row `n`, below the window's top, as scrolled.
+    /// The top of row `n`, below the window's top, as scrolled, a divider
+    /// before each first appendix pushing the rows after it down.
     #[must_use]
-    pub fn row_top(&self, n: usize) -> f32 {
+    pub fn row_top(&self, vault: &Vault, n: usize) -> f32 {
+        let dividers = self
+            .rows(vault)
+            .iter()
+            .take(n + 1)
+            .filter(|row| chapter_before(vault, row.node).is_some())
+            .count();
         #[allow(clippy::cast_precision_loss, reason = "rows are few")]
-        let rows = n as f32;
+        let room = n as f32 * ROW + dividers as f32 * DIVIDER;
 
-        HEADER + PAD - self.scroll + rows * ROW
+        HEADER + PAD - self.scroll + room
     }
 
     /// The place among the rows of the row a point `y` below the window's
-    /// top falls on.
+    /// top falls on; none in a divider.
     #[must_use]
     pub fn index_at(&self, vault: &Vault, y: f32) -> Option<usize> {
-        let inside = y - (HEADER + PAD) + self.scroll;
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a row's index is small and the point is below the header"
-        )]
-        let index = (y >= HEADER && inside >= 0.0).then(|| (inside / ROW).floor() as usize);
+        let count = self.rows(vault).len();
+        let index = (0..count).find(|n| {
+            let top = self.row_top(vault, *n);
+            (top..top + ROW).contains(&y)
+        });
 
-        index.filter(|index| *index < self.rows(vault).len())
+        index.filter(|_| y >= HEADER)
+    }
+
+    /// The divider a point `y` falls in, as the first appendix below it,
+    /// by its place among the rows, and whether `y` is in its upper half.
+    fn divider_at(&self, vault: &Vault, y: f32) -> Option<(usize, bool)> {
+        let rows = self.rows(vault);
+        let found = rows.iter().enumerate().find_map(|(n, row)| {
+            let top = self.row_top(vault, n);
+            let is_in = chapter_before(vault, row.node).is_some()
+                && (top - DIVIDER..top).contains(&y)
+                && y >= HEADER;
+            is_in.then_some((n, y < top - 0.5 * DIVIDER))
+        });
+
+        found
     }
 
     /// The folder whose row a point `y` below the window's top falls on,
@@ -178,7 +202,7 @@ impl Sidebar {
                 .map(|row| (index, row))
         });
         let landing = row.map(|(index, row)| {
-            let within = (point.1 - self.row_top(index)) / ROW;
+            let within = (point.1 - self.row_top(vault, index)) / ROW;
             if row.node.is_dir && (0.25..0.75).contains(&within) {
                 Landing::Into(row.node.path.clone())
             } else {
@@ -189,7 +213,28 @@ impl Sidebar {
             }
         });
 
-        landing.filter(|landing| {
+        // In a divider: after the last chapter above it, or before the
+        // first appendix below it.
+        let divided = self
+            .divider_at(vault, point.1)
+            .filter(|_| landing.is_none() && point.0 < self.width())
+            .and_then(|(n, is_upper)| {
+                let appendix = self.rows(vault).into_iter().nth(n)?.node;
+                let landed = if is_upper {
+                    Landing::Beside {
+                        path: chapter_before(vault, appendix)?.path.clone(),
+                        is_below: true,
+                    }
+                } else {
+                    Landing::Beside {
+                        path: appendix.path.clone(),
+                        is_below: false,
+                    }
+                };
+                Some(landed)
+            });
+
+        landing.or(divided).filter(|landing| {
             let onto = match landing {
                 Landing::Into(path) | Landing::Beside { path, .. } => path,
             };
@@ -229,12 +274,10 @@ impl Sidebar {
     /// Scrolls by `amount`, within what the rows need in a window `height`
     /// tall.
     pub fn scroll_by(&mut self, vault: &Vault, amount: f32, height: f32) {
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "a vault holds far fewer rows than a float counts exactly"
-        )]
-        let rows = self.rows(vault).len() as f32;
-        let most = (HEADER + 2.0 * PAD + rows * ROW - height).max(0.0);
+        let count = self.rows(vault).len();
+        // The bottom of the row after the last is where the rows end.
+        let end = self.row_top(vault, count) + self.scroll;
+        let most = (end + PAD - height).max(0.0);
         self.scroll = (self.scroll + amount).clamp(0.0, most);
     }
 
@@ -259,12 +302,22 @@ impl Sidebar {
         ];
         let rows = self.rows(vault);
         for (n, row) in rows.iter().enumerate() {
-            let top = self.row_top(n);
+            let top = self.row_top(vault, n);
             if top + ROW > HEADER && top < height {
                 items.extend(self.row_items(ui, row, top, self.hovered == Some(n)));
             }
+            let middle = top - 0.5 * DIVIDER;
+            if chapter_before(vault, row.node).is_some() && middle > HEADER && middle < height {
+                #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
+                let left = PAD + 8.0 + row.depth as f32 * INDENT + LEAD;
+                items.push(ui::fill(
+                    (left, middle - 0.5),
+                    (WIDTH - PAD - 8.0 - left, 1.0),
+                    BORDER,
+                ));
+            }
         }
-        items.extend(self.dragging_items(ui, vault, &rows, height));
+        items.extend(self.dragging_items(ui, vault, &rows));
         // The header is drawn over rows scrolled under it.
         let header_look = LabelLook::PLAIN.at_weight(600);
         items.push(ui::fill((0.0, 0.0), (WIDTH - 1.0, HEADER), CHROME));
@@ -280,37 +333,25 @@ impl Sidebar {
         items
     }
 
-    /// What a drag draws: the divider between each folder's chapters and
-    /// its appendices, where the row would land, a line between rows or the
-    /// folder marked, and a page with the row's name following the pointer.
-    fn dragging_items(&self, ui: &mut Ui, vault: &Vault, rows: &[Row], height: f32) -> Vec<Item> {
+    /// What a drag draws: where the row would land, a line between rows or
+    /// the folder marked, and a page with the row's name following the
+    /// pointer.
+    fn dragging_items(&self, ui: &mut Ui, vault: &Vault, rows: &[Row]) -> Vec<Item> {
         let mut items = Vec::new();
         if let Some(dragging) = &self.dragging {
             let accent = crate::note::CARET;
-            for (n, row) in rows.iter().enumerate() {
-                let top = self.row_top(n);
-                if is_first_appendix(vault, row.node) && top > HEADER && top < height {
-                    #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
-                    let left = PAD + 8.0 + row.depth as f32 * INDENT + LEAD;
-                    items.push(ui::fill(
-                        (left, top - 0.5),
-                        (WIDTH - PAD - left, 1.0),
-                        BORDER,
-                    ));
-                }
-            }
             let index_of = |path: &Path| rows.iter().position(|row| row.node.path == path);
             match self.landing(vault, &dragging.path, dragging.point) {
                 Some(Landing::Into(folder)) => {
                     if let Some(n) = index_of(&folder) {
-                        let top = self.row_top(n);
+                        let top = self.row_top(vault, n);
                         items.push(ui::fill((PAD, top), (WIDTH - 2.0 * PAD, ROW), ACTIVE));
                         items.extend(self.row_items(ui, &rows[n], top, false));
                     }
                 }
                 Some(Landing::Beside { path, is_below }) => {
                     if let Some(n) = index_of(&path) {
-                        let top = self.row_top(n) + if is_below { ROW } else { 0.0 };
+                        let top = self.row_top(vault, n) + if is_below { ROW } else { 0.0 };
                         #[allow(clippy::cast_precision_loss, reason = "folders nest a few deep")]
                         let left = PAD + 8.0 + rows[n].depth as f32 * INDENT;
                         items.push(ui::fill(
@@ -402,9 +443,9 @@ impl Sidebar {
     }
 }
 
-/// Whether `node` is the first appendix of its folder after a chapter, where
-/// the divider between the two is drawn.
-fn is_first_appendix(vault: &Vault, node: &Node) -> bool {
+/// The chapter just before `node` in its folder, when `node` is the first
+/// appendix after it, where the divider between the two stands.
+fn chapter_before<'a>(vault: &'a Vault, node: &Node) -> Option<&'a Node> {
     use beresta::project::roles::{Division, Role};
     let siblings = node
         .path
@@ -426,7 +467,7 @@ fn is_first_appendix(vault: &Vault, node: &Node) -> bool {
         .and_then(|place| place.checked_sub(1))
         .and_then(|before| siblings.get(before));
 
-    role(node) == Role::Appendix && before.is_some_and(|before| role(before) == Role::Chapter)
+    before.filter(|before| role(node) == Role::Appendix && role(before) == Role::Chapter)
 }
 
 #[cfg(test)]
