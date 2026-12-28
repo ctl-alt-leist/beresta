@@ -14,6 +14,7 @@ mod bar {
     use std::sync::{Arc, Mutex};
 
     use beresta::project::profile::{Collection, Listed};
+    use beresta::theme::Source;
     use beresta_app::keys::Key;
     use beresta_app::menus::{Choice, Deed, Entry, layout};
     use beresta_app::workspace::Shown;
@@ -33,6 +34,11 @@ mod bar {
         stops: Option<(Submenu, usize)>,
         stop_items: Vec<CheckMenuItem>,
         stop_names: Option<Vec<String>>,
+        themes: Option<Submenu>,
+        theme_items: Vec<(CheckMenuItem, usize)>,
+        theme_headings: Vec<MenuItem>,
+        theme_rules: Vec<PredefinedMenuItem>,
+        theme_names: Option<Vec<(String, Source)>>,
         marked: Option<Shown>,
     }
 
@@ -44,6 +50,7 @@ mod bar {
         marks: Vec<(CheckMenuItem, Choice)>,
         profiles: Option<Submenu>,
         stops: Option<(Submenu, usize)>,
+        themes: Option<Submenu>,
     }
 
     impl Menus {
@@ -140,6 +147,11 @@ mod bar {
                 stops: built.stops,
                 stop_items: Vec::new(),
                 stop_names: None,
+                themes: built.themes,
+                theme_items: Vec::new(),
+                theme_headings: Vec::new(),
+                theme_rules: Vec::new(),
+                theme_names: None,
                 marked: None,
             }
         }
@@ -224,6 +236,48 @@ mod bar {
             }
         }
 
+        /// Fills the menu of themes with `themes`, by name and where each is
+        /// kept, in the order they are offered, each group after the first
+        /// under its heading, when they differ from those it holds.
+        pub fn show_themes(&mut self, themes: &[(String, Source)]) {
+            let is_new = self.theme_names.as_deref() != Some(themes);
+            if let (true, Some(submenu)) = (is_new, &self.themes) {
+                for (item, _) in self.theme_items.drain(..) {
+                    drop(submenu.remove(&item));
+                }
+                for heading in self.theme_headings.drain(..) {
+                    drop(submenu.remove(&heading));
+                }
+                for rule in self.theme_rules.drain(..) {
+                    drop(submenu.remove(&rule));
+                }
+                let mut choices = self.choices.lock().ok();
+                if let Some(choices) = choices.as_mut() {
+                    choices.retain(|(_, choice)| !matches!(choice, Choice::Theme(_)));
+                }
+                for (n, (name, source)) in themes.iter().enumerate() {
+                    let is_first_of_group = n > 0 && themes[n - 1].1 != *source;
+                    if is_first_of_group {
+                        let rule = PredefinedMenuItem::separator();
+                        append(submenu, &rule);
+                        self.theme_rules.push(rule);
+                        let heading = MenuItem::new(source.heading(), false, None);
+                        append(submenu, &heading);
+                        self.theme_headings.push(heading);
+                    }
+                    let item = CheckMenuItem::new(name, true, false, None);
+                    if let Some(choices) = choices.as_mut() {
+                        choices.push((item.id().clone(), Choice::Theme(n)));
+                    }
+                    append(submenu, &item);
+                    self.theme_items.push((item, n));
+                }
+                self.theme_names = Some(themes.to_vec());
+                // The new items are marked afresh.
+                self.marked = None;
+            }
+        }
+
         /// Marks the items that choose what `shown` shows, and only those.
         pub fn show(&mut self, shown: Shown) {
             if self.marked != Some(shown) {
@@ -235,6 +289,9 @@ mod bar {
                 }
                 for (n, item) in self.stop_items.iter().enumerate() {
                     item.set_checked(Choice::Appearance(n).is_marked(shown).unwrap_or(false));
+                }
+                for (item, n) in &self.theme_items {
+                    item.set_checked(Choice::Theme(*n).is_marked(shown).unwrap_or(false));
                 }
                 self.marked = Some(shown);
             }
@@ -265,6 +322,7 @@ mod bar {
             Entry::Separator => append(submenu, &PredefinedMenuItem::separator()),
             Entry::Profiles => built.profiles = Some(submenu.clone()),
             Entry::Stops => built.stops = Some((submenu.clone(), submenu.items().len())),
+            Entry::Themes => built.themes = Some(submenu.clone()),
         }
     }
 
@@ -374,7 +432,7 @@ mod tests {
             .flat_map(|entry| match entry {
                 Entry::Item(text, choice) | Entry::Mark(text, choice) => vec![(*text, *choice)],
                 Entry::Menu(_, entries) => items(entries),
-                Entry::Separator | Entry::Profiles | Entry::Stops => Vec::new(),
+                Entry::Separator | Entry::Profiles | Entry::Stops | Entry::Themes => Vec::new(),
             })
             .collect()
     }

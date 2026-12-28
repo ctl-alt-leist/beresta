@@ -98,6 +98,8 @@ pub enum Deed {
     ViewDevices,
     /// Rests the appearance slider on a stop, by its place among the theme's stops.
     Appearance(usize),
+    /// Puts a theme in force, by its place among the themes offered.
+    Theme(usize),
     /// Opens the appearance card, or closes it.
     ShowAppearance,
     /// Opens the note after the open one in its document, or the one before.
@@ -279,6 +281,8 @@ pub enum Choice {
     Jump(Landmark, bool),
     /// Rests the appearance slider on a stop, by its place among the theme's stops.
     Appearance(usize),
+    /// Puts a theme in force, by its place among the themes offered.
+    Theme(usize),
     /// Moves the appearance slider a step toward light.
     Lighter,
     /// Moves the appearance slider a step toward dark.
@@ -376,6 +380,7 @@ impl Choice {
                 }
             }
             Self::Appearance(stop) => Deed::Appearance(stop),
+            Self::Theme(n) => Deed::Theme(n),
             Self::Lighter => press("]", COMMAND),
             Self::Darker => press("[", COMMAND),
             Self::ShowAppearance => Deed::ShowAppearance,
@@ -408,6 +413,7 @@ impl Choice {
             Self::Profile(n) => Some(shown.profile == Some(n)),
             Self::Sync(when) => Some(shown.syncs.when() == when),
             Self::Appearance(stop) => Some(shown.appearance == Some(stop)),
+            Self::Theme(n) => Some(shown.theme == n),
             _ => None,
         }
     }
@@ -430,6 +436,9 @@ pub enum Entry {
     /// The stops of the theme in force, the one the slider rests on marked,
     /// filled in as the theme has them.
     Stops,
+    /// The themes offered, the one in force marked, under headings of where
+    /// each is kept, filled in as they are found.
+    Themes,
     /// A line between groups of items.
     Separator,
 }
@@ -600,6 +609,8 @@ pub fn layout() -> Vec<(&'static str, Vec<Entry>)> {
                 Menu(
                     "Appearance",
                     vec![
+                        Menu("Theme", vec![Entry::Themes]),
+                        Separator,
                         Entry::Stops,
                         Separator,
                         Item("Lighter", Choice::Lighter),
@@ -762,7 +773,7 @@ mod tests {
                 Entry::Item(text, choice) => vec![(*text, *choice, false)],
                 Entry::Mark(text, choice) => vec![(*text, *choice, true)],
                 Entry::Menu(_, entries) => items(entries),
-                Entry::Separator | Entry::Profiles | Entry::Stops => Vec::new(),
+                Entry::Separator | Entry::Profiles | Entry::Stops | Entry::Themes => Vec::new(),
             })
             .collect()
     }
@@ -787,6 +798,7 @@ mod tests {
                 is_in_background: false,
             },
             appearance: Some(1),
+            theme: 2,
         };
         let marks: Vec<&str> = marked
             .iter()
@@ -796,6 +808,8 @@ mod tests {
         assert_eq!(marks, ["Outline", "Reader", "By Number"]);
         assert_eq!(Choice::Appearance(1).is_marked(shown), Some(true));
         assert_eq!(Choice::Appearance(2).is_marked(shown), Some(false));
+        assert_eq!(Choice::Theme(2).is_marked(shown), Some(true));
+        assert_eq!(Choice::Theme(0).is_marked(shown), Some(false));
         assert_eq!(Choice::Sync(When::WhileOpen).is_marked(shown), Some(true));
         assert_eq!(Choice::Sync(When::Off).is_marked(shown), Some(false));
         assert_eq!(

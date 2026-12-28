@@ -234,6 +234,17 @@ final class ShellView: UIView, UIKeyInput {
         shell?.stops() ?? []
     }
 
+    /// The themes offered, as the Theme menu lists them.
+    func themes() -> [ThemeLine] {
+        shell?.themes() ?? []
+    }
+
+    /// Puts the theme in place `n` of the Theme menu in force.
+    func chooseTheme(_ n: Int) {
+        shell?.chooseTheme(n: UInt32(n))
+        redraw()
+    }
+
     /// Rests the appearance on the stop in place `n` of the Appearance menu.
     func chooseStop(_ n: Int) {
         shell?.chooseStop(n: UInt32(n))

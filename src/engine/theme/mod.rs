@@ -17,7 +17,7 @@ pub(crate) mod color;
 pub(crate) mod tone;
 pub mod window;
 
-use crate::files::THEMES_FOLDER;
+use crate::files::{PROJECT_DIRECTORY, THEMES_FOLDER};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -130,11 +130,42 @@ struct Keyframe {
     scheme: Scheme,
 }
 
+/// Where a theme is kept, which says where it is offered: beresta's own and
+/// the classics everywhere, the writer's on every project, a project's
+/// while one of its notes is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// beresta's own.
+    Beresta,
+    /// A classic scheme built in beside it.
+    Classic,
+    /// The writer's, in the configuration folder's `themes`.
+    #[default]
+    Writer,
+    /// A project's, in its `.beresta/themes`.
+    Project,
+}
+
+impl Source {
+    /// The heading the menus list its themes under; none for beresta's own.
+    #[must_use]
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Beresta => "",
+            Self::Classic => "Classics",
+            Self::Writer => "Yours",
+            Self::Project => "This Project",
+        }
+    }
+}
+
 /// A theme: its name, its stops, and the path drawn through them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Its name, as the menus give it.
     pub name: String,
+    /// Where it is kept.
+    pub source: Source,
     /// How far the paper bows into warm tones between stops, in OKLCH chroma.
     pub warmth: f64,
     /// The least APCA contrast body text keeps anywhere along the path.
@@ -153,14 +184,17 @@ impl Theme {
     #[must_use]
     pub fn beresta() -> Self {
         // The theme is built into beresta and tested to read.
-        Self::parse(BERESTA, "beresta").unwrap_or_else(|_| {
+        let mut theme = Self::parse(BERESTA, "beresta").unwrap_or_else(|_| {
             Self::from_stops(
                 "Beresta",
                 vec![("Light".to_owned(), Scheme::PRINT)],
                 warmth(),
                 floor(),
             )
-        })
+        });
+        theme.source = Source::Beresta;
+
+        theme
     }
 
     /// The theme written in `text`, read from `origin`.
@@ -247,6 +281,7 @@ impl Theme {
             floor,
             stops,
             window: Window::default(),
+            source: Source::default(),
             runs: Vec::new(),
         };
         theme.runs = theme.keyframes();
@@ -450,18 +485,44 @@ fn hermite(x: &[f64], y: &[f64], at: f64) -> f64 {
         + (u.powi(3) - u.powi(2)) * width * tangents[n + 1]
 }
 
-/// The themes the writer has: beresta's own, then the classic schemes and those in the
-/// configuration folder's `themes/`, by name, one of the writer's standing in place of a
-/// classic of its name, skipping any that cannot be read.
+/// The themes offered: beresta's own, then the classic schemes, the writer's in the
+/// configuration folder's `themes`, and the project's in its `.beresta/themes`, each group
+/// by name. Of two by one name the nearer stands, the project's before the writer's and the
+/// writer's before a classic; none stands in for beresta's own, and a file that cannot be
+/// read is skipped.
 #[must_use]
-pub fn available(config: Option<&Path>) -> Vec<Theme> {
-    let mut themes = vec![Theme::beresta()];
+pub fn available(config: Option<&Path>, project: Option<&Path>) -> Vec<Theme> {
+    let beresta = Theme::beresta();
     let classics = CLASSICS
         .iter()
-        .filter_map(|(origin, text)| Theme::parse(text, origin).ok());
-    let mut found: Vec<Theme> = config
+        .filter_map(|(origin, text)| Theme::parse(text, origin).ok())
+        .map(|theme| (Source::Classic, theme));
+    let writers = config
         .map(|folder| folder.join(THEMES_FOLDER))
-        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .into_iter()
+        .flat_map(|folder| read_folder(&folder))
+        .map(|theme| (Source::Writer, theme));
+    let projects = project
+        .map(|root| root.join(PROJECT_DIRECTORY).join(THEMES_FOLDER))
+        .into_iter()
+        .flat_map(|folder| read_folder(&folder))
+        .map(|theme| (Source::Project, theme));
+    let mut nearest: BTreeMap<String, Theme> = BTreeMap::new();
+    for (source, mut theme) in classics.chain(writers).chain(projects) {
+        theme.source = source;
+        if theme.name != beresta.name {
+            nearest.insert(theme.name.clone(), theme);
+        }
+    }
+    let mut found: Vec<Theme> = nearest.into_values().collect();
+    found.sort_by(|one, two| (one.source, &one.name).cmp(&(two.source, &two.name)));
+
+    std::iter::once(beresta).chain(found).collect()
+}
+
+/// The themes in the files of `folder`, skipping any that cannot be read.
+fn read_folder(folder: &Path) -> Vec<Theme> {
+    std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
@@ -471,15 +532,7 @@ pub fn available(config: Option<&Path>) -> Vec<Theme> {
                 .is_some_and(|extension| extension == "toml")
         })
         .filter_map(|path| Theme::read(&path).ok())
-        .chain(classics)
-        .collect();
-    found.sort_by(|one, two| one.name.cmp(&two.name));
-    // The writer's own theme of a classic's name stands in its place.
-    found.dedup_by(|later, earlier| later.name == earlier.name);
-    found.retain(|theme| theme.name != themes[0].name);
-    themes.extend(found);
-
-    themes
+        .collect()
 }
 
 #[cfg(test)]
@@ -487,38 +540,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_classic_schemes_read_and_follow_berestas_own() {
+    fn the_classics_yours_and_the_projects_follow_berestas_and_the_nearest_of_a_name_stands() {
         for (origin, text) in CLASSICS {
             assert!(Theme::parse(text, origin).is_ok(), "{origin}");
         }
-        let config = tempfile::tempdir().expect("a folder");
-        let names = |config: &Path| -> Vec<String> {
-            available(Some(config))
+        let listed = |config: &Path, project: Option<&Path>| -> Vec<(Source, String, String)> {
+            available(Some(config), project)
                 .into_iter()
-                .map(|theme| theme.name)
+                .map(|theme| (theme.source, theme.name, theme.stops[0].name.clone()))
+                .collect()
+        };
+        let one_stop = |name: &str, stop: &str| {
+            format!(
+                "name = \"{name}\"\n[[stops]]\nname = \"{stop}\"\npaper = \"#ffffff\"\nink = \"#000000\"\n"
+            )
+        };
+        let config = tempfile::tempdir().expect("a folder");
+        let names = |config: &Path, project: Option<&Path>| -> Vec<String> {
+            listed(config, project)
+                .into_iter()
+                .map(|(_, name, _)| name)
                 .collect()
         };
         assert_eq!(
-            names(config.path()),
+            names(config.path(), None),
             ["Beresta", "Gruvbox", "Nord", "Sepia", "Solarized"]
         );
-        let folder = config.path().join(THEMES_FOLDER);
-        std::fs::create_dir_all(&folder).expect("made");
-        std::fs::write(
-            folder.join("nord.toml"),
-            "name = \"Nord\"\n[[stops]]\nname = \"Mine\"\npaper = \"#ffffff\"\nink = \"#000000\"\n",
-        )
-        .expect("written");
-        let themes = available(Some(config.path()));
-        let nord = themes
-            .iter()
-            .find(|theme| theme.name == "Nord")
-            .expect("listed");
+
+        let yours = config.path().join(THEMES_FOLDER);
+        std::fs::create_dir_all(&yours).expect("made");
+        std::fs::write(yours.join("nord.toml"), one_stop("Nord", "Mine")).expect("written");
+        std::fs::write(yours.join("sea.toml"), one_stop("Sea", "Mine")).expect("written");
+        std::fs::write(yours.join("beresta.toml"), one_stop("Beresta", "Mine")).expect("written");
+        let project = tempfile::tempdir().expect("a folder");
+        let projects = project.path().join(PROJECT_DIRECTORY).join(THEMES_FOLDER);
+        std::fs::create_dir_all(&projects).expect("made");
+        std::fs::write(projects.join("sea.toml"), one_stop("Sea", "Its")).expect("written");
+        std::fs::write(projects.join("dusk.toml"), one_stop("Dusk", "Its")).expect("written");
+        std::fs::write(projects.join("broken.toml"), "name = ").expect("written");
+
         assert_eq!(
-            nord.stops[0].name, "Mine",
-            "the writer's own stands in its place"
+            listed(config.path(), Some(project.path())),
+            [
+                (Source::Beresta, "Beresta".into(), "Dark".into()),
+                (Source::Classic, "Gruvbox".into(), "Dark".into()),
+                (Source::Classic, "Sepia".into(), "Sepia".into()),
+                (Source::Classic, "Solarized".into(), "Dark".into()),
+                (Source::Writer, "Nord".into(), "Mine".into()),
+                (Source::Project, "Dusk".into(), "Its".into()),
+                (Source::Project, "Sea".into(), "Its".into()),
+            ]
         );
-        assert_eq!(themes.len(), 5);
+        assert_eq!(
+            names(config.path(), None),
+            ["Beresta", "Gruvbox", "Sepia", "Solarized", "Nord", "Sea"],
+            "the project's are offered only with it"
+        );
     }
 
     #[test]
@@ -671,27 +748,6 @@ mod tests {
                 "bad"
             )
             .is_err()
-        );
-    }
-
-    #[test]
-    fn the_writers_themes_follow_berestas() {
-        let folder = tempfile::tempdir().expect("a temporary directory");
-        let themes = folder.path().join(THEMES_FOLDER);
-        std::fs::create_dir_all(&themes).expect("made");
-        std::fs::write(
-            themes.join("sea.toml"),
-            "name = \"Sea\"\n[[stops]]\nname = \"Sea\"\npaper = \"#e8f0f4\"\nink = \"#0b1a24\"\n",
-        )
-        .expect("written");
-        std::fs::write(themes.join("broken.toml"), "name = ").expect("written");
-        let names: Vec<String> = available(Some(folder.path()))
-            .into_iter()
-            .map(|theme| theme.name)
-            .collect();
-        assert_eq!(
-            names,
-            ["Beresta", "Gruvbox", "Nord", "Sea", "Sepia", "Solarized"]
         );
     }
 }
