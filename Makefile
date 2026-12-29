@@ -1,4 +1,4 @@
-.PHONY: build test lint format python install install-app apple tidy clean
+.PHONY: build test lint format python install install-app install-ipad apple tidy clean
 
 export PYO3_PYTHON := $(CURDIR)/.venv/bin/python
 
@@ -29,6 +29,10 @@ install:
 
 install-app:
 	tools/install-app.sh
+
+# The iPad app, built and installed on the iPad connected to this Mac.
+install-ipad:
+	tools/install-ipad.sh
 
 apple:
 	platforms/apple/build-engine.sh
