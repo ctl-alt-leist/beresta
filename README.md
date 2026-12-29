@@ -54,65 +54,66 @@ on. It is young and changing quickly; [the plan](docs/2.%20Developer%20Guide/1.%
 
 ## Installing
 
-Beresta is built from a clone of this repository, on macOS, Windows, or Linux. Every system needs
-[git](https://git-scm.com) and [Rust](https://rustup.rs) (stable, installed with rustup), and then:
+Beresta is built from a clone of this repository. Find your system below; each part is complete on its own. Running the
+install again from a newer clone updates Beresta in place.
+
+### macOS and Linux
+
+**1. Prerequisites.** [git](https://git-scm.com) and [Rust](https://rustup.rs) (stable, installed with rustup), then
+your system's build tools:
 
 ```bash
-git clone https://github.com/ctl-alt-leist/beresta.git
-cd beresta
-```
-
-Running the install again from a newer clone updates the app in place. [uv](https://docs.astral.sh/uv/) is needed only
-for the Python package, `uv sync`, which builds it into `.venv` for `import beresta`.
-
-### macOS
-
-Apple's command line tools are needed first, `xcode-select --install`, and Xcode itself only for the iPad app, as
-[Development](docs/2.%20Developer%20Guide/10.%20Development.md) describes, and [Using the iPad](docs/2.%20Developer%20Guide/11.%20Using%20the%20iPad.md) shows it in
-use. Then:
-
-```bash
-make install-app   # build the app and install it to /Applications/Beresta.app, the beresta command inside it
-make install       # put the beresta command on the path, with cargo
-```
-
-An app built on its own Mac is not stopped by Gatekeeper. The first time it opens a folder in iCloud Drive, Documents,
-or Desktop, macOS asks to let Beresta reach it: allow it. Without an Apple developer identity the build is signed ad
-hoc, and macOS asks again after each new install. Background sync, when it is turned on, adds a login item, which macOS
-announces once; it is listed in System Settings ▸ General ▸ Login Items.
-
-### Windows
-
-Rust on Windows needs the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
-**Desktop development with C++**, which rustup offers to install. Then, in PowerShell, from the clone:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\install-app.ps1
-```
-
-PowerShell refuses scripts by default, and `-ExecutionPolicy Bypass` lets this one run, this once, without changing the
-setting. The script builds Beresta and installs it for you alone, with no administrator: the app and the `beresta`
-command in `%LOCALAPPDATA%\Programs\Beresta`, Beresta in the Start menu, and the command on your PATH in a new
-terminal. Microsoft Defender may slow the first build while it scans it. `-Uninstall` at the end of the same line takes
-it all away again, and keeps your notes and settings. Background sync runs as a scheduled task of your own, with no
-administrator.
-
-### Linux
-
-The build needs these libraries and their headers:
-
-```bash
+xcode-select --install                                                                                    # macOS
 sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb1-dev      # Debian, Ubuntu
 sudo dnf install gcc make pkgconf-pkg-config gtk3-devel libxkbcommon-devel wayland-devel libxcb-devel     # Fedora
 ```
 
+**2. Install**, in a terminal:
+
 ```bash
-make install-app   # build the app and install it to ~/.local/bin, with Beresta among the applications
+git clone https://github.com/ctl-alt-leist/beresta.git
+cd beresta
+make install-app   # the app: /Applications/Beresta.app on a Mac, ~/.local/bin on Linux
+make install       # the beresta command on your path, through cargo
 ```
 
-Beresta draws through Vulkan, which most desktops have (`mesa-vulkan-drivers` on Debian and Ubuntu); where the window
-will not draw, `WGPU_BACKEND=gl beresta-app` draws through OpenGL. Background sync runs as a systemd service of your own,
-with no administrator.
+**On macOS**, an app built on its own Mac is not stopped by Gatekeeper. The first time it opens a folder in iCloud
+Drive, Documents, or Desktop, macOS asks to let Beresta reach it: allow it. Without an Apple developer identity the
+build is signed ad hoc, and macOS asks again after each new install. Background sync, when it is turned on, adds a login
+item, which macOS announces once; it is listed in System Settings ▸ General ▸ Login Items. Xcode itself is needed only
+for the iPad app, as [Development](docs/2.%20Developer%20Guide/10.%20Development.md) describes and
+[Using the iPad](docs/2.%20Developer%20Guide/11.%20Using%20the%20iPad.md) shows.
+
+**On Linux**, Beresta appears among your applications. It draws through Vulkan, which most desktops have
+(`mesa-vulkan-drivers` on Debian and Ubuntu); where the window will not draw, `WGPU_BACKEND=gl beresta-app` draws
+through OpenGL. Background sync runs as a systemd service of your own, with no administrator.
+
+### Windows
+
+**1. Prerequisites.** [git](https://git-scm.com) and [Rust](https://rustup.rs) (stable, installed with rustup). Rust on
+Windows needs the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+**Desktop development with C++**, which rustup offers to install.
+
+**2. Install**, in PowerShell:
+
+```powershell
+git clone https://github.com/ctl-alt-leist/beresta.git
+cd beresta
+powershell -ExecutionPolicy Bypass -File tools\install-app.ps1
+```
+
+The script builds Beresta and installs it for you alone, with no administrator: the app and the `beresta` command in
+`%LOCALAPPDATA%\Programs\Beresta`, Beresta in the Start menu, and the command on your PATH in a new terminal.
+PowerShell refuses scripts by default, and `-ExecutionPolicy Bypass` lets this one run, this once, without changing the
+setting. Microsoft Defender may slow the first build while it scans it. Background sync runs as a scheduled task of
+your own, with no administrator.
+
+**To uninstall**, add `-Uninstall` to the same line; your notes and settings are kept.
+
+### The Python package
+
+[uv](https://docs.astral.sh/uv/) is needed only for the Python package: `uv sync`, from the clone, builds it into
+`.venv` for `import beresta`.
 
 ## Using it
 
