@@ -21,8 +21,8 @@
 <text x="124" y="333" font-size="13" fill="#6e7781" text-anchor="start">into a few, each saying why</text>
 <path d="M 600 209 L 600 318 L 413 318" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="110" y="382" width="300" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>
-<text x="124" y="407" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">git merge --ff-only</text>
-<text x="124" y="428" font-size="13" fill="#6e7781" text-anchor="start">onto main, so its history is the branch's</text>
+<text x="124" y="407" font-size="14" fill="#6e7781" text-anchor="start" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace">a pull request</text>
+<text x="124" y="428" font-size="13" fill="#6e7781" text-anchor="start">checked, reviewed, and rebased onto main</text>
 <path d="M 260 350 L 260 379" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <path d="M 107 412 L 53 412" fill="none" stroke="#4a7ab5" stroke-width="1.6" marker-end="url(#blue)"/>
 <rect x="110" y="483" width="250" height="61" rx="6" fill="#8c959f" fill-opacity="0.10" stroke="#8c959f" stroke-width="1.2"/>

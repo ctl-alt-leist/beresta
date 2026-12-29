@@ -158,12 +158,16 @@ make build    # the beresta command and the app, in release
 make test     # the Rust tests and the Python package's
 make lint     # rustfmt, clippy (pedantic), and ruff
 make format   # rustfmt and ruff
+make tidy     # the repository's files and the branch's commits, as CI checks them
 ```
 
+On Windows, `powershell -ExecutionPolicy Bypass -File tools\make.ps1 <target>` runs the same targets.
+
 The design is in [docs/](docs/1.%20Plan.md), read in order from the plan; the docs are themselves a Beresta project and
-build into one book. How a change travels to the Mac and the iPad is in [Development](docs/10.%20Development.md), and
-the rules the code follows are in [Code Standards](docs/9.%20Code%20Standards.md). Changes are recorded in
-[CHANGELOG.md](CHANGELOG.md).
+build into one book. How a change travels from a branch through a pull request to `main` is in
+[Development](docs/10.%20Development.md), and the rules the code follows are in
+[Code Standards](docs/9.%20Code%20Standards.md); [CONTRIBUTING.md](CONTRIBUTING.md) gathers them in brief. Changes are
+recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
