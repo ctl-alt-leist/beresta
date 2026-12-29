@@ -6,7 +6,7 @@
 //!     <vault> <note> <folder> [--profile NAME] [--theme NAME] [--at TEXT] [--cursor TEXT] [--card] PLACE…
 //! ```
 //!
-//! The note is opened in a window of 1152 by 648 points at twice the usual zoom, drawn at
+//! The note is opened in the editor, in a window of 1152 by 648 points at twice the usual zoom, drawn at
 //! 1920 by 1080 pixels. `--at` scrolls `TEXT` a quarter of the way down, `--cursor` puts the
 //! cursor at the end of `TEXT` so its source shows, and `--card` opens the appearance card.
 //! Each still is named for its place, `0.50.png`.
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use beresta_app::frame::{Offscreen, draw_workspace};
 use beresta_app::state::Remembered;
-use beresta_app::workspace::Workspace;
+use beresta_app::workspace::{Desk, Workspace};
 use vello::Scene;
 
 /// The window, in points, and the still, in pixels.
@@ -56,6 +56,7 @@ fn main() {
     let mut workspace =
         Workspace::reopened(&vault, WINDOW, &Remembered::default(), None, Some(&note));
     workspace.spelling.is_on = false;
+    workspace.show_desk(Desk::Editor);
     workspace.zoom_to(workspace.zoom_step + 2);
     if let Some(profile) = option(&arguments, "--profile") {
         workspace.choose_profile(profile);
