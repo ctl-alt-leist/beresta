@@ -159,6 +159,10 @@ enum Command {
         /// Keep syncing, as soon as anything changes, until stopped.
         #[arg(long, conflicts_with_all = ["path", "status", "resolve", "background"])]
         watch: bool,
+        /// With --watch, stop when standard input closes: the app that runs
+        /// the background sync on Windows holds it open while it lives.
+        #[arg(long, hide = true, requires = "watch")]
+        until_input_closes: bool,
         /// List the conflicts left to settle in the project.
         #[arg(long, conflicts_with_all = ["resolve", "background"])]
         status: bool,
@@ -403,6 +407,7 @@ fn sync_action(command: &Command, output: &mut impl Write) -> Result<ExitCode, F
             start,
             stop,
             watch,
+            until_input_closes,
             status,
             unsynced,
             resolve,
@@ -413,7 +418,7 @@ fn sync_action(command: &Command, output: &mut impl Write) -> Result<ExitCode, F
             match (watch, status, resolve, background) {
                 _ if *start || *stop => commands::sync::start_or_stop(at, *start, output)?,
                 _ if *unsynced => commands::sync::unsynced(at, output)?,
-                (true, ..) => commands::sync::watch(output)?,
+                (true, ..) => commands::sync::watch(*until_input_closes, output)?,
                 (_, true, ..) => commands::sync::status(at, output)?,
                 (_, _, Some(file), _) => commands::sync::resolve(file, output)?,
                 (.., Some(switch)) => commands::sync::background(*switch == Switch::On, output)?,

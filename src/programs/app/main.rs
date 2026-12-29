@@ -272,7 +272,8 @@ fn main() -> ExitCode {
 
 /// Runs the `beresta` command beside the app as the background sync, `sync
 /// --watch`, with no window, appending what it says to the sync's log, and
-/// ends as it ends, so what started it can start it again. Windows's
+/// ends as it ends, so what started it can start it again; the sync ends
+/// when this does. Windows's
 /// scheduled task starts the sync this way, since the command is a console
 /// program, which would open a window of its own.
 fn sync_in_background() -> ExitCode {
@@ -287,7 +288,11 @@ fn sync_in_background() -> ExitCode {
             .ok()
     });
     let mut sync = std::process::Command::new(command.unwrap_or_else(|_| "beresta".into()));
-    sync.args(["sync", "--watch"]);
+    // The input stays open while this process lives, and the sync stops when
+    // it closes, so the sync never outlives what started it: Windows ends a
+    // task's process alone, not the processes it started.
+    sync.args(["sync", "--watch", "--until-input-closes"])
+        .stdin(std::process::Stdio::piped());
     if let Some(log) = log
         && let Ok(copy) = log.try_clone()
     {
@@ -300,7 +305,13 @@ fn sync_in_background() -> ExitCode {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         sync.creation_flags(CREATE_NO_WINDOW);
     }
-    let ended = sync.status().ok().and_then(|status| status.code());
+    let ended = sync.spawn().ok().and_then(|mut child| {
+        let held = child.stdin.take();
+        let status = child.wait().ok();
+        drop(held);
+
+        status.and_then(|status| status.code())
+    });
 
     ended
         .and_then(|code| u8::try_from(code).ok())

@@ -30,7 +30,9 @@ pub const BACKGROUND_ARGUMENT: &str = "--background-sync";
 /// This system has no background sync, or it cannot be written or started.
 pub fn set_background(is_on: bool, program: &Path) -> Result<String, HistoryError> {
     let program = if is_on {
-        Some(fs::canonicalize(program).map_err(|source| HistoryError::io(program, source))?)
+        let whole =
+            fs::canonicalize(program).map_err(|source| HistoryError::io(program, source))?;
+        Some(without_verbatim(&whole))
     } else {
         None
     };
@@ -43,6 +45,22 @@ pub fn set_background(is_on: bool, program: &Path) -> Result<String, HistoryErro
         (System::Windows, Some(task), Some(log)) => set_task(&task, program.as_deref(), &log),
         _ => Err(HistoryError::NoBackground),
     }
+}
+
+/// `path` without the `\\?\` that Windows puts before a whole path made
+/// canonical, where it names a drive, so the path reads as a writer writes
+/// it; a network path keeps it.
+fn without_verbatim(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let rest = text.strip_prefix(r"\\?\").filter(|rest| {
+        let mut characters = rest.chars();
+        characters
+            .next()
+            .is_some_and(|drive| drive.is_ascii_alphabetic())
+            && characters.next() == Some(':')
+    });
+
+    rest.map_or_else(|| path.to_path_buf(), PathBuf::from)
 }
 
 /// Writes and starts the Mac's login agent at `agent` running `program`, or,
@@ -440,6 +458,12 @@ mod tests {
         ));
         assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(xml.contains("<RestartOnFailure>"));
+        assert_eq!(
+            without_verbatim(Path::new(r"\\?\C:\Users\w\beresta.exe")),
+            PathBuf::from(r"C:\Users\w\beresta.exe")
+        );
+        let network = Path::new(r"\\?\UNC\server\share\beresta.exe");
+        assert_eq!(without_verbatim(network), network);
         let bytes = utf16("<a>");
         assert_eq!(bytes, [0xFF, 0xFE, b'<', 0, b'a', 0, b'>', 0]);
     }
