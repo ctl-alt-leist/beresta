@@ -11,8 +11,20 @@ env:
   RUST_VERSION: "1.100.1"
 
 jobs:
+  # The repository holds the project's files alone, in one form, and a pull
+  # request's commits are folded: tools/tidy.sh, which make tidy runs too.
+  tidy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Files and commits
+        run: tools/tidy.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha || github.sha }}"
+
   # Linux and macOS: lint and every test, through the Makefile.
   unix:
+    name: tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +49,7 @@ jobs:
 
   # Windows: everything must build, pass clippy, and pass every test.
   windows:
+    name: tests (windows-latest)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

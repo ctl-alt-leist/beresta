@@ -1,4 +1,4 @@
-.PHONY: build test lint format python install install-app apple clean
+.PHONY: build test lint format python install install-app apple tidy clean
 
 export PYO3_PYTHON := $(CURDIR)/.venv/bin/python
 
@@ -33,6 +33,11 @@ install-app:
 apple:
 	platforms/apple/build-engine.sh
 	cd platforms/apple && xcodegen generate --quiet
+
+# The check CI runs on a pull request: only the project's files, in one
+# form, and the branch's commits folded.
+tidy:
+	tools/tidy.sh origin/main HEAD
 
 clean:
 	cargo clean

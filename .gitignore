@@ -26,14 +26,39 @@ __pycache__/
 xcuserdata/
 DerivedData/
 
-# Editors and systems
+# What editors, assistants, and systems keep for themselves belongs to the
+# person, not the project. The common ones are here; anything else a tool
+# makes goes in your own global ignore file (git config core.excludesFile).
 .DS_Store
 ._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
 .idea/
 .vscode/
+.vs/
+.fleet/
+.zed/
+.helix/
+.history/
+*.code-workspace
+*.sublime-*
 *.swp
+*.swo
 *~
-
-# Working notes for an assistant, kept on this machine
+*.orig
+*.rej
 CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
 .claude/
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+.continue/
+.github/copilot-instructions.md
