@@ -10,7 +10,7 @@ derived="$root/target/apple/derived"
 app="$derived/Build/Products/Debug-iphoneos/Beresta.app"
 
 device="${IPAD:-$(xcrun devicectl list devices 2>/dev/null \
-    | awk '/iPad/ && /physical/ && /available/' \
+    | awk '/iPad/ && /physical/ && / available/' \
     | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}' | head -n 1 || true)}"
 if [[ -z "$device" ]]; then
     echo "No iPad is available: connect it and unlock it, or name it with IPAD=<id>." >&2
