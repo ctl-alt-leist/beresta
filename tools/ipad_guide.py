@@ -1,9 +1,11 @@
 """Marks the iPad guide's screenshots with numbered callouts, into docs/+figures.
 
 The home screen is taken in the iPad simulator, which draws SwiftUI; the editor is not, as the simulator lacks a Metal
-feature every iPad has, so it is the Mac app's own drawing of the same workspace at an iPad's size in points:
+feature every iPad has, so it is the Mac app's own drawing of the same workspace at an iPad's size in points. The note
+is the sample paper, from a copy of `docs/+samples/Hilbert Space as a Phase Space` given a `.beresta/` of its own, so
+its profile is read, with `opening_view = "editor"` in the app's settings:
 
-    beresta-app "tests/projects/pendulum/The Pendulum/1. The Simple Pendulum.md" --size 1194x810 --snapshot note.png
+    beresta-app "<copy>/Hilbert Space as a Phase Space.md" --size 1194x810 --snapshot note.png
     beresta-app "…the same note…" --size 1194x810 --paged --snapshot pages.png
 
 Run it with `uv run --with pillow python tools/ipad_guide.py <folder of home.png, note.png, pages.png>`. Each callout is
@@ -41,12 +43,12 @@ SCREENS = {
         2,
         [
             (1, (249, 58), (249, 58)),
-            (2, (240, 128), (240, 128)),
+            (2, (252, 128), (252, 128)),
             (3, (294, 58), (294, 58)),
             (4, (339, 58), (339, 58)),
             (5, (1134, 58), (1134, 58)),
             (6, (1174, 58), (1174, 58)),
-            (7, (470, 155), (470, 155)),
+            (7, (455, 148), (455, 148)),
             (8, (291, 782), (291, 760)),
             (9, (322, 782), (345, 750)),
             (10, (1100, 782), (1100, 760)),
