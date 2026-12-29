@@ -28,19 +28,19 @@ Old East Slavic, in early Cyrillic letters:
 
 - **A project is a folder.** A directory holding `.beresta/` is a project. Its outline (parts, chapters, appendices,
   front matter) comes from the names in its file tree, and `+document.toml` says what the document is. Any program can
-  edit the files, and Beresta sees the change at once. See [Projects](docs/3.%20Projects.md).
+  edit the files, and Beresta sees the change at once. See [Projects](docs/2.%20Developer%20Guide/3.%20Projects.md).
 - **The source is Markdown** with math, figures, numbered equations, references, and citations, and nothing else
-  added without need. See [Source Format](docs/4.%20Source%20Format.md).
+  added without need. See [Source Format](docs/2.%20Developer%20Guide/4.%20Source%20Format.md).
 - **Profiles set the look.** Every visual value is a TOML key, and a profile sets them for a kind of document: Beresta's
   own article and book, and a library of journals' (Physical Review, JHEP, SciPost, Quantum, and others), each read from
-  its LaTeX class. See [Presentation](docs/6.%20Presentation.md).
+  its LaTeX class. See [Presentation](docs/2.%20Developer%20Guide/6.%20Presentation.md).
 - **History and sync are built in.** Each project keeps its own history on every device and syncs through a folder a
   cloud drive mirrors, with no server to run. The projects stay wherever the writer keeps them, out of iCloud; only their
   histories pass through iCloud Drive › Beresta, to the Mac and the iPad alike. See
-  [History and Sync](docs/8.%20History%20and%20Sync.md).
+  [History and Sync](docs/2.%20Developer%20Guide/8.%20History%20and%20Sync.md).
 - **A library to read and cite from.** The papers and books a writer reads are kept in one library folder, searched by
   words and tags and gathered into groups, opened to read, and cited into a note, its entry copied into the project. It
-  syncs as a project does. See [The Library](docs/12.%20The%20Library.md).
+  syncs as a project does. See [The Library](docs/2.%20Developer%20Guide/12.%20The%20Library.md).
 
 A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, is in `docs/+samples/`: its
 [source](docs/+samples/Hilbert%20Space%20as%20a%20Phase%20Space/Hilbert%20Space%20as%20a%20Phase%20Space.md) and the
@@ -50,7 +50,7 @@ A sample article written and set in Beresta, *Hilbert Space as a Phase Space*, i
 
 Beresta is meant to be the one place a scientist writes: notes that grow into papers and books, set to the standard of
 TeX without leaving the page, kept in plain files that outlast any program, and in step across every device they work
-on. It is young and changing quickly; [the plan](docs/1.%20Plan.md) has the order of work and where it stands.
+on. It is young and changing quickly; [the plan](docs/2.%20Developer%20Guide/1.%20Plan.md) has the order of work and where it stands.
 
 ## Installing
 
@@ -68,7 +68,7 @@ for the Python package, `uv sync`, which builds it into `.venv` for `import bere
 ### macOS
 
 Apple's command line tools are needed first, `xcode-select --install`, and Xcode itself only for the iPad app, as
-[Development](docs/10.%20Development.md) describes, and [Using the iPad](docs/11.%20Using%20the%20iPad.md) shows it in
+[Development](docs/2.%20Developer%20Guide/10.%20Development.md) describes, and [Using the iPad](docs/2.%20Developer%20Guide/11.%20Using%20the%20iPad.md) shows it in
 use. Then:
 
 ```bash
@@ -125,7 +125,7 @@ beresta sync --background on   # and keep them in step from login on
 beresta-app <folder>           # open a folder in the app, where beresta-app is on the path
 ```
 
-[Writing with Beresta](guide/1.%20Getting%20Started.md), in `guide/`, is the guide for writers: a first project, the
+The [User Guide](docs/1.%20User%20Guide/1.%20Getting%20Started.md), the first half of `docs/`, is for writers: a first project, the
 source format, the app, profiles, history and sync, the library, the iPad, and the terminal.
 
 <details>
@@ -163,10 +163,10 @@ make tidy     # the repository's files and the branch's commits, as CI checks th
 
 On Windows, `powershell -ExecutionPolicy Bypass -File tools\make.ps1 <target>` runs the same targets.
 
-The design is in [docs/](docs/1.%20Plan.md), read in order from the plan; the docs are themselves a Beresta project and
+The design is in the [Developer Guide](docs/2.%20Developer%20Guide/1.%20Plan.md), the second half of `docs/`, read in order from the plan; the docs are themselves a Beresta project and
 build into one book. How a change travels from a branch through a pull request to `main` is in
-[Development](docs/10.%20Development.md), and the rules the code follows are in
-[Code Standards](docs/9.%20Code%20Standards.md); [CONTRIBUTING.md](CONTRIBUTING.md) gathers them in brief. Changes are
+[Development](docs/2.%20Developer%20Guide/10.%20Development.md), and the rules the code follows are in
+[Code Standards](docs/2.%20Developer%20Guide/9.%20Code%20Standards.md); [CONTRIBUTING.md](CONTRIBUTING.md) gathers them in brief. Changes are
 recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## License

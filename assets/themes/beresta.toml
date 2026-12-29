@@ -9,7 +9,7 @@
 #
 # The stops are listed from dark to light and placed evenly along the slider. Between two of
 # one polarity the path is smooth; between dark paper and light it turns over at one seam
-# (see docs/13. Themes.md). A theme may list any number of stops, each named in one word.
+# (see docs/2. Developer Guide/13. Themes.md). A theme may list any number of stops, each named in one word.
 
 name = "Beresta"
 warmth = 0.045          # how far the paper bows into warm tones between stops, in OKLCH chroma

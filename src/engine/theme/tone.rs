@@ -5,7 +5,7 @@
 //! APCA, so a caption three-quarters as strong as body text in print is three-quarters as
 //! strong on any paper, whichever way round the scheme is. Its hue is kept, its chroma scaled
 //! by the scheme, and the neutral it sits on takes the tint of the paper and the ink, so grays
-//! belong to the paper they are on. `docs/13. Themes.md` draws why.
+//! belong to the paper they are on. `docs/2. Developer Guide/13. Themes.md` draws why.
 
 use crate::document::layout::units::Color;
 use crate::theme::color::{

@@ -1,5 +1,5 @@
 //! Renders a note as the app shows it at places along the appearance slider, one PNG each,
-//! without a window: the stills `docs/+code/figures.py` lays out for `docs/13. Themes.md`.
+//! without a window: the stills `docs/+code/figures.py` lays out for `docs/2. Developer Guide/13. Themes.md`.
 //!
 //! ```bash
 //! cargo run --release -p beresta-app --example appearance -- \

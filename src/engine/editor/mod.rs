@@ -1,6 +1,6 @@
 //! The editor: text, selection, undo, input, and the live-preview rules,
 //! as state that can be driven and tested without a window. See
-//! `docs/7. Editor.md`.
+//! `docs/2. Developer Guide/7. Editor.md`.
 //!
 //! [`Editor`] holds one note's text, its selection, its history, and its
 //! syntax tree. Every edit goes through [`Editor::dispatch`], which maps the

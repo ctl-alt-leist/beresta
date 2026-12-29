@@ -1,4 +1,4 @@
-"""The figures of `docs/13. Themes.md`, drawn from the theme the app builds in.
+"""The figures of `docs/2. Developer Guide/13. Themes.md`, drawn from the theme the app builds in.
 
     uv run python figures.py [STILLS]
 

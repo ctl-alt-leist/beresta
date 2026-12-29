@@ -1,5 +1,5 @@
 //! The source format's shared cases, run against the engine. Each JSON file
-//! here pins one rule of `docs/4. Source Format.md`.
+//! here pins one rule of `docs/2. Developer Guide/4. Source Format.md`.
 
 mod format;
 mod image_lookup;
