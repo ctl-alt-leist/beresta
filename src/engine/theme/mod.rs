@@ -11,7 +11,7 @@
 //! where the two are equally light. There it has a seam: each side runs from its stop toward the
 //! other's paper for as long as its own ink stays legible, at least `floor` of APCA contrast,
 //! and the slider crosses from the last legible scheme of one polarity to the first of the
-//! other. `docs/13. Themes.md` sets out the reasoning, and `docs/+code/` draws it.
+//! other. `docs/2. Developer Guide/13. Themes.md` sets out the reasoning, and `docs/+code/` draws it.
 
 pub(crate) mod color;
 pub(crate) mod tone;

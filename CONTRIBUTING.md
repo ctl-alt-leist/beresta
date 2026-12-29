@@ -1,10 +1,11 @@
 # Contributing
 
-Beresta is developed in the open by a small group, with its owner reviewing every change. The documentation in
-[docs/](docs/1.%20Plan.md) is the guide to working on it, read in order from [the plan](docs/1.%20Plan.md), which holds
-the decisions made, the order of work, and where it stands. Two of its documents govern every change:
-[Code Standards](docs/9.%20Code%20Standards.md), the principles and rules the code and its writing follow, and
-[Development](docs/10.%20Development.md), the path a change takes. In brief:
+Beresta is developed in the open by a small group, with its owner reviewing every change. The
+[Developer Guide](docs/2.%20Developer%20Guide/1.%20Plan.md), the second half of `docs/`, is the guide to working on it,
+read in order from the plan, which holds the decisions made, the order of work, and where it stands. Two of its chapters
+govern every change: [Code Standards](docs/2.%20Developer%20Guide/9.%20Code%20Standards.md), the principles and rules
+the code and its writing follow, and [Development](docs/2.%20Developer%20Guide/10.%20Development.md), the path a change
+takes. In brief:
 
 - **A branch for each piece of work**, named for it and cut from `main`, which moves only by merging a pull request.
 

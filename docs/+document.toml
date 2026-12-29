@@ -1,9 +1,9 @@
-# These documents as a beresta project: the plan, the design, and how beresta is built. They are kept
-# to plain Markdown, so GitHub shows them as beresta does.
+# These documents as a beresta project: the User Guide, for writers, and the Developer Guide, the plan, the design,
+# and how beresta is built. They are kept to plain Markdown, so GitHub shows them as beresta does.
 
 [document]
 profile = "book"
-title = "beresta"
-subtitle = "The plan, the design, and how it is built"
+title = "Beresta"
+subtitle = "How to write with it, and how it is built"
 authors = ["Brian Leist"]
 date = "auto"

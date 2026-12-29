@@ -10,7 +10,7 @@ font and its text face in its own `.beresta/fonts/`, so the page shows exactly
 those fonts whatever this machine has installed, and `sample.md` is built
 through beresta's default profile with the project's fonts laid over it. The
 pages are joined into one book, a bookmark to each font, and a table of them
-is printed for `docs/6. Presentation.md`.
+is printed for `docs/2. Developer Guide/6. Presentation.md`.
 
 Run from the repository root, with the network the first time:
 

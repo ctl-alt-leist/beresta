@@ -6,7 +6,7 @@
 # says what a font's own names leave out.
 #
 # `tools/fonts/specimens.py` fetches the packages, sets `sample.md` in each, and
-# writes the book; `docs/6. Presentation.md` lists the fonts with their pages.
+# writes the book; `docs/2. Developer Guide/6. Presentation.md` lists the fonts with their pages.
 
 [[font]]
 name = "New Computer Modern Math, with Times New Roman"
