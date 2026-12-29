@@ -6,11 +6,12 @@
 /// What a name is to the document's outline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Before the body: `i.`, `ii.`, `0.`, or a name containing "front matter".
+    /// Before the body: `i.`, `ii.`, or a name containing "front matter".
     FrontMatter,
     /// A Part, set on a divider page: an uppercase Roman numeral, `II.`.
     Part,
-    /// A chapter, or inside a chapter a sub-chapter: an Arabic numeral, `3.`.
+    /// A chapter, or inside a chapter a sub-chapter: an Arabic numeral, `3.`,
+    /// counted from `1.`, or from `0.` when there is one.
     Chapter,
     /// An appendix, lettered: `a.`, `B.`, or a name containing "appendix".
     Appendix,
@@ -105,7 +106,6 @@ impl Reading {
         let lower = trimmed.to_lowercase();
         let numeral = Numeral::of(trimmed);
         let reading = match numeral {
-            Some(Numeral { text: "0", .. }) => Self::settled(Role::FrontMatter, 0, None),
             _ if lower.contains("front matter") => Self::settled(Role::FrontMatter, 0, None),
             _ if lower.contains("appendi") => {
                 let letter = numeral.and_then(Numeral::single_letter);
@@ -192,8 +192,9 @@ fn letter_number(letter: char) -> u32 {
     u32::from(letter.to_ascii_lowercase()) - u32::from('a') + 1
 }
 
+/// Digits with no leading zero, or zero alone, which opens the chapters.
 fn is_arabic(text: &str) -> bool {
-    !text.starts_with('0')
+    (text == "0" || !text.starts_with('0'))
         && !text.is_empty()
         && text.chars().all(|character| character.is_ascii_digit())
 }
@@ -382,6 +383,12 @@ mod tests {
         assert_eq!(role("i. Prologue", &[]), Role::FrontMatter);
         assert_eq!(role("ii. Introduction", &[]), Role::FrontMatter);
         assert_eq!(role("Front Matter", &[]), Role::FrontMatter);
+    }
+
+    #[test]
+    fn zero_opens_the_chapters() {
+        assert_eq!(role("0. Abstract", &[]), Role::Chapter);
+        assert_eq!(Division::of("0. Abstract", &[]).number, 0);
     }
 
     #[test]

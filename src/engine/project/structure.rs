@@ -62,7 +62,9 @@ fn check_siblings(
     let mut numbered: BTreeMap<(Ordinal, u32), Vec<&Entry>> = BTreeMap::new();
     for entry in counted {
         let ordinal = Ordinal::of(entry.division.role);
-        if let Some(ordinal) = ordinal.filter(|_| entry.division.number > 0) {
+        // A name of no numeral is numbered 0, except a chapter `0.`.
+        let is_numbered = entry.division.number > 0 || entry.division.role == Role::Chapter;
+        if let Some(ordinal) = ordinal.filter(|_| is_numbered) {
             numbered
                 .entry((ordinal, entry.division.number))
                 .or_default()
