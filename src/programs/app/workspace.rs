@@ -4733,6 +4733,39 @@ mod tests {
     }
 
     #[test]
+    fn the_divider_falls_between_the_roman_numerals_and_the_chapters_from_zero() {
+        let (root, mut workspace) =
+            workspace(&["i. Preface.md", "0. Abstract.md", "1. One.md", "Loose.md"]);
+        let gap = 0.5 * ROW + 0.5 * crate::sidebar::DIVIDER;
+
+        // Below the divider, above the abstract: the chapter at zero.
+        let (x, y) = row_dragged(&workspace, "0. Abstract");
+        drag_row(&mut workspace, "Loose", (x, y - gap + 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            [
+                "0. Loose.md",
+                "1. Abstract.md",
+                "2. One.md",
+                "i. Preface.md"
+            ]
+        );
+
+        // Above it: the last front matter.
+        let (x, y) = row_dragged(&workspace, "0. Loose");
+        drag_row(&mut workspace, "2. One", (x, y - gap - 3.0));
+        assert_eq!(
+            names_in(root.path()),
+            [
+                "0. Loose.md",
+                "1. Abstract.md",
+                "i. Preface.md",
+                "ii. One.md"
+            ]
+        );
+    }
+
+    #[test]
     fn a_row_dragged_in_the_tree_moves_its_file_and_renumbers_around_it() {
         let (root, mut workspace) = workspace(&[
             "1. One.md",

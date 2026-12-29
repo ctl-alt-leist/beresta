@@ -422,7 +422,8 @@ fn arrange(
 }
 
 /// Numbers each run of `folder`'s names, its Parts, chapters, appendices,
-/// and front matter, from one without a gap, keeping their order, and mends
+/// and front matter, from one without a gap (chapters from zero when one is
+/// `0.`), keeping their order, and mends
 /// the links to every note renamed in the notes under `links_root`.
 ///
 /// # Errors
@@ -441,7 +442,10 @@ pub fn renumber(folder: &Path, links_root: &Path) -> Result<Change, ArrangeError
             .flat_map(|role| {
                 let run: Vec<Sibling> = present
                     .iter()
-                    .filter(|sibling| sibling.division.role == role && sibling.division.number > 0)
+                    .filter(|sibling| {
+                        sibling.division.role == role
+                            && (sibling.division.number > 0 || role == Role::Chapter)
+                    })
                     .cloned()
                     .collect();
                 numbered(&run, role, None)
@@ -462,7 +466,7 @@ pub fn renumber(folder: &Path, links_root: &Path) -> Result<Change, ArrangeError
 
 /// The renames that number `run`, the names of one role in one folder, from
 /// one in the order of their numbers, with `arriving` put in at its place
-/// when there is one.
+/// when there is one. Chapters run from zero when one of them is `0.`.
 fn numbered(
     run: &[Sibling],
     role: Role,
@@ -478,9 +482,15 @@ fn numbered(
         );
     }
 
+    let opens_at_zero = role == Role::Chapter
+        && ordered.iter().any(|(sibling, _)| {
+            sibling.division.role == Role::Chapter && sibling.division.number == 0
+        });
+    let first = u32::from(!opens_at_zero);
+
     ordered
         .iter()
-        .zip(1_u32..)
+        .zip(first..)
         .filter_map(|((sibling, folder), number)| {
             let folder = folder
                 .map(Path::to_path_buf)
@@ -817,6 +827,45 @@ mod tests {
         assert_eq!(
             names(root),
             ["1. Three.md", "2. One.md", "3. Two.md", "a. Notes.md"]
+        );
+    }
+
+    #[test]
+    fn chapters_that_open_at_zero_keep_counting_from_zero() {
+        let folder = folder_of(&["i. Preface.md", "0. Abstract.md", "1. One.md", "2. Two.md"]);
+        let root = folder.path();
+
+        // The front matter rearranged leaves the chapters as they were.
+        let first_front = Place::Among {
+            role: Role::FrontMatter,
+            position: 0,
+        };
+        move_to(&root.join("2. Two.md"), root, first_front, root).expect("moved");
+        assert_eq!(
+            names(root),
+            ["0. Abstract.md", "1. One.md", "i. Two.md", "ii. Preface.md"]
+        );
+
+        // A chapter put first takes zero, and the rest number on from it.
+        let first_chapter = Place::Among {
+            role: Role::Chapter,
+            position: 0,
+        };
+        move_to(&root.join("i. Two.md"), root, first_chapter, root).expect("moved");
+        assert_eq!(
+            names(root),
+            ["0. Two.md", "1. Abstract.md", "2. One.md", "i. Preface.md"]
+        );
+
+        // Without a zero, the chapters count from one.
+        let last_front = Place::Among {
+            role: Role::FrontMatter,
+            position: 1,
+        };
+        move_to(&root.join("0. Two.md"), root, last_front, root).expect("moved");
+        assert_eq!(
+            names(root),
+            ["1. Abstract.md", "2. One.md", "i. Preface.md", "ii. Two.md"]
         );
     }
 

@@ -304,6 +304,26 @@ mod tests {
     }
 
     #[test]
+    fn zero_follows_the_front_matter_and_leads_the_chapters() {
+        assert_eq!(
+            in_document_order(&[
+                "1. One",
+                "a. Notes",
+                "0. Abstract",
+                "ii. Thanks",
+                "i. Preface"
+            ]),
+            [
+                "i. Preface",
+                "ii. Thanks",
+                "0. Abstract",
+                "1. One",
+                "a. Notes"
+            ]
+        );
+    }
+
+    #[test]
     fn an_uppercase_appendix_follows_the_chapters() {
         assert_eq!(
             in_document_order(&["A. Reference", "1. Intro"]),
