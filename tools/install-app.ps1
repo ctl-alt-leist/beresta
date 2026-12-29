@@ -26,26 +26,31 @@ function Get-PathWithout {
 # A running app or background sync holds its program open, and Windows
 # refuses to replace a program that is running.
 function Assert-NotRunning {
-    $running = Get-Process -Name "beresta-app" -ErrorAction SilentlyContinue
+    # The background sync runs the app with no window; only one with a
+    # window is the writer's.
+    $running = Get-Process -Name "beresta-app" -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 }
     if ($running) {
         throw "Beresta is open: close it, then run this again."
     }
 }
 
 # The background sync, when it is set up, is stopped while the programs are
-# replaced, and its process with it.
+# replaced: the windowless app the task runs, and the sync it started.
 function Stop-Sync {
     $task = Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue
     if ($task) { Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue }
-    Get-Process -Name "beresta" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$Folder\*" } |
+    Get-Process -Name "beresta-app", "beresta" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$Folder\*" -and $_.MainWindowHandle -eq 0 } |
         Stop-Process -Force
+    Start-Sleep -Milliseconds 500
     [bool]$task
 }
 
 if ($Uninstall) {
     Assert-NotRunning
     if (Stop-Sync) { Unregister-ScheduledTask -TaskName $Task -Confirm:$false }
+    Remove-Item -Force (Join-Path $env:LOCALAPPDATA "beresta\sync-task.xml") -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $Folder -ErrorAction SilentlyContinue
     Remove-Item -Force $Shortcut -ErrorAction SilentlyContinue
     [Environment]::SetEnvironmentVariable("Path", ((Get-PathWithout) -join ";"), "User")

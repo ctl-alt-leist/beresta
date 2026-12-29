@@ -85,13 +85,22 @@ pub fn start_or_stop(
 /// Syncs every project this device syncs, then again as soon as anything in
 /// them, in the projects folder, or in the sync folder changes and falls
 /// quiet, until stopped. A change to the settings, or to the record of
-/// projects, starts it over with them.
+/// projects, starts it over with them. With `until_input_closes` it also
+/// stops when standard input closes, as it does when the process holding it
+/// open ends, however it ends.
 ///
 /// # Errors
 ///
 /// The settings cannot be read, the folders cannot be watched, or the
 /// output written.
-pub fn watch(output: &mut impl Write) -> Result<ExitCode, HistoryError> {
+pub fn watch(until_input_closes: bool, output: &mut impl Write) -> Result<ExitCode, HistoryError> {
+    if until_input_closes {
+        std::thread::spawn(|| {
+            // Reading ends only when the input closes, or cannot be read.
+            drop(std::io::copy(&mut std::io::stdin(), &mut std::io::sink()));
+            std::process::exit(0);
+        });
+    }
     let device = Device::this();
     loop {
         let settings = sync::canonical(&Settings::load()?);

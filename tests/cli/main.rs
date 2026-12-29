@@ -625,3 +625,32 @@ _draft.md  (the path rule: scratch)
 "
     );
 }
+
+#[test]
+fn a_watch_held_by_its_input_stops_when_the_input_closes() {
+    let config = tempfile::tempdir().expect("a folder");
+    let state = tempfile::tempdir().expect("a folder");
+    let mut watching = Command::new(env!("CARGO_BIN_EXE_beresta"))
+        .args(["sync", "--watch", "--until-input-closes"])
+        .env("BERESTA_CONFIG_DIR", config.path())
+        .env("BERESTA_STATE_DIR", state.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("the beresta command runs");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let still = watching.try_wait().expect("asked");
+    assert!(still.is_none(), "it watches while its input is open");
+    drop(watching.stdin.take());
+
+    let started = std::time::Instant::now();
+    let mut ended = None;
+    while ended.is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
+        ended = watching.try_wait().expect("asked");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if ended.is_none() {
+        drop(watching.kill());
+    }
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+}

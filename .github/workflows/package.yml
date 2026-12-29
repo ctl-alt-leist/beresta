@@ -107,7 +107,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "background sync would not start" }
           schtasks /Query /TN "Beresta Sync" /V /FO LIST | Select-String "Task To Run|Status|Logon Mode"
           if ($LASTEXITCODE -ne 0) { throw "no task" }
+          Start-Sleep -Seconds 5
+          Get-Process -Name "beresta-app", "beresta" | Format-Table Name, Id, MainWindowHandle
+          if (-not (Get-Process -Name "beresta" -ErrorAction SilentlyContinue)) { throw "no sync running" }
           & $beresta sync --background off
+          Start-Sleep -Seconds 3
+          if (Get-Process -Name "beresta-app", "beresta" -ErrorAction SilentlyContinue) {
+            throw "the sync outlived its task"
+          }
           schtasks /Query /TN "Beresta Sync" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "the task is left" }
           $global:LASTEXITCODE = 0
