@@ -157,10 +157,21 @@ impl Sidebar {
         self.expanded.extend(folders.map(Path::to_owned));
     }
 
-    /// The dividers among the rows shown, in the order drawn.
+    /// The dividers among the rows shown, in the order drawn: only while a
+    /// row is dragged, since they are places to let it go, and otherwise
+    /// none, so the tree reads as one list.
     #[must_use]
     pub fn dividers(&self, vault: &Vault) -> Vec<Divider> {
-        dividers_among(&self.rows(vault))
+        self.dividers_of(&self.rows(vault))
+    }
+
+    /// The dividers shown among `rows`, the rows shown.
+    fn dividers_of(&self, rows: &[Row]) -> Vec<Divider> {
+        if self.dragging.is_some() {
+            dividers_among(rows)
+        } else {
+            Vec::new()
+        }
     }
 
     /// The top of row `n`, below the window's top, as scrolled, each divider
@@ -338,7 +349,7 @@ impl Sidebar {
             ui::fill((WIDTH - 1.0, 0.0), (1.0, height), BORDER),
         ];
         let rows = self.rows(vault);
-        let dividers = dividers_among(&rows);
+        let dividers = self.dividers_of(&rows);
         for (n, row) in rows.iter().enumerate() {
             let top = self.top_among(&dividers, n);
             if top + ROW > HEADER && top < height {
@@ -652,16 +663,54 @@ mod tests {
         let vault = Vault::read(root.path());
         let mut sidebar = Sidebar::default();
         sidebar.scroll_by(&vault, 10_000.0, 400.0);
-        // The forty chapters stand between two dividers.
-        let most = HEADER + 2.0 * PAD + 40.0 * ROW + 2.0 * DIVIDER - 400.0;
+        let most = HEADER + 2.0 * PAD + 40.0 * ROW - 400.0;
         assert!((sidebar.scroll - most).abs() < 1e-3);
         assert_eq!(
             sidebar
-                .row_at(&vault, 400.0 - 2.0 * PAD - DIVIDER - 1.0)
+                .row_at(&vault, 400.0 - 2.0 * PAD - 1.0)
                 .map(|row| row.node.shown_name().to_owned()),
             Some("40. Note".to_owned())
         );
+        // Dragged, the forty chapters stand between two dividers.
+        sidebar.dragging = Some(dragging());
+        sidebar.scroll_by(&vault, 10_000.0, 400.0);
+        let most = most + 2.0 * DIVIDER;
+        assert!((sidebar.scroll - most).abs() < 1e-3);
         sidebar.scroll_by(&vault, -20_000.0, 400.0);
         assert!(sidebar.scroll.abs() < 1e-3);
+    }
+
+    /// A row dragged, as far as the rows' layout cares.
+    fn dragging() -> Dragging {
+        Dragging {
+            path: PathBuf::new(),
+            point: (0.0, 0.0),
+            shown: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_dividers_between_the_runs_show_only_while_a_row_is_dragged() {
+        let root = vault_of(&["i. Preface.md", "1. One.md", "2. Two.md", "a. Notes.md"]);
+        let vault = Vault::read(root.path());
+        let mut sidebar = Sidebar::default();
+        let mut ui = Ui::new();
+        let lines = |sidebar: &Sidebar, ui: &mut Ui| {
+            // A divider is drawn as a rule one point high across the rows.
+            let items = sidebar.items(ui, &vault, 600.0, false);
+            items
+                .iter()
+                .filter(|item| matches!(item, Item::Fill { size, .. } if (size.1 - 1.0).abs() < 1e-3 && size.0 < WIDTH - 1.0))
+                .count()
+        };
+
+        assert_eq!(sidebar.dividers(&vault), []);
+        let at_rest = lines(&sidebar, &mut ui);
+        assert!((sidebar.row_top(&vault, 1) - (HEADER + PAD + ROW)).abs() < 1e-3);
+
+        sidebar.dragging = Some(dragging());
+        assert_eq!(sidebar.dividers(&vault).len(), 2);
+        assert_eq!(lines(&sidebar, &mut ui), at_rest + 2);
+        assert!((sidebar.row_top(&vault, 1) - (HEADER + PAD + ROW + DIVIDER)).abs() < 1e-3);
     }
 }

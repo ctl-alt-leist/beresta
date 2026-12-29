@@ -26,7 +26,7 @@ use crate::quick_open::{self, QuickOpen};
 use crate::reading::Reading;
 use crate::search::Hit;
 use crate::sidebar::Sidebar;
-use crate::sidebar::{HEADER, WIDTH};
+use crate::sidebar::{HEADER, Landing, WIDTH};
 use crate::spelling::{Sources, Spelling};
 use crate::ui::{self, Button, FAINT, LabelLook, MUTED, Ui};
 use crate::vault::Vault;
@@ -3414,17 +3414,26 @@ impl Workspace {
                 self.tree_pressed = None;
                 self.effects.push(Effect::DragOut(path));
             } else if moved || self.sidebar.dragging.is_some() {
-                let landed = self
-                    .sidebar
-                    .landing(&self.vault, &path, point)
-                    .and_then(|landing| files::landing_place(&path, &landing))
-                    .map(|(folder, place)| files::landed_name(&path, &folder, place));
                 let own = path.file_name().map_or_else(String::new, |name| {
                     let name = name.to_string_lossy();
                     name.strip_suffix(".md").unwrap_or(&name).to_owned()
                 });
-                let shown = landed.unwrap_or(own);
-                self.sidebar.dragging = Some(crate::sidebar::Dragging { path, point, shown });
+                // Dragging first, so the dividers it shows are among the
+                // places it may land.
+                self.sidebar.dragging = Some(crate::sidebar::Dragging {
+                    path,
+                    point,
+                    shown: own,
+                });
+                let landed = self.sidebar.dragging.as_ref().and_then(|dragging| {
+                    self.sidebar
+                        .landing(&self.vault, &dragging.path, point)
+                        .and_then(|landing| files::landing_place(&dragging.path, &landing))
+                        .map(|(folder, place)| files::landed_name(&dragging.path, &folder, place))
+                });
+                if let (Some(dragging), Some(landed)) = (self.sidebar.dragging.as_mut(), landed) {
+                    dragging.shown = landed;
+                }
             }
         }
 
@@ -3441,13 +3450,8 @@ impl Workspace {
     /// The row dragged was let go at `point`: it moves where it landed, the
     /// names around renumbered and the links to it mended, and the open
     /// note follows its file.
-    fn land_row(&mut self, dragging: &crate::sidebar::Dragging) {
-        let landing = self
-            .sidebar
-            .landing(&self.vault, &dragging.path, dragging.point);
-        let place = landing
-            .as_ref()
-            .and_then(|landing| files::landing_place(&dragging.path, landing));
+    fn land_row(&mut self, dragging: &crate::sidebar::Dragging, landing: Option<&Landing>) {
+        let place = landing.and_then(|landing| files::landing_place(&dragging.path, landing));
         if let Some((folder, place)) = place {
             self.save();
             let moving = &dragging.path;
@@ -3631,8 +3635,14 @@ impl Workspace {
         if let Some(pane) = self.note.as_mut().filter(|_| self.is_pressing_note) {
             pane.release();
         }
+        // Where it lands is found while it is dragged, among the dividers
+        // the drag shows.
+        let landing = self.sidebar.dragging.as_ref().and_then(|dragging| {
+            self.sidebar
+                .landing(&self.vault, &dragging.path, dragging.point)
+        });
         if let Some(dragging) = self.sidebar.dragging.take() {
-            self.land_row(&dragging);
+            self.land_row(&dragging, landing.as_ref());
         }
         self.tree_pressed = None;
         self.pressed = None;
@@ -4319,6 +4329,24 @@ mod tests {
         )
     }
 
+    /// A point in the middle of the row named `name` as a drag lays the rows
+    /// out, the dividers it shows among them.
+    fn row_dragged(workspace: &Workspace, name: &str) -> (f32, f32) {
+        let mut sidebar = workspace.sidebar.clone();
+        sidebar.dragging = Some(crate::sidebar::Dragging {
+            path: PathBuf::new(),
+            point: (0.0, 0.0),
+            shown: String::new(),
+        });
+        let n = sidebar
+            .rows(&workspace.vault)
+            .iter()
+            .position(|row| row.node.shown_name() == name)
+            .expect("a row by that name");
+
+        (40.0, sidebar.row_top(&workspace.vault, n) + 0.5 * ROW)
+    }
+
     /// The names in `folder`, sorted.
     fn names_in(folder: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(folder)
@@ -4350,7 +4378,7 @@ mod tests {
             workspace(&["1. One.md", "2. Two.md", "a. Notes.md", "+figures/x.svg"]);
         let shown = |workspace: &mut Workspace, name: &str, toward: &str, below: bool| {
             let path = root.path().join(name);
-            let (x, y) = row_named(workspace, toward);
+            let (x, y) = row_dragged(workspace, toward);
             let y = y + if below { 0.4 } else { -0.4 } * ROW;
             workspace.drag_row_to(&path, (x, y));
             workspace
@@ -4380,7 +4408,7 @@ mod tests {
     #[test]
     fn typing_after_a_drag_is_undone_before_the_drag() {
         let (root, mut workspace) = workspace(&["1. One.md", "2. Two.md"]);
-        let (x, y) = row_named(&workspace, "1. One");
+        let (x, y) = row_dragged(&workspace, "1. One");
         drag_row(&mut workspace, "2. Two", (x, y - 0.4 * ROW));
         assert_eq!(names_in(root.path()), ["1. Two.md", "2. One.md"]);
         let mut clipboard = crate::input::tests::Held::default();
@@ -4486,7 +4514,7 @@ mod tests {
         let (root, mut workspace) =
             workspace(&["1. One.md", "2. Two.md", "a. Notes.md", "Loose.md"]);
         let divider = |workspace: &Workspace| {
-            let (x, y) = row_named(workspace, "a. Notes");
+            let (x, y) = row_dragged(workspace, "a. Notes");
             (x, y - 0.5 * ROW - 0.5 * crate::sidebar::DIVIDER)
         };
 
@@ -4687,7 +4715,7 @@ mod tests {
 
         // The lower half of the divider after the last chapter: the first
         // appendix.
-        let (x, y) = row_named(&workspace, "2. Two");
+        let (x, y) = row_dragged(&workspace, "2. Two");
         drag_row(&mut workspace, "Loose", (x, y + gap + 3.0));
         assert_eq!(
             names_in(root.path()),
@@ -4696,7 +4724,7 @@ mod tests {
 
         // The upper half of the divider before the first chapter: the first
         // front matter.
-        let (x, y) = row_named(&workspace, "1. One");
+        let (x, y) = row_dragged(&workspace, "1. One");
         drag_row(&mut workspace, "Other", (x, y - gap - 3.0));
         assert_eq!(
             names_in(root.path()),
@@ -4717,7 +4745,7 @@ mod tests {
         workspace.open(&root.path().join("3. Three.md"));
 
         // Let go on the upper edge of the first row: the first chapter.
-        let (x, y) = row_named(&workspace, "1. One");
+        let (x, y) = row_dragged(&workspace, "1. One");
         drag_row(&mut workspace, "3. Three", (x, y - 0.4 * ROW));
         assert_eq!(
             names_in(root.path()),
@@ -4740,7 +4768,7 @@ mod tests {
         );
 
         // Just above the first appendix: the first appendix.
-        let (x, y) = row_named(&workspace, "a. Notes");
+        let (x, y) = row_dragged(&workspace, "a. Notes");
         drag_row(&mut workspace, "2. One", (x, y - 0.4 * ROW));
         assert_eq!(
             names_in(root.path()),
@@ -4754,7 +4782,7 @@ mod tests {
         );
 
         // Over the middle of a folder: into it, after what it holds.
-        let part = row_named(&workspace, "Part");
+        let part = row_dragged(&workspace, "Part");
         drag_row(&mut workspace, "2. Two", part);
         assert_eq!(
             names_in(&root.path().join("Part")),
@@ -4774,7 +4802,7 @@ mod tests {
         );
 
         // A folder dragged is left open as it was, and beside a chapter is one.
-        let (x, y) = row_named(&workspace, "1. Three");
+        let (x, y) = row_dragged(&workspace, "1. Three");
         drag_row(&mut workspace, "Part", (x, y + 0.4 * ROW));
         assert_eq!(
             names_in(root.path()),
