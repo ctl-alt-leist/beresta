@@ -418,9 +418,7 @@ def change():
     h = figure.box(110, fold, 300, "fold the commits", "into a few, each saying why")
     figure.arrow([(600, bottom + 2), (600, fold + h / 2), (413, fold + h / 2)])
     merge = fold + h + 34
-    h2 = figure.box(
-        110, merge, 300, "git merge --ff-only", "onto main, so its history is the branch's"
-    )
+    h2 = figure.box(110, merge, 300, "a pull request", "checked, reviewed, and rebased onto main")
     figure.arrow([(260, fold + h + 2), (260, merge - 3)])
     figure.arrow([(107, merge + h2 / 2), (main_x + 3, merge + h2 / 2)])
 
